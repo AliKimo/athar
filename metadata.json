@@ -1,0 +1,6 @@
+{
+  "name": "ATHAR | أثر",
+  "description": "Realistic 3D Islamic values endless runner game where every moral choice leaves a lasting impact (أثر).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

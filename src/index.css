@@ -1,0 +1,104 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-ar: 'Cairo', system-ui, -apple-system, sans-serif;
+    --font-en: 'Outfit', 'Cairo', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: none;
+    font-family: var(--font-ar);
+    background-color: #0b1116;
+    color: #f4f1ea;
+  }
+
+  html[dir='ltr'] body {
+    font-family: var(--font-en);
+  }
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-text-shadow {
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.72), 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+.hud-stroke {
+  paint-order: stroke fill;
+  -webkit-text-stroke: 1px rgba(7, 12, 16, 0.55);
+}
+
+/* Smooth upward float animation for value-gate reward notification toward «رصيد القيم» */
+@keyframes floatTowardHud {
+  0% {
+    opacity: 0;
+    transform: translateY(16px) scale(0.94);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(0px) scale(1);
+  }
+  75% {
+    opacity: 1;
+    transform: translateY(-22px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-44px) scale(0.96);
+  }
+}
+
+.animate-float-hud {
+  animation: floatTowardHud 1.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Accessibility: Larger Text mode */
+.a11y-large-text {
+  font-size: 112%;
+}
+.a11y-large-text button,
+.a11y-large-text p,
+.a11y-large-text span {
+  letter-spacing: 0.01em;
+}
+
+/* Accessibility: High Contrast mode */
+.a11y-high-contrast [data-hud-panel='true'] {
+  background-color: rgba(4, 8, 12, 0.97) !important;
+  border-color: #fde047 !important;
+  border-width: 2px !important;
+}
+.a11y-high-contrast [role='dialog'] > div {
+  background-color: #050a0f !important;
+  border-color: #fde047 !important;
+  border-width: 2px !important;
+}
+
+/* Custom thin dark scrollbar inside modals */
+.athar-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.athar-scroll::-webkit-scrollbar-track {
+  background: rgba(15, 23, 30, 0.6);
+}
+.athar-scroll::-webkit-scrollbar-thumb {
+  background: rgba(212, 175, 102, 0.45);
+  border-radius: 3px;
+}

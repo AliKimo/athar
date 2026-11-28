@@ -1,0 +1,3560 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  BASE_START_SPEED,
+  CRASH_SEQUENCE_DURATION_S,
+  ENVIRONMENTS,
+  GHAFLA_OUTRUN_DURATION_S,
+  MAX_REVIVES_PER_RUN,
+  OBSTACLE_SPECS,
+  PLAYER_PHYSICS,
+  POSITIVE_MORAL_VALUES,
+  POWERUP_DEFS,
+  SECOND_CHANCE_DURATION_S,
+  SECOND_CHANCE_VALUES_COST,
+  SHADOW_LOSS_SEQUENCE_DURATION_S,
+  STUMBLE_WINDOW_S,
+  SUPERPOWER_MORAL_VALUES,
+} from './config';
+import {
+  applyChaserPositiveRecovery,
+  applyMoralChoice,
+  canSpawnSuperpowerAtDistance,
+  clampLane,
+  classifyObstacleCollision,
+  computeAnimeSpeedLinesIntensity,
+  computeChaserCloseness,
+  computeChaserSurface,
+  computeEffectiveMultiplier,
+  computeGhaflaOutrunState,
+  computeGhaflaShadowIntensity,
+  computeInterPatternGap,
+  computeNextPowerUpSpacing,
+  computeOncomingVehicleSpeedMultiplier,
+  computeQuadPointValue,
+  computeRunningSpeed,
+  computeSafeLandingZone,
+  computeSpeedRatio,
+  computeSupportFloorY,
+  evaluateAchievements,
+  evaluateEnvironmentUnlocks,
+  evaluateMissions,
+  evaluateSideCollisionEscalation,
+  generateMoralDecisionSet,
+  getActiveMissions,
+  getPowerUpForMoralValue,
+  getStageForDistance,
+  getZoneForDistance,
+  isSlideOnlyObstacle,
+  laneToX,
+  overlapsSafeLandingZone,
+  pickSuggestedMoralValue,
+  selectObstaclePattern,
+  shiftLane,
+  shouldMagnetAttract,
+  shouldTriggerJumpFlip,
+  tryConsumeJump,
+  updateDailyChallenges,
+  type SafeLandingZone,
+} from './rules';
+import { AudioManager } from './AudioManager';
+import { ChaserCharacter, PlayerCharacter } from './PlayerCharacter';
+import { ProceduralTextures } from './ProceduralTextures';
+import { SaveManager } from './SaveManager';
+import {
+  ObstaclePool,
+  ParticlePool,
+  QuadPointPool,
+  SEGMENT_LENGTH,
+  WorldBuilder,
+} from './WorldBuilder';
+import type { ObstaclePattern } from './patterns';
+import type {
+  ActivePowerUp,
+  CharacterCustomization,
+  CrashCauseKey,
+  EnvironmentDef,
+  EnvironmentId,
+  GameSettings,
+  GameState,
+  HUDState,
+  LaneIndex,
+  MoralCategory,
+  MoralFeedbackEvent,
+  MoralValueDef,
+  ObstacleKind,
+  PlayerActionState,
+  PowerUpType,
+  RunSummary,
+  SaveData,
+  StreakCelebrationEvent,
+  TutorialStep,
+  VehicleWarning,
+} from './types';
+
+interface ActiveObstacle {
+  id: number;
+  kind: ObstacleKind;
+  lane: LaneIndex;
+  x: number;
+  z: number;
+  mesh: THREE.Group;
+  passed: boolean;
+  hit: boolean;
+  sideGrazed?: boolean;
+  warned?: boolean;
+}
+
+interface ActiveMoralItem {
+  id: number;
+  groupId: number;
+  lane: LaneIndex;
+  x: number;
+  z: number;
+  value: MoralValueDef;
+  style: 'orb' | 'gate';
+  mesh: THREE.Group;
+  collected: boolean;
+  avoidedCounted: boolean;
+}
+
+interface ActivePowerUpItem {
+  id: number;
+  type: PowerUpType;
+  lane: LaneIndex;
+  x: number;
+  z: number;
+  mesh: THREE.Group;
+  collected: boolean;
+}
+
+interface ActiveQuadPoint {
+  id: number;
+  lane: LaneIndex;
+  x: number;
+  y: number;
+  baseY: number;
+  z: number;
+  mesh: THREE.Group;
+  collected: boolean;
+  collecting?: boolean;
+  collectTimer?: number;
+  isSky?: boolean;
+}
+
+export interface EngineCallbacks {
+  onHudUpdate: (hud: HUDState) => void;
+  onRunComplete: (summary: RunSummary, updatedSave: SaveData) => void;
+  onStateChange: (state: GameState) => void;
+  onSaveUpdated?: (updatedSave: SaveData) => void;
+}
+
+function detectSoftwareGl(): boolean {
+  try {
+    const probeCanvas = document.createElement('canvas');
+    const gl = probeCanvas.getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param) ?? '');
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
+function isInteractiveUiTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return Boolean(
+    target.closest(
+      'button, a, input, select, textarea, [role="button"], [role="dialog"], [data-ui-interactive="true"]'
+    )
+  );
+}
+
+const _lookTarget = new THREE.Vector3();
+const _targetSkyColor = new THREE.Color();
+const _targetFogColor = new THREE.Color();
+const _targetSunColor = new THREE.Color();
+const _targetHemiSky = new THREE.Color();
+const _targetHemiGround = new THREE.Color();
+
+export class GameEngine {
+  private container: HTMLElement;
+  private callbacks: EngineCallbacks;
+  private saveData: SaveData;
+  public readonly audio: AudioManager;
+
+  private readonly isSoftwareGl: boolean;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private textures: ProceduralTextures;
+  private builder: WorldBuilder;
+  private obstaclePool: ObstaclePool;
+  private quadPointPool: QuadPointPool;
+  private playerChar: PlayerCharacter;
+  private chaser: ChaserCharacter;
+  private particles: ParticlePool;
+
+  // Lighting rig
+  private keyLight: THREE.DirectionalLight;
+  private hemiLight: THREE.HemisphereLight;
+  private rimLight: THREE.DirectionalLight;
+
+  // World pools & active entities
+  private envGroup = new THREE.Group();
+  private entityGroup = new THREE.Group();
+  private segments: THREE.Group[] = [];
+  private segmentCounter = 0;
+  private activeObstacles: ActiveObstacle[] = [];
+  private activeMorals: ActiveMoralItem[] = [];
+  private activePowerUpItems: ActivePowerUpItem[] = [];
+  private activeQuadPoints: ActiveQuadPoint[] = [];
+  private quadCombo = 0;
+  private quadComboTimer = 0;
+  private nextEntityId = 1;
+  private nextMoralGroupId = 1;
+  private nextPowerUpDistance = 195;
+  private lastSuperpowerId: MoralCategory | null = null;
+  private startingEnvironment: EnvironmentId;
+  private currentEnvironment: EnvironmentId;
+  private currentZoneDef: EnvironmentDef;
+
+  // Game state & timing
+  private gameState: GameState = 'title';
+  private isCustomizeCamera = false;
+  private countdownTimer = 0;
+  private lastCountdownInt = 3;
+  private crashTimer = 0;
+  private secondChanceTimer = 0;
+  private revivesUsed = 0;
+  private secondChancePaused = false;
+  private lastCrashCause: CrashCauseKey | null = null;
+  private joltedObstacle: { mesh: THREE.Group; baseX: number; baseZ: number; timer: number } | null =
+    null;
+  private frameId = 0;
+  private disposed = false;
+  private lastTimestamp = 0;
+  private elapsedTime = 0;
+  private hudEmitAccum = 0;
+
+  // Interactive skippable tutorial
+  private tutorialActive = false;
+  private tutorialStep: TutorialStep = 'done';
+
+  // Player kinematics
+  private targetLane: LaneIndex = 0;
+  private previousLane: LaneIndex = 0;
+  private playerX = 0;
+  private playerY = 0;
+  private playerZ = 0;
+  private currentFloorY = 0;
+  private playerVy = 0;
+  private lateralVel = 0;
+  private laneBufferDir: -1 | 0 | 1 = 0;
+  private laneBufferTimer = 0;
+  private isSliding = false;
+  private slideTimer = 0;
+  private slideVfxAccum = 0;
+  private coyoteTimer = 0;
+  private jumpsUsed = 0;
+  private jumpBufferTimer = 0;
+  private slideBufferTimer = 0;
+  private landingTimer = 0;
+  private invulnTimer = 0;
+  private hitstopTimer = 0;
+  private stumbleTimer = 0;
+  private stumbleSlowTimer = 0;
+  private playerAction: PlayerActionState = 'idle';
+
+  // Symbolic chaser «الغفلة» (3-stage side collision escalation: 1=approach, 2=close heels, 3=shadow-consumed blackout fall)
+  private chaserActive = false;
+  private chaserPositiveCounter = 0;
+  private chaserOutrunTimer = 0;
+  private sideHitStage = 0;
+  private shadowConsumedCrash = false;
+
+  // Camera rig (strictly rear-view ONLY!)
+  private camPos = new THREE.Vector3(0, 2.65, 5.25);
+  private camLook = new THREE.Vector3(0, 0.95, -12);
+  private camTrauma = 0;
+  private camShakeTimer = 0;
+  private camRoll = 0;
+  private camLandDip = 0;
+  private currentFov = 58;
+  private launchSeqTimer = 0;
+  private lastJumpWasFlip = false;
+  private powerSurgeTimer = 0;
+  private powerTrailAccum = 0;
+  private sledSparkAccum = 0;
+  private jetpackTrailAccum = 0;
+  private safeLandingZone: SafeLandingZone | null = null;
+  private flightDescentTimer = 0;
+  private flightDescentStartY = 0;
+  private readonly flightDescentDuration = 0.78;
+
+  // Unified Run telemetry & «رصيد القيم» scoring (ZERO Gems!)
+  private distance = 0;
+  private noCollisionDistance = 0;
+  private currentSpeed = BASE_START_SPEED;
+  private spawnZCursor = -62;
+  private lastPatternId: string | null = null;
+  private patternsSinceMoral = 0;
+  private moralState = {
+    valuesScore: 0,
+    streak: 0,
+    longestStreak: 0,
+    bestMultiplier: 1.0,
+    positiveCollected: 0,
+    negativeCollected: 0,
+    baseMultiplier: 1.0,
+  };
+  private obstaclesAvoided = 0;
+  private negativeAvoided = 0;
+  private collisions = 0;
+  private runHonesty = 0;
+  private runTrustworthiness = 0;
+  private runKindness = 0;
+  private runCharity = 0;
+  private runQuizzesCorrect = 0;
+  private negativeSpeechHit = false;
+  private recentRunValues: MoralCategory[] = [];
+  private positiveCountsById = new Map<
+    MoralCategory,
+    { val: MoralValueDef; count: number }
+  >();
+  private hitNegativeValues: MoralValueDef[] = [];
+  private activePowerUps = new Map<PowerUpType, ActivePowerUp>();
+  private recentFeedback: MoralFeedbackEvent | null = null;
+  private streakCelebration: StreakCelebrationEvent | null = null;
+  private vehicleWarnings: VehicleWarning[] = [];
+  private feedbackCounter = 1;
+
+  // Full-screen mobile swipe & double-tap hoverboard gesture tracking
+  private touchStartX = 0;
+  private touchStartY = 0;
+  private touchActive = false;
+  private touchMoved = false;
+  private lastTapTime = 0;
+
+  // Bound listeners for clean teardown
+  private resizeObserver: ResizeObserver;
+  private boundKeyDown: (e: KeyboardEvent) => void;
+  private boundBlur: () => void;
+  private boundTouchStart: (e: TouchEvent) => void;
+  private boundTouchMove: (e: TouchEvent) => void;
+  private boundTouchEnd: () => void;
+  private boundDblClick: (e: MouseEvent) => void;
+
+  constructor(
+    container: HTMLElement,
+    initialSave: SaveData,
+    callbacks: EngineCallbacks
+  ) {
+    this.container = container;
+    this.saveData = initialSave;
+    this.callbacks = callbacks;
+    this.startingEnvironment = initialSave.selectedEnvironment;
+    this.currentEnvironment = initialSave.selectedEnvironment;
+    this.currentZoneDef =
+      ENVIRONMENTS.find((e) => e.id === initialSave.selectedEnvironment) ??
+      ENVIRONMENTS[0];
+    this.audio = new AudioManager(initialSave.settings);
+    this.isSoftwareGl = detectSoftwareGl();
+
+    // Renderer configured per Three.js studio PBR & software-WebGL standards
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.1;
+    this.applyGraphicsQuality(initialSave.settings.graphicsQuality);
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const width = Math.max(1, container.clientWidth);
+    const height = Math.max(1, container.clientHeight);
+    this.renderer.setSize(width, height);
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    container.appendChild(this.renderer.domElement);
+
+    this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+    });
+
+    // Scene + RoomEnvironment studio PBR reflections
+    this.scene = new THREE.Scene();
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    const initialFov = width < height ? 68 : 58;
+    this.currentFov = initialFov;
+    this.camera = new THREE.PerspectiveCamera(initialFov, width / height, 0.2, 220);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camLook);
+
+    // 3-point warm/cool outdoor lighting rig (1 tight directional shadow caster)
+    this.hemiLight = new THREE.HemisphereLight(0x9ec5e8, 0x4b4742, 0.95);
+    this.scene.add(this.hemiLight);
+
+    this.keyLight = new THREE.DirectionalLight(0xfff0d4, 2.35);
+    this.keyLight.position.set(16, 28, 14);
+    this.keyLight.castShadow = !this.isSoftwareGl;
+    this.keyLight.shadow.mapSize.set(1024, 1024);
+    this.keyLight.shadow.camera.near = 2;
+    this.keyLight.shadow.camera.far = 90;
+    this.keyLight.shadow.camera.left = -22;
+    this.keyLight.shadow.camera.right = 22;
+    this.keyLight.shadow.camera.top = 24;
+    this.keyLight.shadow.camera.bottom = -28;
+    this.keyLight.shadow.bias = -0.0005;
+    this.keyLight.shadow.normalBias = 0.025;
+    this.scene.add(this.keyLight);
+
+    this.rimLight = new THREE.DirectionalLight(0x9ecbff, 0.55);
+    this.rimLight.position.set(-14, 12, -24);
+    this.scene.add(this.rimLight);
+
+    // Textures, world builder, object pools, player, chaser, particles
+    this.textures = new ProceduralTextures(
+      this.renderer.capabilities.getMaxAnisotropy()
+    );
+    this.builder = new WorldBuilder(this.textures);
+    this.obstaclePool = new ObstaclePool(this.builder);
+    this.quadPointPool = new QuadPointPool(this.builder);
+    this.playerChar = new PlayerCharacter(
+      this.textures,
+      initialSave.customization
+    );
+    this.chaser = new ChaserCharacter();
+    this.particles = new ParticlePool(140);
+
+    this.scene.add(this.envGroup);
+    this.scene.add(this.entityGroup);
+    this.scene.add(this.playerChar.root);
+    this.scene.add(this.chaser.root);
+    this.scene.add(this.particles.mesh);
+
+    this.buildEnvironment(this.currentEnvironment);
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    // Bind full-screen input & resize handlers
+    this.resizeObserver = new ResizeObserver(() => this.handleResize());
+    this.resizeObserver.observe(this.container);
+
+    this.boundKeyDown = (e) => this.handleKeyDown(e);
+    this.boundBlur = () => {
+      this.touchActive = false;
+    };
+    this.boundTouchStart = (e) => this.handleTouchStart(e);
+    this.boundTouchMove = (e) => this.handleTouchMove(e);
+    this.boundTouchEnd = () => this.handleTouchEnd();
+    this.boundDblClick = (e) => {
+      if (!isInteractiveUiTarget(e.target)) {
+        this.activateHoverboard();
+      }
+    };
+
+    window.addEventListener('keydown', this.boundKeyDown);
+    window.addEventListener('blur', this.boundBlur);
+    window.addEventListener('touchstart', this.boundTouchStart, {
+      passive: false,
+    });
+    window.addEventListener('touchmove', this.boundTouchMove, {
+      passive: false,
+    });
+    window.addEventListener('touchend', this.boundTouchEnd);
+    this.renderer.domElement.addEventListener('dblclick', this.boundDblClick);
+
+    this.syncBodyState('title');
+    this.emitHud();
+
+    // Render initial frame immediately so first paint is never black
+    this.renderer.render(this.scene, this.camera);
+
+    this.lastTimestamp = performance.now();
+    this.scheduleNextFrame();
+  }
+
+  private applyGraphicsQuality(quality: GameSettings['graphicsQuality']): void {
+    if (this.isSoftwareGl) {
+      this.renderer.setPixelRatio(1);
+      this.renderer.shadowMap.enabled = false;
+      return;
+    }
+    const dpr = window.devicePixelRatio || 1;
+    if (quality === 'high') {
+      this.renderer.setPixelRatio(Math.min(dpr, 2));
+      this.renderer.shadowMap.enabled = true;
+    } else if (quality === 'balanced') {
+      this.renderer.setPixelRatio(Math.min(dpr, 1.25));
+      this.renderer.shadowMap.enabled = false;
+    } else {
+      this.renderer.setPixelRatio(Math.min(dpr, 1.75));
+      this.renderer.shadowMap.enabled = true;
+    }
+  }
+
+  private handleResize(): void {
+    if (this.disposed) return;
+    const width = Math.max(1, this.container.clientWidth);
+    const height = Math.max(1, this.container.clientHeight);
+    this.camera.aspect = width / height;
+    const baseFov = width < height ? 68 : 58;
+    this.currentFov = baseFov;
+    this.camera.fov = baseFov;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private buildEnvironment(envId: EnvironmentId): void {
+    this.currentEnvironment = envId;
+    const def = ENVIRONMENTS.find((e) => e.id === envId) ?? ENVIRONMENTS[0];
+    this.currentZoneDef = def;
+
+    this.scene.background = new THREE.Color(def.skyColor);
+    this.scene.fog = new THREE.Fog(def.fogColor, def.fogNear, def.fogFar);
+
+    this.keyLight.color.setHex(def.sunColor);
+    this.keyLight.intensity = def.sunIntensity;
+    this.hemiLight.color.setHex(def.hemiSky);
+    this.hemiLight.groundColor.setHex(def.hemiGround);
+    this.hemiLight.intensity = def.hemiIntensity;
+
+    while (this.envGroup.children.length > 0) {
+      this.envGroup.remove(this.envGroup.children[0]);
+    }
+    this.segments = [];
+    this.segmentCounter = 0;
+
+    for (let i = 0; i < 6; i++) {
+      const seg = this.builder.createEnvironmentSegment(
+        envId,
+        this.segmentCounter++
+      );
+      seg.position.z = 20 - i * SEGMENT_LENGTH;
+      this.envGroup.add(seg);
+      this.segments.push(seg);
+    }
+  }
+
+  public setEnvironment(envId: EnvironmentId): void {
+    this.startingEnvironment = envId;
+    if (this.currentEnvironment === envId) return;
+    this.buildEnvironment(envId);
+  }
+
+  public updateCustomization(c: CharacterCustomization): void {
+    this.playerChar.applyCustomization(c);
+  }
+
+  public updateSettings(s: GameSettings): void {
+    this.saveData = { ...this.saveData, settings: s };
+    this.audio.updateSettings(s);
+    this.applyGraphicsQuality(s.graphicsQuality);
+  }
+
+  public setCustomizeCamera(active: boolean): void {
+    this.isCustomizeCamera = active;
+  }
+
+  public updateSaveData(data: SaveData): void {
+    this.saveData = data;
+    this.playerChar.applyCustomization(data.customization);
+    this.audio.updateSettings(data.settings);
+    this.applyGraphicsQuality(data.settings.graphicsQuality);
+    if (
+      data.selectedEnvironment !== this.startingEnvironment &&
+      this.gameState === 'title'
+    ) {
+      this.startingEnvironment = data.selectedEnvironment;
+      this.buildEnvironment(data.selectedEnvironment);
+    }
+    this.emitHud();
+  }
+
+  private emitVfx(
+    x: number,
+    y: number,
+    z: number,
+    colorHex: number,
+    count: number,
+    spread = 3.5,
+    upBias = 3.2,
+    size = 1.0
+  ): void {
+    const damp = this.activePowerUps.size >= 2 ? 0.45 : 1.0;
+    const finalCount = Math.max(1, Math.round(count * damp));
+    this.particles.emitBurst(x, y, z, colorHex, finalCount, spread, upBias, size);
+  }
+
+  private vibrateDevice(pattern: number | number[]): void {
+    try {
+      if (
+        typeof navigator !== 'undefined' &&
+        typeof navigator.vibrate === 'function'
+      ) {
+        navigator.vibrate(pattern);
+      }
+    } catch {
+      // Ignore unsupported vibration environments
+    }
+  }
+
+  private syncBodyState(state: GameState): void {
+    this.gameState = state;
+    const attrState =
+      state === 'countdown' || state === 'recovering' ? 'playing' : state;
+    document.body.dataset.state = attrState;
+    this.callbacks.onStateChange(state);
+  }
+
+  private clearRunEntities(): void {
+    for (const o of this.activeObstacles) {
+      this.entityGroup.remove(o.mesh);
+      this.obstaclePool.release(o.kind, o.mesh);
+    }
+    for (const m of this.activeMorals) this.entityGroup.remove(m.mesh);
+    for (const p of this.activePowerUpItems) this.entityGroup.remove(p.mesh);
+    for (const q of this.activeQuadPoints) {
+      this.entityGroup.remove(q.mesh);
+      this.quadPointPool.release(q.mesh);
+    }
+    this.activeObstacles = [];
+    this.activeMorals = [];
+    this.activePowerUpItems = [];
+    this.activeQuadPoints = [];
+    this.quadCombo = 0;
+    this.quadComboTimer = 0;
+    this.joltedObstacle = null;
+  }
+
+  private resetRunValues(forceTutorial = false): void {
+    this.clearRunEntities();
+    this.startingEnvironment = this.saveData.selectedEnvironment;
+    if (this.currentEnvironment !== this.startingEnvironment) {
+      this.buildEnvironment(this.startingEnvironment);
+    }
+
+    this.tutorialActive = forceTutorial || !this.saveData.tutorialCompleted;
+    this.tutorialStep = this.tutorialActive ? 'lane' : 'done';
+
+    this.targetLane = 0;
+    this.previousLane = 0;
+    this.playerX = 0;
+    this.playerY = 0;
+    this.playerZ = 0;
+    this.currentFloorY = 0;
+    this.playerVy = 0;
+    this.lateralVel = 0;
+    this.laneBufferDir = 0;
+    this.laneBufferTimer = 0;
+    this.isSliding = false;
+    this.slideTimer = 0;
+    this.slideVfxAccum = 0;
+    this.coyoteTimer = 0;
+    this.jumpsUsed = 0;
+    this.jumpBufferTimer = 0;
+    this.slideBufferTimer = 0;
+    this.landingTimer = 0;
+    this.invulnTimer = 0;
+    this.hitstopTimer = 0;
+    this.stumbleTimer = 0;
+    this.stumbleSlowTimer = 0;
+    this.crashTimer = 0;
+    this.secondChanceTimer = 0;
+    this.revivesUsed = 0;
+    this.secondChancePaused = false;
+    this.lastCrashCause = null;
+    this.joltedObstacle = null;
+    const searchParams =
+      typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search)
+        : null;
+    const previewChaserParam = searchParams?.get('previewChaser');
+    if (previewChaserParam === '2') {
+      this.sideHitStage = 2;
+      this.chaserActive = true;
+    } else if (previewChaserParam === '1') {
+      this.sideHitStage = 1;
+      this.chaserActive = true;
+    } else {
+      this.sideHitStage = 0;
+      this.chaserActive = false;
+    }
+    this.shadowConsumedCrash = false;
+    this.chaserPositiveCounter = 0;
+    this.chaserOutrunTimer = 0;
+    this.camTrauma = 0;
+    this.camShakeTimer = 0;
+    this.camRoll = 0;
+    this.camLandDip = 0;
+    this.launchSeqTimer = 0;
+    this.lastJumpWasFlip = false;
+    this.powerSurgeTimer = 0;
+    this.powerTrailAccum = 0;
+    this.sledSparkAccum = 0;
+    this.jetpackTrailAccum = 0;
+    this.safeLandingZone = null;
+    this.flightDescentTimer = 0;
+    this.flightDescentStartY = 0;
+    this.playerChar.clearTransientEffects();
+    this.distance = 0;
+    this.noCollisionDistance = 0;
+    this.currentSpeed = BASE_START_SPEED;
+    // Generous opening runway (extra long during quick training)
+    this.spawnZCursor = this.tutorialActive ? -78 : -60;
+    this.lastPatternId = null;
+    this.patternsSinceMoral = 0;
+    this.lastSuperpowerId = null;
+    this.nextPowerUpDistance = 195;
+    const permMult = this.saveData.permanentMultiplier || 1.0;
+    this.moralState = {
+      valuesScore: 0,
+      streak: 0,
+      longestStreak: 0,
+      bestMultiplier: permMult,
+      positiveCollected: 0,
+      negativeCollected: 0,
+      baseMultiplier: 1.0,
+    };
+    this.obstaclesAvoided = 0;
+    this.negativeAvoided = 0;
+    this.collisions = 0;
+    this.runHonesty = 0;
+    this.runTrustworthiness = 0;
+    this.runKindness = 0;
+    this.runCharity = 0;
+    this.runQuizzesCorrect = 0;
+    this.negativeSpeechHit = false;
+    this.recentRunValues = [];
+    this.positiveCountsById.clear();
+    this.hitNegativeValues = [];
+    this.activePowerUps.clear();
+    this.recentFeedback = null;
+    this.streakCelebration = null;
+    this.vehicleWarnings = [];
+    this.playerChar.root.position.set(0, 0, 0);
+    this.chaser.root.visible = false;
+    this.audio.setMusicDucked(false);
+
+    this.spawnInitialHorizon();
+  }
+
+  private spawnQuadPoint(
+    lane: LaneIndex,
+    y: number,
+    z: number,
+    isSky = false
+  ): void {
+    const mesh = this.quadPointPool.acquire();
+    const x = laneToX(lane);
+    mesh.position.set(x, y, z);
+    mesh.visible = !(this.activePowerUps.has('flight') && !isSky);
+    const glint = mesh.getObjectByName('quadGlint');
+    if (glint) {
+      glint.visible = !isSky && y < 1.75;
+    }
+    this.entityGroup.add(mesh);
+    this.activeQuadPoints.push({
+      id: this.nextEntityId++,
+      lane,
+      x,
+      y,
+      baseY: y,
+      z,
+      mesh,
+      collected: false,
+      isSky,
+    });
+  }
+
+  private spawnSkyQuadTrail(startZ = -14): void {
+    // Rich, sweeping high-altitude ribbon of gleaming golden coins for Jetpack Flight («طيران الإخلاص»)
+    // Stops cleanly BEFORE the reserved Safe Landing Zone so the landing runway stays 100% clear!
+    const lanes: LaneIndex[] = [-1, 0, 1];
+    const startIdx = Math.max(0, lanes.indexOf(this.targetLane));
+    const skyY = PLAYER_PHYSICS.flightAltitude + 0.55;
+    const sequence: LaneIndex[] = [
+      lanes[startIdx],
+      lanes[(startIdx + 1) % 3],
+      lanes[(startIdx + 2) % 3],
+      lanes[(startIdx + 1) % 3],
+      lanes[startIdx],
+    ];
+    let z = startZ;
+    for (let seg = 0; seg < sequence.length; seg++) {
+      const lane = sequence[seg];
+      for (let k = 0; k < 6; k++) {
+        const distAtCoin = this.distance + Math.abs(z);
+        if (
+          this.safeLandingZone &&
+          distAtCoin >= this.safeLandingZone.startDistance - 10
+        ) {
+          return;
+        }
+        this.spawnQuadPoint(lane, skyY, z, true);
+        z -= 3.5;
+      }
+    }
+  }
+
+  /**
+   * Proactively sweeps any distant pre-spawned obstacles, coins, or moral emblems
+   * that overlap the reserved Flight Safe Landing Zone so touchdown is 100% obstruction-free.
+   */
+  private clearEntitiesInSafeLandingZone(): void {
+    if (!this.safeLandingZone) return;
+    const zone = this.safeLandingZone;
+
+    for (let i = this.activeObstacles.length - 1; i >= 0; i--) {
+      const obs = this.activeObstacles[i];
+      if (obs.z >= -4) continue;
+      const spec = OBSTACLE_SPECS[obs.kind];
+      const obsDist = this.distance + Math.abs(obs.z);
+      if (
+        overlapsSafeLandingZone(
+          obsDist - spec.length * 0.5 - 4,
+          obsDist + spec.length * 0.5 + 4,
+          zone
+        )
+      ) {
+        this.entityGroup.remove(obs.mesh);
+        this.obstaclePool.release(obs.kind, obs.mesh);
+        this.activeObstacles.splice(i, 1);
+      }
+    }
+
+    for (let i = this.activeQuadPoints.length - 1; i >= 0; i--) {
+      const qp = this.activeQuadPoints[i];
+      if (qp.collecting || qp.z >= -4) continue;
+      const qpDist = this.distance + Math.abs(qp.z);
+      if (overlapsSafeLandingZone(qpDist - 2, qpDist + 2, zone)) {
+        this.entityGroup.remove(qp.mesh);
+        this.quadPointPool.release(qp.mesh);
+        this.activeQuadPoints.splice(i, 1);
+      }
+    }
+
+    for (let i = this.activeMorals.length - 1; i >= 0; i--) {
+      const m = this.activeMorals[i];
+      if (m.z >= -4) continue;
+      const mDist = this.distance + Math.abs(m.z);
+      if (overlapsSafeLandingZone(mDist - 3, mDist + 3, zone)) {
+        this.entityGroup.remove(m.mesh);
+        this.activeMorals.splice(i, 1);
+      }
+    }
+  }
+
+  private spawnPatternQuadPoints(pattern: ObstaclePattern, baseZ: number): void {
+    const hasHighJump = this.activePowerUps.has('high_jump');
+
+    // 1. Rooftop quad trail on bus_with_ramp
+    const rampBus = pattern.obstacles.find((o) => o.kind === 'bus_with_ramp');
+    if (rampBus) {
+      for (let i = 0; i < 5; i++) {
+        this.spawnQuadPoint(rampBus.lane, 3.65, baseZ + rampBus.zOffset + 1.5 - i * 2.3);
+      }
+      return;
+    }
+
+    // 2. Parabolic jump arc over low jumpable obstacle or road gap (soars higher during High Jump!)
+    const jumpObs = pattern.obstacles.find(
+      (o) =>
+        o.kind === 'low_barrier' ||
+        o.kind === 'wooden_crates' ||
+        o.kind === 'construction_barrier' ||
+        o.kind === 'road_gap'
+    );
+    if (jumpObs) {
+      const arcOffsets = hasHighJump
+        ? [
+            { dz: 4.4, y: 1.55 },
+            { dz: 2.2, y: 2.65 },
+            { dz: 0.0, y: 3.35 },
+            { dz: -2.2, y: 2.65 },
+            { dz: -4.4, y: 1.55 },
+          ]
+        : [
+            { dz: 4.0, y: 1.15 },
+            { dz: 2.0, y: 2.0 },
+            { dz: 0.0, y: 2.45 },
+            { dz: -2.0, y: 2.0 },
+            { dz: -4.0, y: 1.15 },
+          ];
+      for (const pt of arcOffsets) {
+        this.spawnQuadPoint(jumpObs.lane, pt.y, baseZ + jumpObs.zOffset + pt.dz);
+      }
+      return;
+    }
+
+    // 3. Low slide trail underneath overhead barrier or tunnel
+    const slideObs = pattern.obstacles.find(
+      (o) => o.kind === 'overhead_barrier' || o.kind === 'low_tunnel'
+    );
+    if (slideObs) {
+      for (let i = -2; i <= 2; i++) {
+        this.spawnQuadPoint(slideObs.lane, 0.52, baseZ + slideObs.zOffset + i * 2.1);
+      }
+      return;
+    }
+
+    // 4. Clean runner trail along an open safe lane
+    const busyLanes = new Set<LaneIndex>(pattern.obstacles.map((o) => o.lane));
+    const openLanes = ([-1, 0, 1] as LaneIndex[]).filter((l) => !busyLanes.has(l));
+    const chosenLane =
+      openLanes.length > 0
+        ? openLanes[Math.floor(Math.random() * openLanes.length)]
+        : 0;
+    for (let i = 0; i < 5; i++) {
+      this.spawnQuadPoint(chosenLane, 1.05, baseZ - 7 - i * 3.0);
+    }
+  }
+
+  private spawnInitialHorizon(): void {
+    // Welcoming line of 6 four-sided quad points (+1 balance each) right ahead of runner
+    for (let i = 0; i < 6; i++) {
+      this.spawnQuadPoint(0, 1.05, -12 - i * 3.0);
+    }
+
+    // Stage 1 welcoming Sculptural Superpower Value at z = -34m (NO gate!)
+    const groupId = this.nextMoralGroupId++;
+    const welcomeValue =
+      SUPERPOWER_MORAL_VALUES[
+        Math.floor(Math.random() * SUPERPOWER_MORAL_VALUES.length)
+      ] ?? POSITIVE_MORAL_VALUES[0];
+    const lane: LaneIndex = 0;
+    const mesh = this.builder.createMoralChoiceMesh(welcomeValue, 'orb');
+    const x = laneToX(lane);
+    mesh.position.set(x, 0, -34);
+    this.entityGroup.add(mesh);
+    this.activeMorals.push({
+      id: this.nextEntityId++,
+      groupId,
+      lane,
+      x,
+      z: -34,
+      value: welcomeValue,
+      style: 'orb',
+      mesh,
+      collected: false,
+      avoidedCounted: false,
+    });
+    this.recordRunValue(welcomeValue.id);
+    if (welcomeValue.powerUp) {
+      this.lastSuperpowerId = welcomeValue.id;
+      this.nextPowerUpDistance = 34 + computeNextPowerUpSpacing(34);
+    }
+
+    // Populate subsequent fair patterns & progressive moral emblems down to z = -195m
+    while (this.spawnZCursor > -195) {
+      this.spawnNextPattern();
+    }
+    this.updateMoralSignVisibility();
+  }
+
+  private recordRunValue(id: MoralCategory): void {
+    if (!this.recentRunValues.includes(id)) {
+      this.recentRunValues.push(id);
+      if (this.recentRunValues.length > 10) {
+        this.recentRunValues.shift();
+      }
+    }
+  }
+
+  private spawnNextPattern(): void {
+    const distAhead = this.distance + Math.abs(this.spawnZCursor);
+
+    // Proactively leave the entire Flight Safe Landing Zone 100% clear of obstacles, coins, and emblems!
+    if (overlapsSafeLandingZone(distAhead - 4, distAhead + 36, this.safeLandingZone)) {
+      this.spawnZCursor -= 20;
+      return;
+    }
+
+    const isFlying = this.activePowerUps.has('flight');
+    const hasHighJump = this.activePowerUps.has('high_jump');
+    const pattern = selectObstaclePattern(
+      distAhead,
+      this.lastPatternId,
+      Math.random,
+      { excludeSlideOnly: hasHighJump }
+    );
+    this.lastPatternId = pattern.id;
+    const baseZ = this.spawnZCursor;
+
+    // 1. Acquire pooled 3D obstacle meshes
+    for (const obs of pattern.obstacles) {
+      const mesh = this.obstaclePool.acquire(obs.kind);
+      const x = laneToX(obs.lane);
+      const z = baseZ + obs.zOffset;
+      mesh.position.set(x, 0, z);
+      this.entityGroup.add(mesh);
+      this.activeObstacles.push({
+        id: this.nextEntityId++,
+        kind: obs.kind,
+        lane: obs.lane,
+        x,
+        z,
+        mesh,
+        passed: false,
+        hit: false,
+        sideGrazed: false,
+        warned: false,
+      });
+    }
+
+    // 2. Spawn 4-sided Quad Collectible Points ONLY on ground when NOT flying (all points are in the sky during flight!)
+    if (!isFlying) {
+      this.spawnPatternQuadPoints(pattern, baseZ);
+    }
+
+    // Advance cursor past pattern length
+    this.spawnZCursor -= pattern.length;
+    this.patternsSinceMoral++;
+
+    // 3. Spawn positive sculptural Moral Value collectibles ONLY when NOT flying
+    // Enforce balanced path-distance spacing between superpower spawns (never clustered or back-to-back!)
+    const moralCadence = distAhead < 250 ? 1 : 2;
+    const interPatternGap = computeInterPatternGap(distAhead);
+    if (!isFlying && this.patternsSinceMoral >= moralCadence) {
+      this.patternsSinceMoral = 0;
+      const moralZ = this.spawnZCursor - 15;
+      const moralDistAhead = this.distance + Math.abs(moralZ);
+      const allowSuperpower = canSpawnSuperpowerAtDistance(
+        moralDistAhead,
+        this.nextPowerUpDistance
+      );
+      const morals = generateMoralDecisionSet(moralDistAhead, Math.random, {
+        allowSuperpower,
+        lastSuperpowerId: this.lastSuperpowerId,
+      });
+      if (morals.length > 0) {
+        const primaryGroupId = this.nextMoralGroupId++;
+        const chainGroupId = this.nextMoralGroupId++;
+        let farthestMoralZ = moralZ;
+
+        let spawnedSuperId: MoralCategory | null = null;
+        for (const m of morals) {
+          const mesh = this.builder.createMoralChoiceMesh(m.value, m.style);
+          const x = laneToX(m.lane);
+          const z = moralZ + m.zOffset;
+          if (z < farthestMoralZ) farthestMoralZ = z;
+          mesh.position.set(x, 0, z);
+          this.entityGroup.add(mesh);
+          this.activeMorals.push({
+            id: this.nextEntityId++,
+            groupId: m.zOffset < -5 ? chainGroupId : primaryGroupId,
+            lane: m.lane,
+            x,
+            z,
+            value: m.value,
+            style: m.style,
+            mesh,
+            collected: false,
+            avoidedCounted: false,
+          });
+          if (m.value.isPositive) {
+            this.recordRunValue(m.value.id);
+          }
+          if (m.value.powerUp) {
+            spawnedSuperId = m.value.id;
+          }
+        }
+
+        if (spawnedSuperId) {
+          this.lastSuperpowerId = spawnedSuperId;
+          this.nextPowerUpDistance =
+            moralDistAhead + computeNextPowerUpSpacing(moralDistAhead);
+        }
+
+        // Leave clear space AFTER superpower emblems before the next obstacle
+        this.spawnZCursor = farthestMoralZ - Math.max(13.5, interPatternGap + 1.5);
+      } else {
+        // Non-superpower values are hidden; keep obstacle flow seamless with no empty gaps
+        this.spawnZCursor -= interPatternGap;
+      }
+    } else {
+      this.spawnZCursor -= interPatternGap;
+    }
+  }
+
+  /**
+   * Only reveal the Arabic text plaque for the SINGLE front-most unpassed moral gate set.
+   */
+  private updateMoralSignVisibility(): void {
+    let frontGroupId: number | null = null;
+    let closestZ = -Infinity;
+
+    for (const item of this.activeMorals) {
+      if (item.collected || item.z > 1.0) continue;
+      if (item.z > closestZ) {
+        closestZ = item.z;
+        frontGroupId = item.groupId;
+      }
+    }
+
+    for (const item of this.activeMorals) {
+      const sign = item.mesh.getObjectByName('moralSign');
+      if (sign) {
+        sign.visible =
+          frontGroupId !== null &&
+          item.groupId === frontGroupId &&
+          item.z > -95;
+      }
+    }
+  }
+
+  private advanceTutorial(action: 'lane' | 'jump' | 'slide' | 'gate'): void {
+    if (!this.tutorialActive) return;
+    if (this.tutorialStep === 'lane' && action === 'lane') {
+      this.tutorialStep = 'jump';
+      this.emitHud();
+    } else if (this.tutorialStep === 'jump' && action === 'jump') {
+      this.tutorialStep = 'slide';
+      this.emitHud();
+    } else if (this.tutorialStep === 'slide' && action === 'slide') {
+      this.tutorialStep = 'gate';
+      // Ensure a clear positive value gate is visible soon if none is close
+      const hasUpcomingPos = this.activeMorals.some(
+        (m) => !m.collected && m.value.isPositive && m.z < -8 && m.z > -65
+      );
+      if (!hasUpcomingPos && !this.activePowerUps.has('flight')) {
+        const val = SUPERPOWER_MORAL_VALUES[0] ?? POSITIVE_MORAL_VALUES[0];
+        const mesh = this.builder.createMoralChoiceMesh(val, 'orb');
+        mesh.position.set(0, 0, -32);
+        this.entityGroup.add(mesh);
+        this.activeMorals.push({
+          id: this.nextEntityId++,
+          groupId: this.nextMoralGroupId++,
+          lane: 0,
+          x: 0,
+          z: -32,
+          value: val,
+          style: 'orb',
+          mesh,
+          collected: false,
+          avoidedCounted: false,
+        });
+        this.updateMoralSignVisibility();
+      }
+      this.emitHud();
+    } else if (this.tutorialStep === 'gate' && action === 'gate') {
+      this.completeTutorial();
+    }
+  }
+
+  private completeTutorial(): void {
+    this.tutorialActive = false;
+    this.tutorialStep = 'done';
+    if (!this.saveData.tutorialCompleted) {
+      const updated = SaveManager.markTutorialCompleted(this.saveData);
+      this.saveData = updated;
+      this.callbacks.onSaveUpdated?.(updated);
+    }
+    this.emitHud();
+  }
+
+  public skipTutorial(): void {
+    this.audio.playClick();
+    this.completeTutorial();
+  }
+
+  public startRun(skipCountdown = false, forceTutorial = false): void {
+    if (!skipCountdown) {
+      this.audio.markUserGesture();
+    }
+    this.isCustomizeCamera = false;
+    this.resetRunValues(forceTutorial);
+
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+
+    // Immediate Anime Action Sprint-Launch (NO countdown timer!):
+    // Instant full player control + explosive burst + sweeping rear camera ease-in
+    this.playerAction = 'running';
+    this.launchSeqTimer = 0.95;
+    this.playerChar.triggerLaunchBurst();
+    this.audio.playCountdown(true);
+    this.audio.startAmbient();
+    this.emitVfx(0, 0.25, 0.4, 0x2dd4bf, 14, 3.8, 2.2, 0.88);
+    this.emitVfx(0, 0.18, 0.5, 0xfef08a, 10, 3.2, 1.8, 0.72);
+    // Prime camera closer/lower so it sweeps cinematically into rear chase framing
+    this.camPos.set(0, 2.75, 4.7);
+    this.currentFov = (this.camera.aspect < 0.85 ? 68 : 58) + 8.5;
+    this.camera.fov = this.currentFov;
+    this.camera.updateProjectionMatrix();
+    this.syncBodyState('playing');
+    const urlParams =
+      typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search)
+        : null;
+    if (
+      urlParams?.get('previewShadowLoss') === '1' ||
+      urlParams?.get('previewShadowAbsorb') === '1'
+    ) {
+      const isMidAbsorb = urlParams.get('previewShadowAbsorb') === '1';
+      this.sideHitStage = 3;
+      this.chaserActive = true;
+      this.shadowConsumedCrash = true;
+      this.currentSpeed = 0;
+      this.lastCrashCause = 'stumble';
+      this.crashTimer = 8.0;
+      this.playerAction = 'collision';
+      this.playerChar.triggerShadowConsumption(
+        !isMidAbsorb,
+        isMidAbsorb ? 0.44 : undefined
+      );
+      this.chaser.update({
+        dt: 0.016,
+        elapsed: this.elapsedTime,
+        active: true,
+        playerX: this.playerX,
+        playerY: this.playerY,
+        playerZ: this.playerZ,
+        surfaceY: this.currentFloorY,
+        surfacePitch: 0,
+        speed: 0,
+        closeness: 1.35,
+        intensity: 1.0,
+        absorbProgress: this.playerChar.getShadowConsumeProgress(),
+        overtaking: true,
+      });
+      this.syncBodyState('crashing');
+    }
+    this.emitHud();
+  }
+
+  public pause(): void {
+    if (this.gameState !== 'playing' && this.gameState !== 'recovering') return;
+    this.audio.stopAmbient();
+    this.syncBodyState('paused');
+    this.emitHud();
+  }
+
+  public resume(): void {
+    if (this.gameState !== 'paused') return;
+    this.audio.startAmbient();
+    this.lastTimestamp = performance.now();
+    this.syncBodyState('playing');
+    this.emitHud();
+  }
+
+  public returnToMenu(): void {
+    this.audio.setMusicDucked(false);
+    this.audio.stopAmbient();
+    this.clearRunEntities();
+    this.safeLandingZone = null;
+    this.flightDescentTimer = 0;
+    this.launchSeqTimer = 0;
+    this.playerChar.clearTransientEffects();
+    this.playerAction = 'idle';
+    this.playerX = 0;
+    this.playerY = 0;
+    this.playerZ = 0;
+    this.targetLane = 0;
+    this.previousLane = 0;
+    this.laneBufferDir = 0;
+    this.laneBufferTimer = 0;
+    this.isSliding = false;
+    this.slideVfxAccum = 0;
+    this.jumpsUsed = 0;
+    this.tutorialActive = false;
+    this.tutorialStep = 'done';
+    this.chaserActive = false;
+    this.chaserPositiveCounter = 0;
+    this.chaserOutrunTimer = 0;
+    this.sideHitStage = 0;
+    this.shadowConsumedCrash = false;
+    this.chaser.root.visible = false;
+    this.playerChar.root.position.set(0, 0, 0);
+    if (this.currentEnvironment !== this.saveData.selectedEnvironment) {
+      this.buildEnvironment(this.saveData.selectedEnvironment);
+    }
+    this.syncBodyState('title');
+    this.emitHud();
+  }
+
+  public activateHoverboard(): void {
+    if (this.gameState !== 'playing' && this.gameState !== 'recovering') return;
+    if (
+      this.activePowerUps.has('hoverboard') ||
+      this.activePowerUps.has('flight')
+    ) {
+      return;
+    }
+    if (this.saveData.hoverboardCharges <= 0) return;
+
+    const updatedSave: SaveData = {
+      ...this.saveData,
+      hoverboardCharges: Math.max(0, this.saveData.hoverboardCharges - 1),
+    };
+    this.saveData = updatedSave;
+    SaveManager.save(updatedSave);
+    this.callbacks.onSaveUpdated?.(updatedSave);
+
+    const def = POWERUP_DEFS.hoverboard;
+    this.activePowerUps.set('hoverboard', {
+      type: 'hoverboard',
+      remaining: def.duration,
+      duration: def.duration,
+    });
+    this.audio.playHoverboard();
+    this.vibrateDevice(25);
+    this.powerSurgeTimer = 0.65;
+    this.playerChar.triggerPowerActivationVfx(def.hex);
+    this.emitVfx(
+      this.playerX,
+      this.playerY + 0.25,
+      0,
+      def.hex,
+      16,
+      3.6,
+      2.2,
+      0.9
+    );
+    this.emitVfx(
+      this.playerX,
+      this.playerY + 0.4,
+      0,
+      0xfef08a,
+      8,
+      2.8,
+      2.8,
+      0.7
+    );
+    this.emitHud();
+  }
+
+  /**
+   * Pauses the Second Chance countdown & automatically ducks background music
+   * whenever the Values Question screen is displayed.
+   */
+  public setSecondChanceQuizOpen(open: boolean): void {
+    this.secondChancePaused = open;
+    this.audio.setMusicDucked(open);
+    if (open && this.secondChanceTimer < 10) {
+      this.secondChanceTimer = 12;
+    }
+  }
+
+  /**
+   * Two-stage revive (Max 2 per run):
+   * - Stage 1 (revivesUsed === 0): Answer a Values Question correctly
+   * - Stage 2 (revivesUsed === 1): Spend 25 from unified «رصيد القيم»
+   * Grants 2.0s clearly visible protection + clears immediate obstacles + resumes cleanly.
+   */
+  public reviveWithSecondChance(method: 'quiz' | 'values' = 'quiz'): void {
+    if (this.gameState !== 'second_chance') return;
+    if (this.revivesUsed >= MAX_REVIVES_PER_RUN) {
+      this.finalizeRun();
+      return;
+    }
+
+    this.revivesUsed += 1;
+    if (method === 'quiz') {
+      this.runQuizzesCorrect += 1;
+    }
+    this.secondChancePaused = false;
+    this.secondChanceTimer = 0;
+    this.lastCrashCause = null;
+    this.audio.setMusicDucked(false);
+
+    // Clear all obstacles within safe recovery corridor (-46m .. +12m)
+    for (let i = this.activeObstacles.length - 1; i >= 0; i--) {
+      const obs = this.activeObstacles[i];
+      if (obs.z > -46 && obs.z < 12) {
+        this.entityGroup.remove(obs.mesh);
+        this.obstaclePool.release(obs.kind, obs.mesh);
+        this.activeObstacles.splice(i, 1);
+      }
+    }
+
+    this.playerZ = 0;
+    this.playerY = 0;
+    this.playerVy = 0;
+    this.currentFloorY = 0;
+    this.isSliding = false;
+    this.slideTimer = 0;
+    this.jumpsUsed = 0;
+    this.stumbleTimer = 0;
+    this.stumbleSlowTimer = 0;
+    this.chaserActive = false;
+    this.chaserPositiveCounter = 0;
+    this.chaserOutrunTimer = 0;
+    this.sideHitStage = 0;
+    this.shadowConsumedCrash = false;
+    this.playerChar.clearTransientEffects();
+    this.invulnTimer = PLAYER_PHYSICS.recoveryInvulnDuration; // 2.0s visible protection
+    this.playerAction = 'recovering';
+    this.playerChar.root.position.set(this.playerX, 0, 0);
+
+    this.audio.playRevive();
+    this.audio.startAmbient();
+    this.emitVfx(this.playerX, 1.1, 0, 0x2dd4bf, 24, 4.6, 4.2, 1.1);
+    this.lastTimestamp = performance.now();
+    this.syncBodyState('recovering');
+    this.emitHud();
+  }
+
+  public declineSecondChance(): void {
+    if (this.gameState !== 'second_chance') return;
+    this.secondChancePaused = false;
+    this.audio.setMusicDucked(false);
+    this.finalizeRun();
+  }
+
+  private performLaneShift(dir: -1 | 1): boolean {
+    const next = shiftLane(this.targetLane, dir);
+    if (next === this.targetLane) return false;
+
+    this.previousLane = this.targetLane;
+    this.targetLane = next;
+    this.audio.playLaneSwitch();
+    this.playerChar.triggerLaneCutVfx(dir);
+    this.emitVfx(
+      this.playerX - dir * 0.25,
+      Math.max(0.1, this.playerY + 0.1),
+      0.18,
+      0xd8d3c8,
+      5,
+      2.4,
+      1.1,
+      0.58
+    );
+    this.advanceTutorial('lane');
+    return true;
+  }
+
+  public inputMoveLeft(): void {
+    if (this.gameState !== 'playing' && this.gameState !== 'recovering') return;
+    // If still in the first half of a lane switch, queue smoothly so 1 swipe = 1 exact lane!
+    const distToTarget = Math.abs(laneToX(this.targetLane) - this.playerX);
+    if (distToTarget > 0.85) {
+      this.laneBufferDir = -1;
+      this.laneBufferTimer = PLAYER_PHYSICS.inputBufferTime;
+      return;
+    }
+    this.laneBufferDir = 0;
+    this.laneBufferTimer = 0;
+    this.performLaneShift(-1);
+  }
+
+  public inputMoveRight(): void {
+    if (this.gameState !== 'playing' && this.gameState !== 'recovering') return;
+    const distToTarget = Math.abs(laneToX(this.targetLane) - this.playerX);
+    if (distToTarget > 0.85) {
+      this.laneBufferDir = 1;
+      this.laneBufferTimer = PLAYER_PHYSICS.inputBufferTime;
+      return;
+    }
+    this.laneBufferDir = 0;
+    this.laneBufferTimer = 0;
+    this.performLaneShift(1);
+  }
+
+  public inputJump(): void {
+    if (this.gameState !== 'playing' && this.gameState !== 'recovering') return;
+    if (this.activePowerUps.has('flight')) return;
+    this.jumpBufferTimer = PLAYER_PHYSICS.inputBufferTime;
+  }
+
+  public inputSlide(): void {
+    if (this.gameState !== 'playing' && this.gameState !== 'recovering') return;
+    if (this.activePowerUps.has('flight')) return;
+    this.slideBufferTimer = PLAYER_PHYSICS.inputBufferTime;
+    // Fast-fall slam if airborne above current support floor
+    if (this.playerY > this.currentFloorY + 0.08 && this.playerVy > -22) {
+      this.playerVy = -26;
+    }
+  }
+
+  private handleKeyDown(e: KeyboardEvent): void {
+    if (e.repeat) return;
+    this.audio.markUserGesture();
+
+    if (e.code === 'Escape' || e.code === 'KeyP') {
+      if (this.gameState === 'playing' || this.gameState === 'recovering') {
+        e.preventDefault();
+        this.pause();
+      } else if (this.gameState === 'paused') {
+        e.preventDefault();
+        this.resume();
+      }
+      return;
+    }
+
+    if (this.gameState !== 'playing' && this.gameState !== 'recovering') return;
+
+    switch (e.code) {
+      case 'ArrowLeft':
+      case 'KeyA':
+        e.preventDefault();
+        this.inputMoveLeft();
+        break;
+      case 'ArrowRight':
+      case 'KeyD':
+        e.preventDefault();
+        this.inputMoveRight();
+        break;
+      case 'ArrowUp':
+      case 'KeyW':
+      case 'Space':
+        e.preventDefault();
+        this.inputJump();
+        break;
+      case 'ArrowDown':
+      case 'KeyS':
+        e.preventDefault();
+        this.inputSlide();
+        break;
+      case 'KeyH':
+      case 'ShiftLeft':
+      case 'ShiftRight':
+        e.preventDefault();
+        this.activateHoverboard();
+        break;
+    }
+  }
+
+  private handleTouchStart(e: TouchEvent): void {
+    if (this.gameState !== 'playing' && this.gameState !== 'recovering') return;
+    if (e.touches.length === 0) return;
+    // Allow HUD buttons (Pause, Mute, Skip Tutorial) to work cleanly without interception
+    if (isInteractiveUiTarget(e.target)) return;
+    e.preventDefault();
+    this.audio.markUserGesture();
+    this.touchStartX = e.touches[0].clientX;
+    this.touchStartY = e.touches[0].clientY;
+    this.touchActive = true;
+    this.touchMoved = false;
+  }
+
+  private handleTouchMove(e: TouchEvent): void {
+    if (!this.touchActive || e.touches.length === 0) return;
+    e.preventDefault();
+    const dx = e.touches[0].clientX - this.touchStartX;
+    const dy = e.touches[0].clientY - this.touchStartY;
+    // Responsive 24px swipe threshold — ignores accidental micro-taps while feeling instant
+    const threshold = 24;
+    if (Math.abs(dx) < threshold && Math.abs(dy) < threshold) return;
+
+    this.touchActive = false;
+    this.touchMoved = true;
+    if (Math.abs(dx) > Math.abs(dy)) {
+      if (dx < 0) this.inputMoveLeft();
+      else this.inputMoveRight();
+    } else {
+      if (dy < 0) this.inputJump();
+      else this.inputSlide();
+    }
+  }
+
+  private handleTouchEnd(): void {
+    if (
+      !this.touchMoved &&
+      (this.gameState === 'playing' || this.gameState === 'recovering')
+    ) {
+      const now = performance.now();
+      if (now - this.lastTapTime <= 300) {
+        this.lastTapTime = 0;
+        this.activateHoverboard();
+      } else {
+        this.lastTapTime = now;
+      }
+    }
+    this.touchActive = false;
+  }
+
+  private scheduleNextFrame(): void {
+    if (this.disposed) return;
+    if (this.isSoftwareGl) {
+      this.afterDraw(() => {
+        if (!this.disposed) this.tick();
+      });
+    } else {
+      this.frameId = requestAnimationFrame(() => this.tick());
+    }
+  }
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) {
+        if (sync) gl.deleteSync(sync);
+        return;
+      }
+      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private tick(): void {
+    if (this.disposed) return;
+    const now = performance.now();
+    const rawDt = Math.max(0.001, (now - this.lastTimestamp) / 1000);
+    this.lastTimestamp = now;
+    const dt = Math.min(rawDt, 0.05);
+    this.elapsedTime += dt;
+
+    // Subtle impact jolt animation on collided obstacle
+    if (this.joltedObstacle) {
+      this.joltedObstacle.timer -= dt;
+      if (this.joltedObstacle.timer <= 0) {
+        this.joltedObstacle.mesh.position.x = this.joltedObstacle.baseX;
+        this.joltedObstacle.mesh.position.z = this.joltedObstacle.baseZ;
+        this.joltedObstacle = null;
+      } else {
+        const k = this.joltedObstacle.timer / 0.25;
+        this.joltedObstacle.mesh.position.x =
+          this.joltedObstacle.baseX + Math.sin(this.elapsedTime * 55) * 0.08 * k;
+        this.joltedObstacle.mesh.position.z =
+          this.joltedObstacle.baseZ - 0.14 * k;
+      }
+    }
+
+    if (this.gameState === 'countdown') {
+      this.countdownTimer -= dt;
+      const cInt = Math.ceil(this.countdownTimer / 0.8);
+      if (cInt !== this.lastCountdownInt && cInt > 0) {
+        this.lastCountdownInt = cInt;
+        this.audio.playCountdown(false);
+        this.emitHud();
+      }
+      if (this.countdownTimer <= 0) {
+        this.audio.playCountdown(true);
+        this.audio.startAmbient();
+        this.playerAction = 'running';
+        this.syncBodyState('playing');
+        this.emitHud();
+      }
+      this.updatePlayerVisuals(dt, 0);
+      this.updateCamera(dt);
+    } else if (
+      this.gameState === 'playing' ||
+      this.gameState === 'recovering'
+    ) {
+      if (this.hitstopTimer > 0) {
+        this.hitstopTimer -= dt;
+      } else {
+        this.stepSimulation(dt);
+      }
+      this.particles.update(dt);
+      this.updateCamera(dt);
+      this.hudEmitAccum += dt;
+      if (this.hudEmitAccum >= 0.09) {
+        this.hudEmitAccum = 0;
+        this.emitHud();
+      }
+    } else if (this.gameState === 'crashing') {
+      // Clear crash recoil & fall before Second Chance or Summary
+      this.crashTimer -= dt;
+      if (this.playerY > 0) {
+        this.playerVy -= PLAYER_PHYSICS.gravity * dt;
+        this.playerY = Math.max(0, this.playerY + this.playerVy * dt);
+        this.playerChar.root.position.y = this.playerY;
+      }
+      this.particles.update(dt);
+      this.updatePlayerVisuals(dt, 0);
+      const crashSurface = computeChaserSurface(
+        { x: this.chaser.root.position.x, z: this.chaser.root.position.z },
+        this.currentFloorY,
+        this.activeObstacles
+      );
+      this.chaser.update({
+        dt,
+        elapsed: this.elapsedTime,
+        active: this.chaserActive,
+        playerX: this.playerX,
+        playerY: this.playerY,
+        playerZ: this.playerZ,
+        surfaceY: crashSurface.y,
+        surfacePitch: crashSurface.pitch,
+        speed: 0,
+        closeness: computeChaserCloseness(
+          this.sideHitStage,
+          this.chaserPositiveCounter
+        ),
+        intensity: computeGhaflaShadowIntensity(
+          this.sideHitStage,
+          this.chaserPositiveCounter
+        ),
+        absorbProgress: this.playerChar.getShadowConsumeProgress(),
+        overtaking: this.shadowConsumedCrash,
+      });
+      this.updateCamera(dt);
+      if (this.crashTimer <= 0) {
+        if (this.shadowConsumedCrash) {
+          // After the full blackout halt & slow dramatic fall pause, open the final run summary directly
+          this.finalizeRun();
+        } else {
+          const canOfferQuizRevive = this.revivesUsed === 0;
+          const canOfferValuesRevive =
+            this.revivesUsed === 1 &&
+            this.saveData.valuesBalance >= SECOND_CHANCE_VALUES_COST;
+
+          if (canOfferQuizRevive || canOfferValuesRevive) {
+            this.secondChanceTimer = SECOND_CHANCE_DURATION_S;
+            this.secondChancePaused = false;
+            this.syncBodyState('second_chance');
+            this.emitHud();
+          } else {
+            this.finalizeRun();
+          }
+        }
+      }
+    } else if (this.gameState === 'second_chance') {
+      if (!this.secondChancePaused) {
+        this.secondChanceTimer -= dt;
+        if (this.secondChanceTimer <= 0) {
+          this.finalizeRun();
+        }
+      }
+      this.particles.update(dt);
+      this.updatePlayerVisuals(dt, 0);
+      const scSurface = computeChaserSurface(
+        { x: this.chaser.root.position.x, z: this.chaser.root.position.z },
+        this.currentFloorY,
+        this.activeObstacles
+      );
+      this.chaser.update({
+        dt,
+        elapsed: this.elapsedTime,
+        active: this.chaserActive,
+        playerX: this.playerX,
+        playerY: this.playerY,
+        playerZ: this.playerZ,
+        surfaceY: scSurface.y,
+        surfacePitch: scSurface.pitch,
+        speed: 0,
+        closeness: computeChaserCloseness(
+          this.sideHitStage,
+          this.chaserPositiveCounter
+        ),
+        intensity: computeGhaflaShadowIntensity(
+          this.sideHitStage,
+          this.chaserPositiveCounter
+        ),
+        absorbProgress: this.playerChar.getShadowConsumeProgress(),
+        overtaking: this.shadowConsumedCrash,
+      });
+      this.updateCamera(dt);
+      this.hudEmitAccum += dt;
+      if (this.hudEmitAccum >= 0.1) {
+        this.hudEmitAccum = 0;
+        this.emitHud();
+      }
+    } else if (this.gameState === 'gameover') {
+      this.particles.update(dt);
+      this.updatePlayerVisuals(dt, 0);
+      const goSurface = computeChaserSurface(
+        { x: this.chaser.root.position.x, z: this.chaser.root.position.z },
+        this.currentFloorY,
+        this.activeObstacles
+      );
+      this.chaser.update({
+        dt,
+        elapsed: this.elapsedTime,
+        active: this.chaserActive,
+        playerX: this.playerX,
+        playerY: this.playerY,
+        playerZ: this.playerZ,
+        surfaceY: goSurface.y,
+        surfacePitch: goSurface.pitch,
+        speed: 0,
+        closeness: computeChaserCloseness(
+          this.sideHitStage,
+          this.chaserPositiveCounter
+        ),
+        intensity: computeGhaflaShadowIntensity(
+          this.sideHitStage,
+          this.chaserPositiveCounter
+        ),
+        absorbProgress: this.playerChar.getShadowConsumeProgress(),
+        overtaking: this.shadowConsumedCrash,
+      });
+      this.updateCamera(dt);
+    } else {
+      if (this.gameState === 'title') {
+        this.updatePlayerVisuals(dt, 0);
+      }
+      this.updateCamera(dt);
+    }
+
+    this.renderer.render(this.scene, this.camera);
+    this.scheduleNextFrame();
+  }
+
+  private stepSimulation(dt: number): void {
+    // 1. Update active power-ups & detect flight expiry
+    const wasFlying = this.activePowerUps.has('flight');
+    const activeSet = new Set<PowerUpType>();
+    for (const [type, entry] of this.activePowerUps.entries()) {
+      entry.remaining -= dt;
+      if (entry.remaining <= 0) {
+        this.activePowerUps.delete(type);
+      } else {
+        activeSet.add(type);
+      }
+    }
+    const isFlying = activeSet.has('flight');
+    const hasHoverboard = activeSet.has('hoverboard');
+    const hasHighJump = activeSet.has('high_jump');
+
+    // Keep Flight Safe Landing Zone continuously calibrated & obstacle-free while flying
+    const activeFlightEntry = this.activePowerUps.get('flight');
+    if (isFlying && activeFlightEntry) {
+      this.safeLandingZone = computeSafeLandingZone({
+        currentDistance: this.distance,
+        flightRemaining: activeFlightEntry.remaining,
+        flightSpeed: this.currentSpeed,
+      });
+      this.clearEntitiesInSafeLandingZone();
+    } else if (
+      this.safeLandingZone &&
+      this.distance > this.safeLandingZone.endDistance
+    ) {
+      this.safeLandingZone = null;
+    }
+
+    if (wasFlying && !isFlying) {
+      // Smooth Jetpack-assisted descent into the pre-cleared Safe Landing Zone
+      this.flightDescentTimer = this.flightDescentDuration;
+      this.flightDescentStartY = Math.max(this.playerY, 0.5);
+      this.invulnTimer = Math.max(this.invulnTimer, 1.8);
+      this.playerVy = 0;
+      // Clear leftover high-altitude sky coins and restore upcoming non-safe-zone ground items
+      for (let i = this.activeQuadPoints.length - 1; i >= 0; i--) {
+        const qp = this.activeQuadPoints[i];
+        if (qp.isSky && !qp.collecting) {
+          this.entityGroup.remove(qp.mesh);
+          this.quadPointPool.release(qp.mesh);
+          this.activeQuadPoints.splice(i, 1);
+        } else if (!qp.isSky && qp.z < -8) {
+          qp.mesh.visible = true;
+        }
+      }
+      for (const m of this.activeMorals) {
+        if (m.z < -8) m.mesh.visible = true;
+      }
+    }
+
+    if (this.launchSeqTimer > 0) {
+      this.launchSeqTimer = Math.max(0, this.launchSeqTimer - dt);
+    }
+
+    if (this.powerSurgeTimer > 0) {
+      this.powerSurgeTimer = Math.max(0, this.powerSurgeTimer - dt);
+    }
+
+    // Jetpack flame exhaust trails during flight & smooth descent
+    if (isFlying || this.flightDescentTimer > 0) {
+      this.jetpackTrailAccum += dt;
+      if (this.jetpackTrailAccum >= 0.045) {
+        this.jetpackTrailAccum = 0;
+        const thrustScale = isFlying
+          ? 0.72
+          : 0.35 + (this.flightDescentTimer / this.flightDescentDuration) * 0.4;
+        this.emitVfx(
+          this.playerX - 0.14,
+          this.playerY + 0.88,
+          0.55,
+          0xf97316,
+          1,
+          0.9,
+          -1.2,
+          thrustScale
+        );
+        this.emitVfx(
+          this.playerX + 0.14,
+          this.playerY + 0.88,
+          0.55,
+          0x38bdf8,
+          1,
+          0.85,
+          -1.1,
+          thrustScale * 0.85
+        );
+      }
+    } else {
+      this.jetpackTrailAccum = 0;
+    }
+
+    // Continuous subtle empowerment energy sparkles while any superpower is active
+    const primaryPowerHex = this.getPrimaryActivePowerHex();
+    if (primaryPowerHex !== null) {
+      this.powerTrailAccum += dt;
+      if (this.powerTrailAccum >= 0.085) {
+        this.powerTrailAccum = 0;
+        this.emitVfx(
+          this.playerX + (Math.random() - 0.5) * 0.45,
+          this.playerY + (isFlying ? 0.9 : 0.45),
+          0.38,
+          primaryPowerHex,
+          2,
+          1.4,
+          1.2,
+          0.55
+        );
+      }
+    } else {
+      this.powerTrailAccum = 0;
+    }
+
+    if (this.stumbleTimer > 0) {
+      this.stumbleTimer = Math.max(0, this.stumbleTimer - dt);
+    }
+    if (this.stumbleSlowTimer > 0) {
+      this.stumbleSlowTimer = Math.max(0, this.stumbleSlowTimer - dt);
+    }
+
+    // 2. Smooth gradual speed curve (respects optional Slow Training Speed accessibility toggle)
+    const slowSpeed =
+      this.saveData.settings.slowTrainingSpeed || this.tutorialActive;
+    this.currentSpeed = computeRunningSpeed(
+      this.distance,
+      activeSet,
+      this.stumbleSlowTimer > 0,
+      slowSpeed
+    );
+    const forwardDelta = this.currentSpeed * dt;
+    this.distance += forwardDelta;
+    if (this.collisions === 0) {
+      this.noCollisionDistance = this.distance;
+    }
+
+    // Dynamic 500m Zone transitions (City -> Souq -> Park -> School Campus -> Quiet Night Road)
+    const targetZone = getZoneForDistance(
+      this.distance,
+      this.startingEnvironment
+    );
+    this.currentZoneDef = targetZone;
+    const envBlend = 1 - Math.exp(-1.4 * dt);
+    if (this.scene.background instanceof THREE.Color) {
+      _targetSkyColor.setHex(targetZone.skyColor);
+      this.scene.background.lerp(_targetSkyColor, envBlend);
+    }
+    if (this.scene.fog instanceof THREE.Fog) {
+      _targetFogColor.setHex(targetZone.fogColor);
+      this.scene.fog.color.lerp(_targetFogColor, envBlend);
+      this.scene.fog.near += (targetZone.fogNear - this.scene.fog.near) * envBlend;
+      this.scene.fog.far += (targetZone.fogFar - this.scene.fog.far) * envBlend;
+    }
+    _targetSunColor.setHex(targetZone.sunColor);
+    this.keyLight.color.lerp(_targetSunColor, envBlend);
+    this.keyLight.intensity +=
+      (targetZone.sunIntensity - this.keyLight.intensity) * envBlend;
+    _targetHemiSky.setHex(targetZone.hemiSky);
+    _targetHemiGround.setHex(targetZone.hemiGround);
+    this.hemiLight.color.lerp(_targetHemiSky, envBlend);
+    this.hemiLight.groundColor.lerp(_targetHemiGround, envBlend);
+    this.hemiLight.intensity +=
+      (targetZone.hemiIntensity - this.hemiLight.intensity) * envBlend;
+
+    // 3. Recovery invulnerability timer
+    if (this.invulnTimer > 0) {
+      this.invulnTimer -= dt;
+      if (this.invulnTimer <= 0 && this.gameState === 'recovering') {
+        this.syncBodyState('playing');
+      }
+    }
+
+    // 4. Smooth critically damped lane switching (~0.14s, snappier on «زلاجة بر الوالدين» hoverboard!)
+    // Sub-stepped (<= 10ms) so high hoverboard stiffness stays unconditionally stable even at 20fps!
+    const desiredX = laneToX(this.targetLane);
+    const stiffness = hasHoverboard ? 460 : 330;
+    const damping = hasHoverboard ? 43 : 36;
+    const subSteps = Math.max(1, Math.ceil(dt / 0.01));
+    const subDt = dt / subSteps;
+    for (let s = 0; s < subSteps; s++) {
+      const accel =
+        (desiredX - this.playerX) * stiffness - this.lateralVel * damping;
+      this.lateralVel += accel * subDt;
+      this.playerX += this.lateralVel * subDt;
+    }
+    this.playerX = THREE.MathUtils.clamp(this.playerX, -3.4, 3.4);
+    if (
+      Math.abs(desiredX - this.playerX) < 0.005 &&
+      Math.abs(this.lateralVel) < 0.05
+    ) {
+      this.playerX = desiredX;
+      this.lateralVel = 0;
+    }
+
+    if (this.laneBufferTimer > 0 && this.laneBufferDir !== 0) {
+      this.laneBufferTimer = Math.max(0, this.laneBufferTimer - dt);
+      if (Math.abs(desiredX - this.playerX) <= 0.65) {
+        const buffered = this.laneBufferDir;
+        this.laneBufferDir = 0;
+        this.laneBufferTimer = 0;
+        this.performLaneShift(buffered);
+      }
+    }
+
+    // Hoverboard dynamic carving sparks when banking hard across lanes
+    if (
+      hasHoverboard &&
+      !isFlying &&
+      this.playerY <= this.currentFloorY + 0.16 &&
+      Math.abs(this.lateralVel) > 2.4
+    ) {
+      this.sledSparkAccum += dt;
+      if (this.sledSparkAccum >= 0.045) {
+        this.sledSparkAccum = 0;
+        const sparkSide = this.lateralVel > 0 ? -0.26 : 0.26;
+        this.emitVfx(
+          this.playerX + sparkSide,
+          this.playerY + 0.08,
+          0.42,
+          0x2dd4bf,
+          2,
+          1.9,
+          1.2,
+          0.52
+        );
+        this.emitVfx(
+          this.playerX + sparkSide,
+          this.playerY + 0.08,
+          0.46,
+          0xfef08a,
+          1,
+          1.5,
+          1.0,
+          0.44
+        );
+      }
+    } else {
+      this.sledSparkAccum = 0;
+    }
+
+    // 5. Compute walkable floor height (ground, bus ramp, or bus/truck rooftop)
+    this.currentFloorY =
+      isFlying || this.flightDescentTimer > 0
+        ? 0
+        : computeSupportFloorY(
+            { x: this.playerX, y: this.playerY, z: 0 },
+            this.activeObstacles
+          );
+
+    // 6. Jetpack Flight, Smooth Jetpack Descent, OR Crisp Dynamic Jump & Slide physics
+    if (isFlying) {
+      const targetAlt = PLAYER_PHYSICS.flightAltitude;
+      const prevY = this.playerY;
+      this.playerY += (targetAlt - this.playerY) * (1 - Math.exp(-6.8 * dt));
+      this.playerVy = (this.playerY - prevY) / Math.max(dt, 0.001);
+      this.isSliding = false;
+      this.slideTimer = 0;
+      this.jumpsUsed = 0;
+      this.flightDescentTimer = 0;
+    } else if (this.flightDescentTimer > 0) {
+      // Silky smooth ease-in-out Jetpack descent onto the Safe Landing Zone
+      this.flightDescentTimer = Math.max(0, this.flightDescentTimer - dt);
+      const t = 1 - this.flightDescentTimer / this.flightDescentDuration;
+      const smoothT = t * t * (3 - 2 * t);
+      const prevY = this.playerY;
+      this.playerY =
+        this.flightDescentStartY * (1 - smoothT) + this.currentFloorY * smoothT;
+      this.playerVy = (this.playerY - prevY) / Math.max(dt, 0.001);
+      this.isSliding = false;
+      this.slideTimer = 0;
+      this.jumpsUsed = 0;
+      if (this.flightDescentTimer <= 0) {
+        this.playerY = this.currentFloorY;
+        this.playerVy = 0;
+        this.landingTimer = 0.16;
+        this.camLandDip = Math.min(0.24, this.camLandDip + 0.18);
+        this.playerChar.triggerLandSquash();
+        this.audio.playLand();
+        this.emitVfx(
+          this.playerX,
+          this.playerY + 0.1,
+          0.1,
+          0xfde68a,
+          10,
+          3.1,
+          1.8,
+          0.74
+        );
+      }
+    } else {
+      const heightAboveFloor = this.playerY - this.currentFloorY;
+      if (heightAboveFloor <= 0.05 && this.playerVy <= 0.5) {
+        this.playerY = this.currentFloorY;
+        this.playerVy = 0;
+        this.coyoteTimer = PLAYER_PHYSICS.coyoteTime;
+        this.jumpsUsed = 0;
+      } else {
+        this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
+      }
+
+      if (this.jumpBufferTimer > 0) {
+        this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
+        const jumpRes = tryConsumeJump({
+          playerY: this.playerY,
+          floorY: this.currentFloorY,
+          coyoteTimer: this.coyoteTimer,
+          jumpsUsed: this.jumpsUsed,
+          highJumpActive: hasHighJump,
+          hoverboardActive: hasHoverboard,
+        });
+        if (jumpRes.jumped) {
+          this.playerVy = jumpRes.vy;
+          this.jumpsUsed = jumpRes.jumpsUsed;
+          this.coyoteTimer = 0;
+          this.jumpBufferTimer = 0;
+          this.isSliding = false;
+          this.slideTimer = 0;
+          this.slideBufferTimer = 0;
+          const doFlip = shouldTriggerJumpFlip({
+            hasHoverboard,
+            isHighJump: hasHighJump,
+            previousWasFlip: this.lastJumpWasFlip,
+          });
+          this.lastJumpWasFlip = doFlip;
+          this.playerChar.triggerJumpSquash(doFlip);
+          if (hasHighJump) {
+            this.audio.playHighJump();
+            this.emitVfx(
+              this.playerX,
+              this.playerY + 0.18,
+              0.1,
+              0xa855f7,
+              12,
+              3.2,
+              3.2,
+              0.85
+            );
+          } else {
+            this.audio.playJump();
+            this.emitVfx(
+              this.playerX,
+              this.playerY + 0.12,
+              0.1,
+              doFlip ? 0x38bdf8 : 0xd8d3c8,
+              doFlip ? 8 : 6,
+              2.4,
+              2.0,
+              0.7
+            );
+          }
+          this.advanceTutorial('jump');
+        }
+      }
+
+      if (this.slideBufferTimer > 0) {
+        this.slideBufferTimer = Math.max(0, this.slideBufferTimer - dt);
+        if (this.playerY <= this.currentFloorY + 0.08) {
+          this.isSliding = true;
+          this.slideTimer = PLAYER_PHYSICS.slideDuration;
+          this.slideBufferTimer = 0;
+          this.audio.playSlide();
+          this.emitVfx(
+            this.playerX,
+            this.playerY + 0.12,
+            0.3,
+            0xc7c2b6,
+            5,
+            2.0,
+            1.2,
+            0.62
+          );
+          this.advanceTutorial('slide');
+        }
+      }
+
+      if (this.isSliding) {
+        this.slideTimer -= dt;
+        this.slideVfxAccum += dt;
+        if (this.slideVfxAccum >= 0.055) {
+          this.slideVfxAccum = 0;
+          this.emitVfx(
+            this.playerX,
+            this.playerY + 0.09,
+            0.36,
+            0xcfcac0,
+            2,
+            1.6,
+            0.9,
+            0.48
+          );
+        }
+        if (this.slideTimer <= 0) {
+          this.isSliding = false;
+          this.slideVfxAccum = 0;
+        }
+      }
+
+      const wasAirborne = this.playerY > this.currentFloorY + 0.02;
+      if (wasAirborne || this.playerVy > 0) {
+        const grav =
+          this.slideBufferTimer > 0 || this.playerVy < -15
+            ? PLAYER_PHYSICS.fastFallGravity
+            : hasHighJump
+            ? PLAYER_PHYSICS.highJumpGravity
+            : PLAYER_PHYSICS.gravity;
+        this.playerVy -= grav * dt;
+        this.playerY += this.playerVy * dt;
+        if (this.playerY <= this.currentFloorY) {
+          this.playerY = this.currentFloorY;
+          this.playerVy = 0;
+          this.jumpsUsed = 0;
+          this.landingTimer = 0.14;
+          this.camLandDip = Math.min(0.26, this.camLandDip + 0.2);
+          this.playerChar.triggerLandSquash();
+          this.audio.playLand();
+          this.emitVfx(
+            this.playerX,
+            this.playerY + 0.1,
+            0,
+            0xd8d3c8,
+            8,
+            2.8,
+            1.6,
+            0.72
+          );
+        }
+      }
+    }
+
+    if (this.landingTimer > 0) {
+      this.landingTimer = Math.max(0, this.landingTimer - dt);
+    }
+
+    // Derive PlayerActionState
+    if (isFlying || this.flightDescentTimer > 0.12) {
+      this.playerAction = 'flying';
+    } else if (this.playerY > this.currentFloorY + 0.08) {
+      this.playerAction = this.playerVy > 0 ? 'jumping' : 'falling';
+    } else if (this.isSliding) {
+      this.playerAction = 'sliding';
+    } else if (hasHoverboard) {
+      this.playerAction = 'hoverboard';
+    } else if (this.landingTimer > 0) {
+      this.playerAction = 'landing';
+    } else if (Math.abs(this.lateralVel) > 2.2) {
+      this.playerAction = 'lane_changing';
+    } else if (this.invulnTimer > 0) {
+      this.playerAction = 'recovering';
+    } else {
+      this.playerAction = 'running';
+    }
+
+    this.playerChar.root.position.set(this.playerX, this.playerY, this.playerZ);
+    this.updatePlayerVisuals(dt, this.currentSpeed);
+
+    // Update Symbolic Chaser «الغفلة»:
+    // - Climbs onto bus ramps & vehicle rooftops behind the runner
+    // - Gradually drops back & fades away over 10s of clean running as if outrun!
+    if (this.chaserActive && !this.shadowConsumedCrash && !isFlying) {
+      this.chaserOutrunTimer += dt;
+      const outrunCheck = computeGhaflaOutrunState(
+        this.chaserOutrunTimer,
+        GHAFLA_OUTRUN_DURATION_S
+      );
+      if (outrunCheck.cleared) {
+        this.sideHitStage = 0;
+        this.chaserActive = false;
+        this.chaserPositiveCounter = 0;
+        this.chaserOutrunTimer = 0;
+      }
+    }
+    const outrunState = computeGhaflaOutrunState(
+      this.chaserOutrunTimer,
+      GHAFLA_OUTRUN_DURATION_S
+    );
+    const chaserCloseness = computeChaserCloseness(
+      this.sideHitStage,
+      this.chaserPositiveCounter
+    );
+    const chaserIntensity = computeGhaflaShadowIntensity(
+      this.sideHitStage,
+      this.chaserPositiveCounter
+    );
+    const chaserSurface = computeChaserSurface(
+      { x: this.chaser.root.position.x, z: this.chaser.root.position.z },
+      this.currentFloorY,
+      this.activeObstacles
+    );
+    this.chaser.update({
+      dt,
+      elapsed: this.elapsedTime,
+      active: this.chaserActive && !isFlying,
+      playerX: this.playerX,
+      playerY: this.playerY,
+      playerZ: this.playerZ,
+      surfaceY: chaserSurface.y,
+      surfacePitch: chaserSurface.pitch,
+      speed: this.currentSpeed,
+      closeness: chaserCloseness,
+      intensity: chaserIntensity,
+      outrunLagZ: outrunState.extraLagZ,
+      outrunFade: outrunState.fadeFactor,
+      absorbProgress: this.playerChar.getShadowConsumeProgress(),
+      overtaking: this.shadowConsumedCrash || this.sideHitStage >= 3,
+    });
+
+    // 7. Scroll & dynamically swap boulevard segments for 500m zone transitions
+    let minSegZ = Infinity;
+    for (const seg of this.segments) {
+      seg.position.z += forwardDelta;
+      if (seg.position.z < minSegZ) minSegZ = seg.position.z;
+    }
+    for (let i = 0; i < this.segments.length; i++) {
+      const seg = this.segments[i];
+      if (seg.position.z > SEGMENT_LENGTH + 18) {
+        const nextZ = minSegZ - SEGMENT_LENGTH;
+        if (seg.userData.envId !== targetZone.id) {
+          this.envGroup.remove(seg);
+          const fresh = this.builder.createEnvironmentSegment(
+            targetZone.id,
+            this.segmentCounter++
+          );
+          fresh.position.z = nextZ;
+          this.envGroup.add(fresh);
+          this.segments[i] = fresh;
+        } else {
+          seg.position.z = nextZ;
+        }
+        minSegZ = nextZ;
+      }
+    }
+
+    // 8. Advance spawn cursor & populate fair patterns ahead
+    this.spawnZCursor += forwardDelta;
+    while (this.spawnZCursor > -195) {
+      this.spawnNextPattern();
+    }
+
+    // 9. Update Obstacles, Early Moving Vehicle Warnings & Fair Real-Geometry Collisions
+    const hasShield = activeSet.has('shield');
+    const hasSpeedBoost = activeSet.has('speed_boost');
+    const hasSecondChancePU = activeSet.has('second_chance');
+    const warnings: VehicleWarning[] = [];
+
+    const oncomingMult = computeOncomingVehicleSpeedMultiplier(this.distance);
+    for (let i = this.activeObstacles.length - 1; i >= 0; i--) {
+      const obs = this.activeObstacles[i];
+      const spec = OBSTACLE_SPECS[obs.kind];
+      const extraSpeed = (spec.speed ?? 0) * oncomingMult;
+      obs.z += (this.currentSpeed + extraSpeed) * dt;
+      obs.mesh.position.z = obs.z;
+
+      // Early oncoming vehicle warning (>= 1.2s ahead!)
+      if (extraSpeed > 0 && obs.z < -8 && obs.z > -82) {
+        warnings.push({
+          lane: obs.lane,
+          distance: Math.round(Math.abs(obs.z)),
+        });
+        const pulse = 1.6 + Math.sin(this.elapsedTime * 18) * 1.4;
+        obs.mesh.traverse((child) => {
+          if (child.name === 'warningHeadlight' && child instanceof THREE.Mesh) {
+            const mat = child.material as THREE.MeshStandardMaterial;
+            if (mat && 'emissiveIntensity' in mat) {
+              mat.emissiveIntensity = pulse;
+            }
+          }
+        });
+        if (!obs.warned && obs.z > -64) {
+          obs.warned = true;
+          this.audio.playVehicleWarning();
+        }
+      }
+
+      if (!obs.passed && obs.z > spec.length * 0.5 + 2.0) {
+        obs.passed = true;
+        if (!obs.hit) this.obstaclesAvoided += 1;
+      }
+
+      if (
+        !isFlying &&
+        !obs.hit &&
+        this.invulnTimer <= 0 &&
+        Math.abs(obs.z) < spec.length * 0.5 + 1.35
+      ) {
+        const colKind = classifyObstacleCollision(
+          {
+            x: this.playerX,
+            y: this.playerY,
+            z: 0,
+            isSliding: this.isSliding,
+            lateralVelocity: this.lateralVel,
+            targetX: laneToX(this.targetLane),
+          },
+          { kind: obs.kind, x: obs.x, z: obs.z }
+        );
+
+        if (colKind === 'side') {
+          if (!obs.sideGrazed) {
+            obs.sideGrazed = true;
+            const esc = evaluateSideCollisionEscalation(this.sideHitStage);
+            if (!esc.fatal) {
+              this.sideHitStage = esc.nextStage;
+              this.stumbleTimer = STUMBLE_WINDOW_S;
+              this.stumbleSlowTimer = esc.nextStage >= 2 ? 1.05 : 0.85;
+              this.activateChaser(esc.nextStage);
+
+              const pushDir = this.playerX <= obs.x ? -1 : 1;
+              const safeLane =
+                this.previousLane !== obs.lane
+                  ? this.previousLane
+                  : clampLane(obs.lane + pushDir);
+              this.targetLane = safeLane;
+              this.lateralVel = pushDir * 7.5;
+              this.camTrauma = Math.min(
+                1,
+                this.camTrauma + (esc.nextStage >= 2 ? 0.46 : 0.32)
+              );
+              this.playerChar.triggerSideBrush(pushDir);
+              this.playerChar.triggerDizzy(esc.nextStage >= 2 ? 2.6 : 2.1);
+              this.audio.playStumble();
+              this.vibrateDevice(esc.nextStage >= 2 ? [45, 25, 55] : 40);
+              this.emitVfx(
+                (this.playerX + obs.x) * 0.5,
+                Math.max(0.45, this.playerY + 0.65),
+                0.08,
+                esc.nextStage >= 2 ? 0xef4444 : 0xfef08a,
+                esc.nextStage >= 2 ? 11 : 8,
+                2.6,
+                1.9,
+                0.65
+              );
+              this.emitVfx(
+                (this.playerX + obs.x) * 0.5,
+                Math.max(0.45, this.playerY + 0.55),
+                0.08,
+                esc.nextStage >= 2 ? 0x160a1e : 0xe2dfd5,
+                esc.nextStage >= 2 ? 9 : 5,
+                2.4,
+                1.4,
+                0.62
+              );
+              this.emitHud();
+            } else {
+              obs.hit = true;
+              const isProtected =
+                hasSpeedBoost || hasHoverboard || hasShield || hasSecondChancePU;
+              if (!isProtected) {
+                this.sideHitStage = esc.nextStage; // 3 — «الغفلة» overtakes!
+                this.chaserActive = true;
+                this.shadowConsumedCrash = true;
+                this.playerChar.triggerShadowConsumption();
+              }
+              this.handleCollision(
+                obs,
+                'stumble',
+                hasShield,
+                hasHoverboard,
+                hasSpeedBoost,
+                hasSecondChancePU,
+                !isProtected
+              );
+              if (
+                this.gameState === 'crashing' ||
+                this.gameState === 'gameover'
+              ) {
+                return;
+              }
+            }
+          }
+        } else if (colKind === 'frontal') {
+          obs.hit = true;
+          this.handleCollision(
+            obs,
+            spec.crashCause,
+            hasShield,
+            hasHoverboard,
+            hasSpeedBoost,
+            hasSecondChancePU
+          );
+          if (this.gameState === 'crashing' || this.gameState === 'gameover') {
+            return;
+          }
+        }
+      }
+
+      if (obs.z > spec.length * 0.5 + 16) {
+        this.entityGroup.remove(obs.mesh);
+        this.obstaclePool.release(obs.kind, obs.mesh);
+        this.activeObstacles.splice(i, 1);
+      }
+    }
+    this.vehicleWarnings = warnings;
+
+    // 10. Update Sculptural Moral Value Emblems (Hidden completely below during Flight!)
+    const hasMagnet = activeSet.has('magnet');
+    const hasFocus = activeSet.has('focus_mode');
+    const hasMultiplier = activeSet.has('score_multiplier');
+
+    for (let i = this.activeMorals.length - 1; i >= 0; i--) {
+      const item = this.activeMorals[i];
+      item.z += forwardDelta;
+
+      if (isFlying) {
+        item.mesh.visible = false;
+      } else {
+        item.mesh.visible = true;
+        const core = item.mesh.getObjectByName('spinCore');
+        const halo = item.mesh.getObjectByName('spinHalo');
+        if (core) {
+          core.rotation.y += dt * 2.1;
+          core.position.y = 1.28 + Math.sin(this.elapsedTime * 3.2 + item.id) * 0.12;
+        }
+        if (halo) {
+          halo.rotation.z += dt * 1.6;
+          halo.rotation.y -= dt * 0.9;
+        }
+      }
+
+      if (
+        !isFlying &&
+        !item.collected &&
+        shouldMagnetAttract(item.value.isPositive, hasMagnet) &&
+        item.z > -16 &&
+        item.z < 1.8
+      ) {
+        const pull = 1 - Math.exp(-11 * dt);
+        item.x += (this.playerX - item.x) * pull;
+        item.mesh.position.x = item.x;
+      }
+      item.mesh.position.z = item.z;
+
+      const pickupHalfX =
+        item.value.isPositive && (hasFocus || hasHoverboard) ? 1.48 : 1.15;
+      if (
+        !item.collected &&
+        !isFlying &&
+        Math.abs(item.z) < 1.38 &&
+        Math.abs(item.x - this.playerX) < pickupHalfX &&
+        this.playerY < 3.15
+      ) {
+        item.collected = true;
+        this.collectMoralChoice(item, hasMultiplier);
+        this.entityGroup.remove(item.mesh);
+        this.activeMorals.splice(i, 1);
+        continue;
+      }
+
+      if (item.z > 16) {
+        this.entityGroup.remove(item.mesh);
+        this.activeMorals.splice(i, 1);
+      }
+    }
+    this.updateMoralSignVisibility();
+
+    // 11. Update 4-Sided Quad Collectible Points (+1 «رصيد القيم» each, +2 with «الصدقة», magnetized by «الصاحب الصالح»)
+    // During Flight, hide ALL ground quad points and keep spawning rich aerial sky ribbons!
+    if (this.quadComboTimer > 0) {
+      this.quadComboTimer = Math.max(0, this.quadComboTimer - dt);
+      if (this.quadComboTimer <= 0) {
+        this.quadCombo = 0;
+      }
+    }
+
+    const quadPickupHalfX = hasHoverboard ? 1.45 : isFlying ? 1.32 : 1.18;
+    const quadValue = computeQuadPointValue(hasMultiplier);
+    let farthestSkyZ = 0;
+
+    for (let i = this.activeQuadPoints.length - 1; i >= 0; i--) {
+      const qp = this.activeQuadPoints[i];
+      const spinObj = qp.mesh.getObjectByName('quadSpin');
+
+      // Gentle, clean yellow quad-coin pickup dissolve (subtle & uncluttered)
+      if (qp.collecting) {
+        qp.collectTimer = Math.max(0, (qp.collectTimer ?? 0) - dt);
+        const progress = 1 - qp.collectTimer / 0.13;
+        qp.y += 2.4 * dt;
+        qp.z += forwardDelta * 0.12;
+        qp.mesh.position.set(qp.x, qp.y, qp.z);
+        if (spinObj) {
+          spinObj.rotation.y += dt * 14;
+          const popScale =
+            progress < 0.35
+              ? 1 + (progress / 0.35) * 0.16
+              : Math.max(0.03, 1.16 * (1 - (progress - 0.35) / 0.65));
+          spinObj.scale.setScalar(popScale);
+        }
+        const flashRing = qp.mesh.getObjectByName('coinFlashRing');
+        if (flashRing) {
+          flashRing.visible = progress < 0.7;
+          const ringScale =
+            progress < 0.45
+              ? 0.45 + (progress / 0.45) * 0.55
+              : Math.max(0.05, 1.0 * (1 - (progress - 0.45) / 0.35));
+          flashRing.scale.setScalar(ringScale);
+          flashRing.rotation.z = progress * 1.4;
+        }
+        const shadowObj = qp.mesh.getObjectByName('quadGlint');
+        if (shadowObj) shadowObj.visible = false;
+        if (qp.collectTimer <= 0) {
+          this.entityGroup.remove(qp.mesh);
+          this.quadPointPool.release(qp.mesh);
+          this.activeQuadPoints.splice(i, 1);
+        }
+        continue;
+      }
+
+      qp.z += forwardDelta;
+
+      if (isFlying && !qp.isSky) {
+        qp.mesh.visible = false;
+        qp.mesh.position.z = qp.z;
+        if (qp.z > 12) {
+          this.entityGroup.remove(qp.mesh);
+          this.quadPointPool.release(qp.mesh);
+          this.activeQuadPoints.splice(i, 1);
+        }
+        continue;
+      }
+
+      qp.mesh.visible = true;
+      if (qp.isSky && qp.z < farthestSkyZ) {
+        farthestSkyZ = qp.z;
+      }
+
+      if (spinObj) {
+        spinObj.rotation.y += dt * 3.4;
+        // Intermittent sharp 4-point specular glint flashes synced to coin angle without blowing out shape detail
+        const coinGlint = spinObj.getObjectByName('coinGlint');
+        if (coinGlint) {
+          const flashWave = Math.sin(this.elapsedTime * 6.8 + qp.id * 1.45);
+          const sharpFlash = flashWave > 0.25 ? Math.pow((flashWave - 0.25) / 0.75, 1.6) : 0;
+          coinGlint.visible = sharpFlash > 0.06;
+          coinGlint.scale.setScalar(0.35 + sharpFlash * 1.15);
+          coinGlint.rotation.z = this.elapsedTime * 1.4 + qp.id;
+        }
+        const coinGlintB = spinObj.getObjectByName('coinGlintB');
+        if (coinGlintB) {
+          const flashWaveB = Math.sin(this.elapsedTime * 6.8 + qp.id * 1.45 + Math.PI * 0.92);
+          const sharpFlashB = flashWaveB > 0.32 ? Math.pow((flashWaveB - 0.32) / 0.68, 1.6) : 0;
+          coinGlintB.visible = sharpFlashB > 0.06;
+          coinGlintB.scale.setScalar(0.28 + sharpFlashB * 0.95);
+          coinGlintB.rotation.z = -this.elapsedTime * 1.2 + qp.id;
+        }
+      }
+
+      // «الصاحب الصالح» magnet attracts visible golden coins smoothly from all 3 lanes & heights!
+      if (hasMagnet && qp.z > -26 && qp.z < 2.4) {
+        const pull = 1 - Math.exp(-13.5 * dt);
+        qp.x += (this.playerX - qp.x) * pull;
+        qp.y += (this.playerY + 1.0 - qp.y) * pull;
+        if (qp.z < 0) {
+          qp.z += Math.min(Math.abs(qp.z), 14 * dt);
+        }
+      } else {
+        qp.y = qp.baseY + Math.sin(this.elapsedTime * 4.2 + qp.id * 0.65) * 0.1;
+      }
+
+      qp.mesh.position.set(qp.x, qp.y, qp.z);
+
+      const playerCenterY = this.playerY + (this.isSliding ? 0.45 : 0.92);
+      if (
+        !qp.collected &&
+        Math.abs(qp.z) < 1.38 &&
+        Math.abs(qp.x - this.playerX) < quadPickupHalfX &&
+        Math.abs(qp.y - playerCenterY) < 1.48
+      ) {
+        qp.collected = true;
+        qp.collecting = true;
+        qp.collectTimer = 0.13;
+        this.moralState.valuesScore += quadValue;
+        this.audio.playQuadPoint(this.quadCombo);
+        this.quadCombo = Math.min(12, this.quadCombo + 1);
+        this.quadComboTimer = 0.85;
+        // Subtle, soft pale-yellow pickup sparkle (zero visual clutter)
+        this.emitVfx(qp.x, qp.y, 0, 0xfff59d, 2, 1.4, 1.3, 0.42);
+        continue;
+      }
+
+      if (qp.z > 12) {
+        this.entityGroup.remove(qp.mesh);
+        this.quadPointPool.release(qp.mesh);
+        this.activeQuadPoints.splice(i, 1);
+      }
+    }
+
+    // Replenish aerial sky coins while flight still has runway BEFORE the Safe Landing Zone
+    const flightEntry = this.activePowerUps.get('flight');
+    if (isFlying && flightEntry && flightEntry.remaining > 2.2 && farthestSkyZ > -86) {
+      this.spawnSkyQuadTrail(Math.min(-90, farthestSkyZ - 4));
+    }
+  }
+
+  private activateChaser(stage = 1): void {
+    this.sideHitStage = Math.max(this.sideHitStage, stage);
+    this.chaserActive = true;
+    this.chaserPositiveCounter = 0;
+    this.chaserOutrunTimer = 0;
+  }
+
+  private collectMoralChoice(
+    item: ActiveMoralItem,
+    hasMultiplier: boolean
+  ): void {
+    const permMult = this.saveData.permanentMultiplier || 1.0;
+    const res = applyMoralChoice(
+      this.moralState,
+      item.value,
+      hasMultiplier,
+      permMult
+    );
+    this.moralState = res.next;
+
+    if (item.value.isPositive) {
+      this.recordRunValue(item.value.id);
+      if (item.value.id === 'honesty') this.runHonesty += 1;
+      if (item.value.id === 'trustworthiness') this.runTrustworthiness += 1;
+      if (item.value.id === 'charity') this.runCharity += 1;
+      if (item.value.isKindnessRelated) this.runKindness += 1;
+      const prev = this.positiveCountsById.get(item.value.id);
+      this.positiveCountsById.set(item.value.id, {
+        val: item.value,
+        count: (prev?.count ?? 0) + 1,
+      });
+
+      if (this.chaserActive || this.sideHitStage > 0) {
+        const rec = applyChaserPositiveRecovery(
+          Math.max(1, this.sideHitStage),
+          this.chaserPositiveCounter
+        );
+        this.sideHitStage = rec.nextStage;
+        this.chaserPositiveCounter = rec.nextCounter;
+        this.chaserActive = rec.chaserActive;
+      }
+
+      this.audio.playPositiveMoral(this.moralState.streak);
+      this.emitVfx(item.x, 1.35, 0, 0x14b8a6, 12, 3.6, 3.8, 0.9);
+      this.emitVfx(item.x, 1.5, 0, 0xd4af37, 5, 2.8, 4.4, 0.75);
+      this.advanceTutorial('gate');
+
+      // Activate mapped Superpower directly from the Moral Value with smooth empowerment VFX!
+      const triggeredPower =
+        item.value.powerUp ?? getPowerUpForMoralValue(item.value.id);
+      if (triggeredPower) {
+        const pDef = POWERUP_DEFS[triggeredPower];
+        this.activePowerUps.set(triggeredPower, {
+          type: triggeredPower,
+          remaining: pDef.duration,
+          duration: pDef.duration,
+        });
+        this.powerSurgeTimer = 0.65;
+        this.playerChar.triggerPowerActivationVfx(pDef.hex);
+
+        if (triggeredPower === 'flight') {
+          this.flightDescentTimer = 0;
+          // Proactively reserve a 100% obstacle/coin-free Safe Landing Zone ahead before flight expires!
+          this.safeLandingZone = computeSafeLandingZone({
+            currentDistance: this.distance,
+            flightRemaining: pDef.duration,
+            flightSpeed: Math.max(this.currentSpeed, BASE_START_SPEED * 1.15),
+          });
+          this.clearEntitiesInSafeLandingZone();
+          // Immediately hide ALL ground coins & ground moral/superpower collectibles below!
+          for (const qp of this.activeQuadPoints) {
+            if (!qp.isSky) qp.mesh.visible = false;
+          }
+          for (const m of this.activeMorals) {
+            m.mesh.visible = false;
+          }
+          this.spawnSkyQuadTrail(-14);
+          this.audio.playFlight();
+        } else if (triggeredPower === 'high_jump') {
+          // Immediately convert any upcoming slide-only obstacles into jumpable low barriers with high quad arcs!
+          for (const obs of this.activeObstacles) {
+            if (obs.z < -2 && isSlideOnlyObstacle(obs.kind)) {
+              this.entityGroup.remove(obs.mesh);
+              this.obstaclePool.release(obs.kind, obs.mesh);
+              const replacement = this.obstaclePool.acquire('low_barrier');
+              replacement.position.set(obs.x, 0, obs.z);
+              this.entityGroup.add(replacement);
+              obs.kind = 'low_barrier';
+              obs.mesh = replacement;
+              const highArc = [
+                { dz: 4.0, y: 1.55 },
+                { dz: 2.0, y: 2.65 },
+                { dz: 0.0, y: 3.35 },
+                { dz: -2.0, y: 2.65 },
+                { dz: -4.0, y: 1.55 },
+              ];
+              for (const pt of highArc) {
+                this.spawnQuadPoint(obs.lane, pt.y, obs.z + pt.dz);
+              }
+            }
+          }
+          this.audio.playPowerUp();
+        } else if (triggeredPower === 'hoverboard') {
+          this.audio.playHoverboard();
+        } else {
+          this.audio.playPowerUp();
+        }
+
+        this.emitVfx(
+          this.playerX,
+          this.playerY + 1.15,
+          0,
+          pDef.hex,
+          18,
+          4.6,
+          4.0,
+          1.05
+        );
+        this.emitVfx(
+          this.playerX,
+          this.playerY + 1.3,
+          0,
+          0xfef08a,
+          10,
+          3.4,
+          4.4,
+          0.78
+        );
+      }
+
+      if (
+        this.moralState.streak === 3 ||
+        this.moralState.streak === 5 ||
+        this.moralState.streak === 10 ||
+        this.moralState.streak === 20
+      ) {
+        this.streakCelebration = {
+          id: this.feedbackCounter++,
+          milestone: this.moralState.streak as 3 | 5 | 10 | 20,
+          timestamp: performance.now(),
+        };
+        this.audio.playStreakCelebration();
+      }
+    } else {
+      if (item.value.isSpeechRelated) this.negativeSpeechHit = true;
+      this.hitNegativeValues.push(item.value);
+      this.activateChaser(1);
+      this.audio.playNegativeMoral();
+      this.camTrauma = Math.min(1, this.camTrauma + 0.18);
+      this.emitVfx(item.x, 1.2, 0, 0xf59e0b, 10, 3.0, 2.2, 0.85);
+    }
+
+    // Single clear floating notification (replaces any previous one immediately — never stacks)
+    this.recentFeedback = {
+      id: this.feedbackCounter++,
+      ar: item.value.ar,
+      en: item.value.en,
+      delta: res.delta,
+      isPositive: item.value.isPositive,
+      streakBonus: res.streakBonus > 0 ? res.streakBonus : undefined,
+      powerAr: item.value.powerLabelAr,
+      powerEn: item.value.powerLabelEn,
+      timestamp: performance.now(),
+    };
+    this.emitHud();
+  }
+
+  private handleCollision(
+    obs: ActiveObstacle,
+    cause: CrashCauseKey,
+    hasShield: boolean,
+    hasHoverboard: boolean,
+    hasSpeedBoost: boolean,
+    hasSecondChancePU: boolean,
+    isShadowConsumed = false
+  ): void {
+    if (hasSpeedBoost) {
+      this.sideHitStage = 0;
+      this.chaserActive = false;
+      this.chaserPositiveCounter = 0;
+      this.chaserOutrunTimer = 0;
+      this.audio.playShieldBreak();
+      this.camTrauma = Math.min(1, this.camTrauma + 0.35);
+      this.emitVfx(obs.x, 1.0, 0, 0xf59e0b, 16, 4.8, 4.0, 1.1);
+      this.entityGroup.remove(obs.mesh);
+      return;
+    }
+
+    if (hasHoverboard) {
+      this.activePowerUps.delete('hoverboard');
+      this.stumbleTimer = 0;
+      this.sideHitStage = 0;
+      this.chaserActive = false;
+      this.chaserPositiveCounter = 0;
+      this.chaserOutrunTimer = 0;
+      this.invulnTimer = 2.0;
+      this.hitstopTimer = PLAYER_PHYSICS.hitstopDuration;
+      this.camTrauma = Math.min(1, this.camTrauma + 0.42);
+      this.audio.playShieldBreak();
+      this.vibrateDevice(55);
+      this.playerChar.triggerHitFlash();
+      this.emitVfx(this.playerX, 0.9, 0, 0x2dd4bf, 20, 4.8, 3.8, 1.1);
+      // Subway-Surfers-style shockwave clears immediate obstacles so runner glides onward safely
+      for (let j = this.activeObstacles.length - 1; j >= 0; j--) {
+        const nearby = this.activeObstacles[j];
+        if (nearby.z > -24 && nearby.z < 6) {
+          this.entityGroup.remove(nearby.mesh);
+          this.obstaclePool.release(nearby.kind, nearby.mesh);
+          this.activeObstacles.splice(j, 1);
+        }
+      }
+      this.syncBodyState('recovering');
+      this.emitHud();
+      return;
+    }
+
+    if (hasShield) {
+      this.activePowerUps.delete('shield');
+      this.stumbleTimer = 0;
+      this.sideHitStage = 0;
+      this.chaserActive = false;
+      this.chaserPositiveCounter = 0;
+      this.chaserOutrunTimer = 0;
+      this.invulnTimer = 2.0;
+      this.hitstopTimer = PLAYER_PHYSICS.hitstopDuration;
+      this.camTrauma = Math.min(1, this.camTrauma + 0.44);
+      this.audio.playShieldBreak();
+      this.vibrateDevice(55);
+      this.playerChar.triggerHitFlash();
+      this.emitVfx(this.playerX, 1.1, 0, 0x38bdf8, 20, 4.8, 3.8, 1.1);
+      this.syncBodyState('recovering');
+      this.emitHud();
+      return;
+    }
+
+    if (hasSecondChancePU) {
+      this.activePowerUps.delete('second_chance');
+      this.collisions += 1;
+      this.stumbleTimer = 0;
+      this.sideHitStage = 0;
+      this.chaserActive = false;
+      this.chaserPositiveCounter = 0;
+      this.chaserOutrunTimer = 0;
+      this.invulnTimer = PLAYER_PHYSICS.recoveryInvulnDuration;
+      this.hitstopTimer = PLAYER_PHYSICS.hitstopDuration;
+      this.camTrauma = Math.min(1, this.camTrauma + 0.48);
+      this.audio.playShieldBreak();
+      this.playerChar.triggerHitFlash();
+      this.emitVfx(this.playerX, 1.1, 0, 0xec4899, 20, 4.8, 4.2, 1.15);
+      this.syncBodyState('recovering');
+      this.emitHud();
+      return;
+    }
+
+    // Real collision: push runner cleanly out in front of obstacle (never inside mesh!),
+    // reset «سلسلة القيم» WITHOUT deducting earned «رصيد القيم»!
+    const spec = OBSTACLE_SPECS[obs.kind];
+    const safeFrontZ = Math.max(0.32, obs.z + spec.length * 0.5 + 0.56);
+    this.playerZ = Math.min(safeFrontZ, 2.15);
+    this.playerChar.root.position.set(this.playerX, this.playerY, this.playerZ);
+
+    // Subtle physical jolt on the struck obstacle
+    this.joltedObstacle = {
+      mesh: obs.mesh,
+      baseX: obs.mesh.position.x,
+      baseZ: obs.mesh.position.z,
+      timer: 0.25,
+    };
+
+    // Reset streak gently on impact without deducting valuesScore
+    this.moralState.streak = 0;
+    this.moralState.baseMultiplier = 1.0;
+
+    this.lastCrashCause = cause;
+    this.collisions += 1;
+    this.currentSpeed = 0;
+    this.lateralVel = 0;
+    this.laneBufferDir = 0;
+    this.laneBufferTimer = 0;
+    this.jumpBufferTimer = 0;
+    this.slideBufferTimer = 0;
+    this.isSliding = false;
+    this.camTrauma = isShadowConsumed ? 0.72 : 0.85;
+    this.camShakeTimer = isShadowConsumed ? 0.22 : 0.28;
+    this.crashTimer = isShadowConsumed
+      ? SHADOW_LOSS_SEQUENCE_DURATION_S
+      : CRASH_SEQUENCE_DURATION_S;
+    this.playerAction = 'collision';
+
+    if (isShadowConsumed) {
+      // Complete halt + full pitch-black consumption + slow dramatic fall pause before final summary
+      this.joltedObstacle = null;
+      this.playerVy = Math.min(0, this.playerVy);
+      this.shadowConsumedCrash = true;
+      this.sideHitStage = 3;
+      this.chaserActive = true;
+      this.playerChar.triggerShadowConsumption();
+    } else {
+      this.shadowConsumedCrash = false;
+      this.playerChar.triggerHitFlash();
+    }
+
+    this.audio.playCollision(cause);
+    this.audio.stopAmbient();
+    this.vibrateDevice([75, 35, 110]);
+
+    if (isShadowConsumed) {
+      // Abyssal shadow mist + dark crimson embers enveloping the runner
+      this.emitVfx(
+        this.playerX,
+        Math.max(0.55, this.playerY + 0.55),
+        this.playerZ,
+        0x07040c,
+        22,
+        3.8,
+        3.1,
+        1.25
+      );
+      this.emitVfx(
+        this.playerX,
+        Math.max(0.65, this.playerY + 0.7),
+        this.playerZ,
+        0x7f1d1d,
+        10,
+        3.0,
+        2.6,
+        0.85
+      );
+    } else {
+      const impactColor =
+        cause === 'crate'
+          ? 0xb48452
+          : cause === 'vehicle'
+          ? 0xfbbf24
+          : 0xd4c9b8;
+      this.emitVfx(
+        this.playerX,
+        Math.max(0.75, this.playerY + 0.55),
+        this.playerZ,
+        impactColor,
+        20,
+        4.4,
+        3.6,
+        1.05
+      );
+    }
+
+    this.syncBodyState('crashing');
+    this.emitHud();
+  }
+
+  private finalizeRun(): void {
+    this.audio.setMusicDucked(false);
+    const dist = Math.floor(this.distance);
+    const valuesEarned = this.moralState.valuesScore;
+    const cleanSpeechRun = dist >= 300 && !this.negativeSpeechHit;
+
+    const runMetrics = {
+      positiveCollected: this.moralState.positiveCollected,
+      negativeAvoided: this.negativeAvoided,
+      distance: dist,
+      honestyCollected: this.runHonesty,
+      trustworthinessCollected: this.runTrustworthiness,
+      charityCollected: this.runCharity,
+      noCollisionDistance: this.noCollisionDistance,
+      longestStreak: this.moralState.longestStreak,
+      valuesEarned,
+      quizzesCorrect: this.runQuizzesCorrect,
+    };
+
+    const missionEval = evaluateMissions(
+      this.saveData.missionProgress,
+      this.saveData.completedMissions,
+      runMetrics
+    );
+
+    const todayKey = SaveManager.getTodayDateKey();
+    const updatedDailyChallenges = updateDailyChallenges(
+      this.saveData.dailyChallenges,
+      todayKey,
+      runMetrics
+    );
+
+    const permMult = missionEval.permanentMultiplier;
+    const prevStats = this.saveData.stats;
+    const isNewBest = valuesEarned > prevStats.bestValuesRun;
+
+    const nextStats = {
+      bestDistance: Math.max(prevStats.bestDistance, dist),
+      bestValuesRun: Math.max(prevStats.bestValuesRun, valuesEarned),
+      bestMultiplier: Math.max(
+        prevStats.bestMultiplier,
+        this.moralState.bestMultiplier
+      ),
+      bestStreak: Math.max(prevStats.bestStreak, this.moralState.longestStreak),
+      totalRuns: prevStats.totalRuns + 1,
+      totalDistance: prevStats.totalDistance + dist,
+      totalPositiveChoices:
+        prevStats.totalPositiveChoices + this.moralState.positiveCollected,
+      totalNegativeChoices:
+        prevStats.totalNegativeChoices + this.moralState.negativeCollected,
+      totalObstaclesAvoided:
+        prevStats.totalObstaclesAvoided + this.obstaclesAvoided,
+      totalHonesty: prevStats.totalHonesty + this.runHonesty,
+      totalTrustworthiness:
+        prevStats.totalTrustworthiness + this.runTrustworthiness,
+      totalKindness: prevStats.totalKindness + this.runKindness,
+      totalCharity: prevStats.totalCharity + this.runCharity,
+      cleanSpeechRuns: prevStats.cleanSpeechRuns + (cleanSpeechRun ? 1 : 0),
+      totalQuizzesCorrect:
+        prevStats.totalQuizzesCorrect + this.runQuizzesCorrect,
+    };
+
+    const achEval = evaluateAchievements(
+      nextStats,
+      this.saveData.unlockedAchievements
+    );
+    const envEval = evaluateEnvironmentUnlocks(
+      nextStats.totalDistance,
+      this.saveData.unlockedEnvironments
+    );
+
+    if (achEval.newlyUnlocked.length > 0) {
+      this.audio.playAchievement();
+    }
+
+    const updatedSave: SaveData = {
+      ...this.saveData,
+      valuesBalance:
+        this.saveData.valuesBalance + valuesEarned + missionEval.bonusValues,
+      permanentMultiplier: permMult,
+      dailyChallenges: updatedDailyChallenges,
+      stats: nextStats,
+      missionProgress: missionEval.updatedProgress,
+      completedMissions: missionEval.allCompletedIds,
+      unlockedAchievements: achEval.allUnlockedIds,
+      unlockedEnvironments: envEval.allUnlockedIds,
+    };
+    this.saveData = updatedSave;
+    SaveManager.save(updatedSave);
+
+    let topVal: MoralValueDef | null = null;
+    let topCount = 0;
+    const collectedIds = new Set<MoralCategory>();
+    this.positiveCountsById.forEach((entry, id) => {
+      collectedIds.add(id);
+      if (entry.count > topCount) {
+        topCount = entry.count;
+        topVal = entry.val;
+      }
+    });
+    const suggested = pickSuggestedMoralValue(
+      collectedIds,
+      this.hitNegativeValues
+    );
+
+    const summary: RunSummary = {
+      distance: dist,
+      valuesEarned,
+      bestMultiplier: this.moralState.bestMultiplier,
+      permanentMultiplier: permMult,
+      positiveCollected: this.moralState.positiveCollected,
+      negativeCollected: this.moralState.negativeCollected,
+      obstaclesAvoided: this.obstaclesAvoided,
+      collisions: this.collisions,
+      longestStreak: this.moralState.longestStreak,
+      bestValuesRun: nextStats.bestValuesRun,
+      isNewBest,
+      crashCause: this.lastCrashCause,
+      stageReached: getStageForDistance(dist),
+      newlyCompletedAchievements: achEval.newlyUnlocked,
+      newlyCompletedMissions: missionEval.newlyCompleted,
+      newlyUnlockedEnvironments: envEval.newlyUnlocked,
+      cleanSpeechRun,
+      topMoralValueAr: topVal ? (topVal as MoralValueDef).ar : null,
+      topMoralValueEn: topVal ? (topVal as MoralValueDef).en : null,
+      suggestedValueAr: suggested.ar,
+      suggestedValueEn: suggested.en,
+    };
+
+    this.playerAction = 'gameover';
+    this.syncBodyState('gameover');
+    this.emitHud();
+    this.callbacks.onRunComplete(summary, updatedSave);
+  }
+
+  private getPrimaryActivePowerHex(): number | null {
+    const priority: PowerUpType[] = [
+      'flight',
+      'high_jump',
+      'hoverboard',
+      'shield',
+      'magnet',
+      'score_multiplier',
+      'speed_boost',
+      'focus_mode',
+    ];
+    for (const key of priority) {
+      if (this.activePowerUps.has(key)) {
+        return POWERUP_DEFS[key].hex;
+      }
+    }
+    return null;
+  }
+
+  private updatePlayerVisuals(dt: number, speed: number): void {
+    const speedRatio = computeSpeedRatio(this.distance);
+    const isFlying = this.activePowerUps.has('flight');
+    const jetpackThrust = isFlying
+      ? 1.0
+      : this.flightDescentTimer > 0
+      ? 0.2 + (this.flightDescentTimer / this.flightDescentDuration) * 0.65
+      : 0;
+    this.playerChar.update({
+      dt,
+      elapsed: this.elapsedTime,
+      action: this.playerAction,
+      isDoubleJumping: false,
+      speed,
+      speedRatio,
+      playerY: this.playerY,
+      floorY: this.currentFloorY,
+      playerVy: this.playerVy,
+      lateralVelocity: this.lateralVel,
+      hasShield:
+        this.activePowerUps.has('shield') ||
+        this.activePowerUps.has('speed_boost'),
+      hasMagnet: this.activePowerUps.has('magnet'),
+      hasFocus: this.activePowerUps.has('focus_mode'),
+      hasFlight: isFlying || this.flightDescentTimer > 0.12,
+      jetpackThrust,
+      hasHoverboard: this.activePowerUps.has('hoverboard'),
+      hasHighJump: this.activePowerUps.has('high_jump'),
+      activePowerHex: this.getPrimaryActivePowerHex(),
+      isInvulnerable: this.invulnTimer > 0,
+      onFootstep: () => {
+        if (this.gameState === 'playing' || this.gameState === 'recovering') {
+          this.audio.playFootstep();
+          this.emitVfx(
+            this.playerX,
+            this.playerY + 0.08,
+            0.25,
+            0xbab5a8,
+            2,
+            0.8,
+            0.6,
+            0.42
+          );
+        }
+      },
+    });
+  }
+
+  /**
+   * Smooth, jitter-free Rear-View Camera:
+   * - Camera Z is ALWAYS >= 2.9m behind the runner (runner's face never appears).
+   * - Gentle banking roll when steering, smooth jump/land vertical tracking,
+   *   and impact-only shake respecting `settings.reduceCameraShake`.
+   */
+  private updateCamera(dt: number): void {
+    const isPortrait = this.camera.aspect < 0.85;
+    const isFlying = this.activePowerUps.has('flight') || this.flightDescentTimer > 0;
+    const reduceShake = this.saveData.settings.reduceCameraShake;
+
+    this.camLandDip *= Math.exp(-11 * dt);
+    const launchFrac = this.launchSeqTimer > 0 ? this.launchSeqTimer / 0.95 : 0;
+    const launchEase = launchFrac * launchFrac;
+    const landDipOffset = reduceShake ? this.camLandDip * 0.2 : this.camLandDip * 0.58;
+
+    let targetX = this.playerX * 0.72;
+    let targetY =
+      (isFlying ? 4.95 : 3.82) +
+      this.playerY * (isFlying ? 0.78 : 0.44) -
+      (this.isSliding ? 0.44 : 0) -
+      landDipOffset -
+      launchEase * 0.55;
+    let targetZ =
+      (isPortrait ? 7.35 : 6.0) + (isFlying ? 0.65 : 0) - launchEase * 0.95;
+    let lookX = this.playerX * 0.42;
+    let lookY =
+      (isFlying ? 1.65 : 1.52) +
+      this.playerY * (isFlying ? 0.74 : 0.36) -
+      (this.isSliding ? 0.25 : 0) -
+      landDipOffset * 0.4;
+    let lookZ = -18;
+
+    if (this.gameState === 'title') {
+      if (this.isCustomizeCamera) {
+        const sway = Math.sin(this.elapsedTime * 0.55) * 0.52;
+        targetX = 0.65 + sway;
+        targetY = 1.52;
+        targetZ = 3.45;
+        lookX = 0;
+        lookY = 0.68;
+        lookZ = -0.5;
+      } else {
+        targetX = Math.sin(this.elapsedTime * 0.35) * 0.35;
+        targetY = 2.68;
+        targetZ = isPortrait ? 6.5 : 5.4;
+        lookX = 0;
+        lookY = 1.02;
+        lookZ = -12;
+      }
+    } else if (
+      this.gameState === 'crashing' ||
+      this.gameState === 'second_chance' ||
+      this.gameState === 'gameover'
+    ) {
+      if (this.shadowConsumedCrash) {
+        // Dramatic slow-focus framing centered over the pitch-black runner & engulfing «الغفلة» shadow
+        targetX = this.playerX * 0.78 + 0.48;
+        targetY = 1.92;
+        targetZ = Math.max(this.playerZ + 3.55, isPortrait ? 4.65 : 3.75);
+        lookX = this.playerX;
+        lookY = 0.56;
+        lookZ = this.playerZ - 0.15;
+      } else {
+        targetX = this.playerX * 0.72 + 0.78;
+        targetY = 2.05;
+        targetZ = Math.max(this.playerZ + 3.65, isPortrait ? 4.85 : 3.95);
+        lookX = this.playerX;
+        lookY = 0.78;
+        lookZ = this.playerZ - 0.6;
+      }
+    }
+
+    const posDampX = 1 - Math.exp(-(this.shadowConsumedCrash ? 3.8 : 8.5) * dt);
+    const posDampY = 1 - Math.exp(-(this.shadowConsumedCrash ? 3.8 : 9.0) * dt);
+    const lookDamp = 1 - Math.exp(-(this.shadowConsumedCrash ? 4.8 : 11.0) * dt);
+
+    this.camPos.x += (targetX - this.camPos.x) * posDampX;
+    this.camPos.y += (targetY - this.camPos.y) * posDampY;
+    this.camPos.z += (targetZ - this.camPos.z) * posDampY;
+
+    this.camLook.x += (lookX - this.camLook.x) * lookDamp;
+    this.camLook.y += (lookY - this.camLook.y) * lookDamp;
+    this.camLook.z += (lookZ - this.camLook.z) * lookDamp;
+
+    // Impact-only shake (heavily attenuated if reduceCameraShake is enabled)
+    if (this.camShakeTimer > 0) {
+      this.camShakeTimer = Math.max(0, this.camShakeTimer - dt);
+      this.camTrauma = Math.max(
+        this.camTrauma,
+        (this.camShakeTimer / 0.28) * 0.8
+      );
+    } else {
+      this.camTrauma = Math.max(0, this.camTrauma - dt * 2.8);
+    }
+    const shakeScale = reduceShake ? 0.16 : 1.0;
+    const shake = this.camTrauma * this.camTrauma * shakeScale;
+    const shakeX = shake * (Math.random() * 2 - 1) * 0.34;
+    const shakeY = shake * (Math.random() * 2 - 1) * 0.22;
+
+    // Dynamic FOV widening smoothly with speed, launch burst, and superpowers
+    const baseFov = isPortrait ? 68 : 58;
+    const speedRatio =
+      this.gameState === 'playing' || this.gameState === 'recovering'
+        ? computeSpeedRatio(this.distance)
+        : 0;
+    const speedFovBoost = speedRatio * 7.5;
+    const powerFovBoost =
+      this.activePowerUps.has('flight') || this.activePowerUps.has('speed_boost')
+        ? 5.8
+        : this.activePowerUps.has('high_jump') || this.activePowerUps.has('hoverboard')
+        ? 2.6
+        : this.activePowerUps.has('focus_mode')
+        ? -2.5
+        : 0;
+    const powerSurgeFov =
+      this.powerSurgeTimer > 0
+        ? Math.sin((this.powerSurgeTimer / 0.65) * Math.PI) * 4.8
+        : 0;
+    const launchFovBoost = launchEase * 7.5;
+    const targetFov =
+      baseFov + speedFovBoost + powerFovBoost + powerSurgeFov + launchFovBoost;
+    if (Math.abs(this.currentFov - targetFov) > 0.05) {
+      this.currentFov +=
+        (targetFov - this.currentFov) * (1 - Math.exp(-5.8 * dt));
+      this.camera.fov = this.currentFov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    // Subtle smooth camera banking tilt on lane switches (zero jitter)
+    const targetRoll =
+      this.gameState === 'playing' || this.gameState === 'recovering'
+        ? THREE.MathUtils.clamp(
+            -this.lateralVel * (reduceShake ? 0.0012 : 0.0032),
+            -0.036,
+            0.036
+          )
+        : 0;
+    this.camRoll += (targetRoll - this.camRoll) * (1 - Math.exp(-9.0 * dt));
+
+    this.camera.position.set(
+      this.camPos.x + shakeX,
+      this.camPos.y + shakeY,
+      Math.max(2.9, this.camPos.z)
+    );
+    _lookTarget.copy(this.camLook);
+    this.camera.lookAt(_lookTarget);
+    this.camera.rotation.z += this.camRoll;
+  }
+
+  private getActiveMissionsHud(): HUDState['activeMissions'] {
+    const activeDefs = getActiveMissions(this.saveData.completedMissions, 3);
+    return activeDefs.map((def) => {
+      const saved = this.saveData.missionProgress[def.id] ?? 0;
+      let live = saved;
+      switch (def.metric) {
+        case 'positive_collected':
+          live = saved + this.moralState.positiveCollected;
+          break;
+        case 'negative_avoided':
+          live = saved + this.negativeAvoided;
+          break;
+        case 'distance':
+          live = saved + Math.floor(this.distance);
+          break;
+        case 'honesty_collected':
+          live = saved + this.runHonesty;
+          break;
+        case 'trustworthiness_collected':
+          live = saved + this.runTrustworthiness;
+          break;
+        case 'charity_collected':
+          live = saved + this.runCharity;
+          break;
+        case 'no_collision_distance':
+          live = Math.max(saved, Math.floor(this.noCollisionDistance));
+          break;
+        case 'streak_reached':
+          live = Math.max(saved, this.moralState.longestStreak);
+          break;
+        case 'values_earned':
+          live = saved + this.moralState.valuesScore;
+          break;
+        case 'quiz_correct':
+          live = saved + this.runQuizzesCorrect;
+          break;
+      }
+      return {
+        def,
+        current: Math.min(def.target, live),
+      };
+    });
+  }
+
+  private emitHud(): void {
+    const dist = Math.floor(this.distance);
+    const permMult = this.saveData.permanentMultiplier || 1.0;
+    const mult = computeEffectiveMultiplier(
+      this.moralState.streak,
+      this.activePowerUps.has('score_multiplier'),
+      permMult
+    );
+
+    if (
+      this.recentFeedback &&
+      performance.now() - this.recentFeedback.timestamp > 1250
+    ) {
+      this.recentFeedback = null;
+    }
+
+    if (
+      this.streakCelebration &&
+      performance.now() - this.streakCelebration.timestamp > 1650
+    ) {
+      this.streakCelebration = null;
+    }
+
+    const activeMissions = this.getActiveMissionsHud();
+
+    const speedRatio = computeSpeedRatio(this.distance);
+    const isPlayingActive =
+      this.gameState === 'playing' || this.gameState === 'recovering';
+    const speedLinesIntensity = computeAnimeSpeedLinesIntensity({
+      isPlaying: isPlayingActive,
+      speedRatio,
+      launchProgress: this.launchSeqTimer > 0 ? this.launchSeqTimer / 0.95 : 0,
+      isFlying: this.activePowerUps.has('flight'),
+      isHoverboard: this.activePowerUps.has('hoverboard'),
+      laneCutPulse: Math.min(1, Math.abs(this.lateralVel) / 14),
+      powerSurgeNorm: this.powerSurgeTimer > 0 ? this.powerSurgeTimer / 0.65 : 0,
+    });
+
+    const hud: HUDState = {
+      gameState: this.gameState,
+      countdownValue: Math.max(1, Math.ceil(this.countdownTimer / 0.8)),
+      valuesScore: this.moralState.valuesScore,
+      distance: dist,
+      multiplier: mult,
+      permanentMultiplier: permMult,
+      streak: this.moralState.streak,
+      speed: Math.round(this.currentSpeed * 3.6),
+      speedRatio,
+      speedLinesIntensity,
+      stage: getStageForDistance(dist),
+      currentZone: this.currentZoneDef,
+      activePowerUps: Array.from(this.activePowerUps.values()).map((p) => ({
+        ...p,
+      })),
+      activeMissions,
+      activeMission: activeMissions[0] ?? null,
+      recentFeedback: this.recentFeedback,
+      streakCelebration: this.streakCelebration,
+      vehicleWarnings: this.vehicleWarnings,
+      stumbleActive: this.stumbleTimer > 0,
+      chaserActive: this.chaserActive,
+      chaserStage: this.sideHitStage,
+      chaserOutrunAlpha: this.chaserActive
+        ? this.shadowConsumedCrash
+          ? 1
+          : computeGhaflaOutrunState(
+              this.chaserOutrunTimer,
+              GHAFLA_OUTRUN_DURATION_S
+            ).fadeFactor
+        : 0,
+      chaserPositivesRemaining: Math.max(0, 3 - this.chaserPositiveCounter),
+      hoverboardReady:
+        this.saveData.hoverboardCharges > 0 &&
+        !this.activePowerUps.has('hoverboard') &&
+        !this.activePowerUps.has('flight'),
+      hoverboardActive: this.activePowerUps.has('hoverboard'),
+      hoverboardCharges: this.saveData.hoverboardCharges,
+      revivesUsed: this.revivesUsed,
+      secondChanceTimeLeft: Math.max(0, this.secondChanceTimer),
+      crashCause: this.lastCrashCause,
+      recentRunValues: [...this.recentRunValues],
+      tutorialActive: this.tutorialActive,
+      tutorialStep: this.tutorialStep,
+      playerLane: this.targetLane,
+      playerAction: this.playerAction,
+      hasShield: this.activePowerUps.has('shield'),
+      hasSecondChance: this.activePowerUps.has('second_chance'),
+    };
+    this.callbacks.onHudUpdate(hud);
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+    this.resizeObserver.disconnect();
+    window.removeEventListener('keydown', this.boundKeyDown);
+    window.removeEventListener('blur', this.boundBlur);
+    window.removeEventListener('touchstart', this.boundTouchStart);
+    window.removeEventListener('touchmove', this.boundTouchMove);
+    window.removeEventListener('touchend', this.boundTouchEnd);
+    this.renderer.domElement.removeEventListener('dblclick', this.boundDblClick);
+    this.audio.dispose();
+    this.chaser.dispose();
+    this.textures.dispose();
+    this.builder.dispose();
+    this.particles.dispose();
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentNode === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}
