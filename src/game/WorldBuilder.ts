@@ -11,7 +11,15 @@ import type { ProceduralTextures } from './ProceduralTextures';
 export const SEGMENT_LENGTH = 40;
 export const ROAD_WIDTH = LANE_WIDTH * 3 + 1.4; // 10.4m road bed
 
-const CAR_COLORS = [0x2c4257, 0x8f2d2d, 0x3f4c45, 0xc9c4b8, 0x26292e, 0x7d6548];
+const CAR_COLORS = [
+  0x1d70f5, // Vibrant sapphire blue
+  0xef233c, // Bright cherry red
+  0x10b981, // Vivid emerald green
+  0xf59e0b, // Sunny amber taxi gold
+  0x8b5cf6, // Electric violet
+  0x06b6d4, // Crisp aqua cyan
+  0xf8fafc, // Bright pearl white
+];
 
 /**
  * Factory for composite multi-part realistic 3D environment segments, obstacles,
@@ -54,6 +62,7 @@ export class WorldBuilder {
   private readonly coinFlashMat: THREE.MeshBasicMaterial;
   private readonly quadShadowGeo: THREE.CircleGeometry;
   private readonly quadShadowMat: THREE.MeshBasicMaterial;
+  private x2BadgeTex: THREE.CanvasTexture | null = null;
 
   constructor(textures: ProceduralTextures) {
     this.textures = textures;
@@ -117,13 +126,13 @@ export class WorldBuilder {
       metalness: 0.08,
     });
     this.foliageMatA = new THREE.MeshStandardMaterial({
-      color: 0x247338,
-      roughness: 0.78,
+      color: 0x1ea849,
+      roughness: 0.72,
       metalness: 0.02,
     });
     this.foliageMatB = new THREE.MeshStandardMaterial({
-      color: 0x359648,
-      roughness: 0.74,
+      color: 0x38d465,
+      roughness: 0.68,
       metalness: 0.02,
     });
     this.trunkMat = new THREE.MeshStandardMaterial({
@@ -1676,6 +1685,47 @@ export class WorldBuilder {
     return group;
   }
 
+  private createX2BadgeTexture(): THREE.CanvasTexture {
+    if (this.x2BadgeTex) return this.x2BadgeTex;
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d')!;
+    const cx = 128;
+    const cy = 128;
+
+    const grad = ctx.createRadialGradient(cx, cy, 12, cx, cy, 122);
+    grad.addColorStop(0, '#fffde0');
+    grad.addColorStop(0.42, '#fde047');
+    grad.addColorStop(0.78, '#f59e0b');
+    grad.addColorStop(1, '#b45309');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 122, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#fef9c3';
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 108, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 124px "Cairo", "Segoe UI", system-ui, sans-serif';
+    ctx.lineWidth = 14;
+    ctx.strokeStyle = '#78350f';
+    ctx.strokeText('×2', cx, cy + 6);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('×2', cx, cy + 6);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    this.x2BadgeTex = tex;
+    return tex;
+  }
+
   public createMoralChoiceMesh(
     val: MoralValueDef,
     _style: 'orb' | 'gate' = 'orb'
@@ -1687,244 +1737,322 @@ export class WorldBuilder {
     const accentMat = new THREE.MeshStandardMaterial({
       color: accentHex,
       emissive: accentHex,
-      emissiveIntensity: 0.72,
-      roughness: 0.2,
-      metalness: 0.5,
+      emissiveIntensity: 0.92,
+      roughness: 0.18,
+      metalness: 0.45,
     });
     const whiteGlowMat = new THREE.MeshStandardMaterial({
-      color: 0xfefce8,
+      color: 0xffffff,
       emissive: 0xfef08a,
-      emissiveIntensity: 0.65,
-      roughness: 0.15,
-      metalness: 0.4,
+      emissiveIntensity: 0.85,
+      roughness: 0.14,
+      metalness: 0.35,
     });
 
-    // Levitating 3D sculptural emblem container (rotates & bobs smoothly in GameEngine)
+    // Levitating 3D sculptural power-up icon container (rotates & bobs cleanly in GameEngine)
     const coreGroup = new THREE.Group();
-    coreGroup.position.y = 1.28;
+    coreGroup.position.y = 1.32;
     coreGroup.name = 'spinCore';
 
     if (val.powerUp === 'high_jump') {
-      // التواضع -> Dual Ascending Luminous Violet-Gold Spring Chevrons
-      [-0.2, 0.24].forEach((cy, idx) => {
-        const chev = new THREE.Group();
-        chev.position.y = cy;
-        [-1, 1].forEach((side) => {
-          const arm = new THREE.Mesh(
-            new THREE.BoxGeometry(0.46, 0.12, 0.14),
-            idx === 1 ? this.goldTrimMat : accentMat
-          );
-          arm.position.set(side * 0.16, 0, 0);
-          arm.rotation.z = -side * 0.58;
-          chev.add(arm);
-        });
-        coreGroup.add(chev);
+      // التواضع -> Giant Glowing 3D Stylized Super Sneaker (Conan-inspired high-jump shoe!)
+      const sneaker = new THREE.Group();
+      sneaker.rotation.set(0.14, -0.42, 0.12);
+
+      const upperMat = new THREE.MeshStandardMaterial({
+        color: 0x9333ea,
+        emissive: 0x7e22ce,
+        emissiveIntensity: 0.72,
+        roughness: 0.22,
+        metalness: 0.35,
       });
-      const coil = new THREE.Mesh(
-        new THREE.TorusGeometry(0.42, 0.048, 10, 24),
-        accentMat
+      const soleGlowMat = new THREE.MeshStandardMaterial({
+        color: 0xfef08a,
+        emissive: 0xfacc15,
+        emissiveIntensity: 1.15,
+        roughness: 0.16,
+        metalness: 0.25,
+      });
+      const stripeCyanMat = new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: 0x0ea5e9,
+        emissiveIntensity: 1.0,
+        roughness: 0.18,
+        metalness: 0.3,
+      });
+
+      // Thick luminous platform sole
+      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.16, 0.96), soleGlowMat);
+      sole.position.set(0, -0.18, 0);
+      sneaker.add(sole);
+
+      // Sculpted chunky sneaker midfoot & collar
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.3, 0.56), upperMat);
+      body.position.set(0, 0.04, 0.08);
+      sneaker.add(body);
+
+      const collar = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.2, 0.22, 0.26, 14),
+        upperMat
       );
-      coil.rotation.x = Math.PI / 2;
-      coil.position.y = -0.34;
-      coreGroup.add(coil);
+      collar.position.set(0, 0.22, 0.22);
+      sneaker.add(collar);
+
+      // Rounded playful oversized cartoon toe cap
+      const toe = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 12), whiteGlowMat);
+      toe.scale.set(1.0, 0.76, 1.32);
+      toe.position.set(0, -0.02, -0.32);
+      sneaker.add(toe);
+
+      // Glowing power-bolt side stripes on both sides
+      [-0.22, 0.22].forEach((sx) => {
+        const bolt = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.1, 0.52), stripeCyanMat);
+        bolt.position.set(sx, 0.04, -0.02);
+        bolt.rotation.x = -0.18;
+        sneaker.add(bolt);
+      });
+
+      coreGroup.add(sneaker);
     } else if (val.powerUp === 'flight') {
-      // الإخلاص -> Golden Winged Solar Crest
-      const sunCore = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.32, 0),
+      // الإخلاص -> Mini Glowing 3D Twin-Thruster Jetpack with Blazing Red-Orange-Yellow Rear Flames!
+      const miniJet = new THREE.Group();
+      miniJet.rotation.set(0.22, 0.25, 0);
+
+      const jetShellMat = new THREE.MeshStandardMaterial({
+        color: 0x0ea5e9,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.75,
+        roughness: 0.2,
+        metalness: 0.65,
+      });
+      const redFlameMat = new THREE.MeshBasicMaterial({
+        color: 0xef4444,
+        transparent: true,
+        opacity: 0.92,
+      });
+      const yellowFlameMat = new THREE.MeshBasicMaterial({
+        color: 0xfef08a,
+        transparent: true,
+        opacity: 0.96,
+      });
+
+      const hub = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.44, 0.2), jetShellMat);
+      miniJet.add(hub);
+
+      const coreGem = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.09, 0.09, 0.08, 12),
         whiteGlowMat
       );
-      coreGroup.add(sunCore);
+      coreGem.rotation.x = Math.PI / 2;
+      coreGem.position.set(0, 0.04, 0.11);
+      miniJet.add(coreGem);
 
-      [-1, 1].forEach((side) => {
-        const wingUpper = new THREE.Mesh(
-          new THREE.BoxGeometry(0.68, 0.14, 0.08),
-          this.goldTrimMat
-        );
-        wingUpper.position.set(side * 0.46, 0.14, 0);
-        wingUpper.rotation.z = side * 0.34;
-        coreGroup.add(wingUpper);
+      const flameOuterGeo = new THREE.ConeGeometry(0.11, 0.42, 10);
+      flameOuterGeo.rotateX(Math.PI);
+      flameOuterGeo.translate(0, -0.21, 0);
+      const flameCoreGeo = new THREE.ConeGeometry(0.06, 0.26, 8);
+      flameCoreGeo.rotateX(Math.PI);
+      flameCoreGeo.translate(0, -0.13, 0);
 
-        const wingLower = new THREE.Mesh(
-          new THREE.BoxGeometry(0.52, 0.11, 0.07),
-          accentMat
+      [-0.22, 0.22].forEach((tx, idx) => {
+        const tank = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.13, 0.12, 0.56, 12),
+          jetShellMat
         );
-        wingLower.position.set(side * 0.38, -0.04, 0);
-        wingLower.rotation.z = side * 0.22;
-        coreGroup.add(wingLower);
+        tank.position.set(tx, 0.04, 0);
+        miniJet.add(tank);
+
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), this.goldTrimMat);
+        cap.position.set(tx, 0.32, 0);
+        miniJet.add(cap);
+
+        const wing = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.05, 0.14), this.goldTrimMat);
+        wing.position.set(tx + (idx === 0 ? -0.18 : 0.18), 0.1, 0);
+        wing.rotation.z = idx === 0 ? 0.34 : -0.34;
+        miniJet.add(wing);
+
+        const nozzle = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.08, 0.12, 0.14, 10),
+          this.darkSteelMat
+        );
+        nozzle.position.set(tx, -0.28, 0);
+        miniJet.add(nozzle);
+
+        const flameO = new THREE.Mesh(flameOuterGeo, redFlameMat);
+        flameO.position.set(tx, -0.33, 0);
+        miniJet.add(flameO);
+
+        const flameI = new THREE.Mesh(flameCoreGeo, yellowFlameMat);
+        flameI.position.set(tx, -0.33, 0);
+        miniJet.add(flameI);
       });
+
+      coreGroup.add(miniJet);
     } else if (val.powerUp === 'shield') {
-      // التوكل -> Faceted Hexagonal Crystal Shield Emblem
+      // التوكل -> Sculpted Glowing 3D Geometric Energy Shield Emblem
       const shieldBody = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.54, 0.42, 0.16, 6),
+        new THREE.CylinderGeometry(0.58, 0.44, 0.18, 6),
         accentMat
       );
       shieldBody.rotation.x = Math.PI / 2;
       coreGroup.add(shieldBody);
 
       const shieldRim = new THREE.Mesh(
-        new THREE.TorusGeometry(0.52, 0.055, 8, 6),
+        new THREE.TorusGeometry(0.56, 0.068, 10, 6),
         this.goldTrimMat
       );
       coreGroup.add(shieldRim);
 
       const shieldHeart = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.22, 0),
+        new THREE.OctahedronGeometry(0.26, 0),
         whiteGlowMat
       );
-      shieldHeart.scale.set(1, 1.25, 0.65);
+      shieldHeart.scale.set(1, 1.3, 0.72);
       coreGroup.add(shieldHeart);
-    } else if (val.powerUp === 'score_multiplier') {
-      // الصدقة -> 8-Point Islamic Geometric Star (Rub el Hizb) with Emerald Heart
-      const sq1 = new THREE.Mesh(
-        new THREE.BoxGeometry(0.68, 0.68, 0.14),
-        this.goldTrimMat
-      );
-      const sq2 = new THREE.Mesh(
-        new THREE.BoxGeometry(0.68, 0.68, 0.14),
-        this.goldTrimMat
-      );
-      sq2.rotation.z = Math.PI / 4;
-      coreGroup.add(sq1, sq2);
 
-      const jewel = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.26, 0),
-        this.emeraldGlowMat
+      const outerAura = new THREE.Mesh(
+        new THREE.TorusGeometry(0.72, 0.028, 8, 28),
+        whiteGlowMat
       );
-      jewel.scale.set(1, 1, 0.9);
-      coreGroup.add(jewel);
+      coreGroup.add(outerAura);
+    } else if (val.powerUp === 'score_multiplier') {
+      // الصدقة -> Giant Radiant Golden Coin Medallion with Bold Luminous «×2» Emblem!
+      const x2Tex = this.createX2BadgeTexture();
+      const x2FaceMat = new THREE.MeshBasicMaterial({
+        map: x2Tex,
+        side: THREE.DoubleSide,
+      });
+
+      const coinBody = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.54, 0.54, 0.14, 28),
+        this.goldTrimMat
+      );
+      coinBody.rotation.x = Math.PI / 2;
+      coreGroup.add(coinBody);
+
+      const rim = new THREE.Mesh(
+        new THREE.TorusGeometry(0.54, 0.065, 10, 28),
+        whiteGlowMat
+      );
+      coreGroup.add(rim);
+
+      // Front & Back crisp glowing ×2 discs
+      [0.08, -0.08].forEach((fz) => {
+        const face = new THREE.Mesh(new THREE.CircleGeometry(0.5, 24), x2FaceMat);
+        face.position.z = fz;
+        if (fz < 0) face.rotation.y = Math.PI;
+        coreGroup.add(face);
+      });
     } else if (val.powerUp === 'hoverboard') {
-      // بر الوالدين -> Miniature Floating Illuminated Hoverboard Relic
+      // بر الوالدين -> Detailed Glowing 3D Hoverboard with Sculpted Deck & Twin Thruster Pods
       const miniBoard = new THREE.Group();
-      miniBoard.rotation.set(0.32, 0.45, -0.18);
-      const deck = new THREE.Mesh(
-        new THREE.BoxGeometry(0.42, 0.08, 1.18),
-        accentMat
-      );
+      miniBoard.rotation.set(0.36, 0.48, -0.2);
+
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.09, 1.24), accentMat);
       const nose = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.21, 0.21, 0.08, 14),
+        new THREE.CylinderGeometry(0.24, 0.24, 0.09, 14),
         this.goldTrimMat
       );
-      nose.position.z = -0.58;
+      nose.position.z = -0.62;
       const tail = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.2, 0.2, 0.08, 14),
+        new THREE.CylinderGeometry(0.23, 0.23, 0.09, 14),
         this.goldTrimMat
       );
-      tail.position.z = 0.58;
+      tail.position.z = 0.62;
       const stripe = new THREE.Mesh(
-        new THREE.BoxGeometry(0.14, 0.095, 0.96),
+        new THREE.BoxGeometry(0.16, 0.11, 1.04),
         whiteGlowMat
       );
       miniBoard.add(deck, nose, tail, stripe);
+
+      // Twin glowing underside hover-thruster pods
+      [-0.36, 0.36].forEach((pz) => {
+        const pod = new THREE.Mesh(
+          new THREE.TorusGeometry(0.14, 0.036, 8, 16),
+          whiteGlowMat
+        );
+        pod.rotation.x = Math.PI / 2;
+        pod.position.set(0, -0.08, pz);
+        miniBoard.add(pod);
+      });
       coreGroup.add(miniBoard);
     } else if (val.powerUp === 'magnet') {
-      // الصاحب الصالح -> Sculpted 3D Emerald-Gold Horseshoe Magnet
+      // الصاحب الصالح -> Iconic Glowing 3D Horseshoe Magnet with Red/Emerald Arch, Silver Tips & Field Arc!
+      const magnetBodyMat = new THREE.MeshStandardMaterial({
+        color: 0xef4444,
+        emissive: 0xdc2626,
+        emissiveIntensity: 0.8,
+        roughness: 0.2,
+        metalness: 0.45,
+      });
+      const silverTipMat = new THREE.MeshStandardMaterial({
+        color: 0xf8fafc,
+        emissive: 0x38bdf8,
+        emissiveIntensity: 0.72,
+        roughness: 0.15,
+        metalness: 0.75,
+      });
+
       const arch = new THREE.Mesh(
-        new THREE.TorusGeometry(0.36, 0.11, 10, 20, Math.PI),
-        accentMat
+        new THREE.TorusGeometry(0.38, 0.13, 12, 24, Math.PI),
+        magnetBodyMat
       );
-      arch.position.y = 0.06;
+      arch.position.y = 0.08;
       coreGroup.add(arch);
 
-      [-0.36, 0.36].forEach((mx) => {
+      [-0.38, 0.38].forEach((mx) => {
         const leg = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.11, 0.11, 0.34, 10),
-          accentMat
+          new THREE.CylinderGeometry(0.13, 0.13, 0.34, 12),
+          magnetBodyMat
         );
-        leg.position.set(mx, -0.1, 0);
+        leg.position.set(mx, -0.09, 0);
         coreGroup.add(leg);
 
         const tip = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.118, 0.118, 0.16, 10),
-          this.goldTrimMat
+          new THREE.CylinderGeometry(0.138, 0.138, 0.2, 12),
+          silverTipMat
         );
-        tip.position.set(mx, -0.32, 0);
+        tip.position.set(mx, -0.34, 0);
         coreGroup.add(tip);
       });
-    } else {
-      // Varied sculptural shapes for regular noble values (never a gate!)
-      let hash = 0;
-      for (let i = 0; i < val.id.length; i++) {
-        hash = (hash * 31 + val.id.charCodeAt(i)) | 0;
-      }
-      const shapeIdx = Math.abs(hash) % 4;
 
-      if (shapeIdx === 0) {
-        // Shape A: Geometric Glowing Lantern
-        const body = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.26, 0.36, 0.62, 6),
-          accentMat
-        );
-        const cap = new THREE.Mesh(
-          new THREE.ConeGeometry(0.32, 0.24, 6),
-          this.goldTrimMat
-        );
-        cap.position.y = 0.42;
-        const base = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.36, 0.22, 0.14, 6),
-          this.goldTrimMat
-        );
-        base.position.y = -0.36;
-        coreGroup.add(body, cap, base);
-      } else if (shapeIdx === 1) {
-        // Shape B: 8-Point Geometric Star Medallion
-        const s1 = new THREE.Mesh(
-          new THREE.BoxGeometry(0.56, 0.56, 0.14),
-          accentMat
-        );
-        const s2 = new THREE.Mesh(
-          new THREE.BoxGeometry(0.56, 0.56, 0.14),
-          this.goldTrimMat
-        );
-        s2.rotation.z = Math.PI / 4;
-        coreGroup.add(s1, s2);
-      } else if (shapeIdx === 2) {
-        // Shape C: Faceted Tall Emerald-Gold Crystal Prism
-        const crystal = new THREE.Mesh(
-          new THREE.OctahedronGeometry(0.42, 0),
-          accentMat
-        );
-        crystal.scale.set(0.86, 1.38, 0.86);
-        const band = new THREE.Mesh(
-          new THREE.TorusGeometry(0.44, 0.04, 8, 20),
-          this.goldTrimMat
-        );
-        band.rotation.x = Math.PI / 2;
-        coreGroup.add(crystal, band);
-      } else {
-        // Shape D: Luminous Golden Crescent & Gem
-        const crescent = new THREE.Mesh(
-          new THREE.TorusGeometry(0.4, 0.095, 10, 22, Math.PI * 1.42),
-          this.goldTrimMat
-        );
-        crescent.rotation.z = 0.55;
-        const gem = new THREE.Mesh(
-          new THREE.OctahedronGeometry(0.22, 0),
-          accentMat
-        );
-        gem.position.set(0.14, 0.06, 0);
-        coreGroup.add(crescent, gem);
-      }
+      // Glowing magnetic energy wave pulsing between the two tips
+      const fieldArc = new THREE.Mesh(
+        new THREE.TorusGeometry(0.28, 0.028, 8, 18, Math.PI),
+        accentMat
+      );
+      fieldArc.rotation.z = Math.PI;
+      fieldArc.position.y = -0.36;
+      coreGroup.add(fieldArc);
+    } else {
+      // Fallback noble crystal prism
+      const crystal = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.44, 0),
+        accentMat
+      );
+      crystal.scale.set(0.88, 1.38, 0.88);
+      coreGroup.add(crystal);
     }
 
     group.add(coreGroup);
 
-    // Sleek orbiting energy ring around the sculptural emblem
+    // Sleek orbiting energy ring around the sculptural 3D power-up icon
     const halo = new THREE.Mesh(
-      new THREE.TorusGeometry(val.powerUp ? 0.78 : 0.66, 0.036, 8, 28),
+      new THREE.TorusGeometry(val.powerUp ? 0.84 : 0.68, 0.04, 8, 28),
       val.powerUp ? accentMat : this.goldTrimMat
     );
-    halo.position.y = 1.28;
+    halo.position.y = 1.32;
     halo.rotation.x = Math.PI * 0.36;
     halo.name = 'spinHalo';
     group.add(halo);
 
-    // Luminous floor pedestal ring beneath the floating emblem
+    // Luminous floor pedestal ring beneath the floating 3D icon
     const floorRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.46, 0.82, 24),
+      new THREE.RingGeometry(0.48, 0.88, 24),
       new THREE.MeshBasicMaterial({
         color: accentHex,
         transparent: true,
-        opacity: val.powerUp ? 0.54 : 0.42,
+        opacity: val.powerUp ? 0.62 : 0.44,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
@@ -1933,14 +2061,14 @@ export class WorldBuilder {
     floorRing.position.y = 0.045;
     group.add(floorRing);
 
-    // Subtle glowing ground guide strip ahead of superpower values
+    // Glowing ground guide strip ahead of superpower values for clear long-range readability
     if (val.powerUp) {
       const floorGuide = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.18, 3.6),
+        new THREE.PlaneGeometry(1.24, 3.8),
         new THREE.MeshBasicMaterial({
           color: accentHex,
           transparent: true,
-          opacity: 0.24,
+          opacity: 0.28,
           side: THREE.DoubleSide,
           depthWrite: false,
         })
@@ -1950,7 +2078,7 @@ export class WorldBuilder {
       group.add(floorGuide);
     }
 
-    // Crisp floating Arabic value + superpower label hovering cleanly above the sculptural emblem
+    // Crisp floating Arabic value + superpower label hovering cleanly above the 3D sculptural icon
     const plaqueMat = new THREE.MeshBasicMaterial({
       map: signTex,
       transparent: true,
@@ -1960,7 +2088,7 @@ export class WorldBuilder {
       new THREE.PlaneGeometry(val.powerUp ? 2.68 : 2.34, val.powerUp ? 1.24 : 1.06),
       plaqueMat
     );
-    sign.position.set(0, 2.58, 0.08);
+    sign.position.set(0, 2.66, 0.08);
     sign.name = 'moralSign';
     group.add(sign);
 
@@ -2077,6 +2205,8 @@ export class WorldBuilder {
     this.quadShadowGeo.dispose();
     this.coinFaceTex.dispose();
     this.coinBumpTex.dispose();
+    this.x2BadgeTex?.dispose();
+    this.x2BadgeTex = null;
     this.sharedMaterials.forEach((m) => m.dispose());
   }
 }

@@ -99,26 +99,6 @@ export function SettingsModal({
           />
         </label>
 
-        <label className="flex flex-col gap-1.5 text-sm">
-          <div className="flex justify-between">
-            <span className="text-[#e6e2d8]">{t.musicVolume}</span>
-            <span className="font-mono-num text-xs text-[#e5c976]">
-              {Math.round(settings.musicVolume * 100)}%
-            </span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.05}
-            value={settings.musicVolume}
-            onChange={(e) =>
-              onUpdate({ musicVolume: parseFloat(e.target.value) })
-            }
-            className="accent-[#10b981] cursor-pointer"
-          />
-        </label>
-
         <label className="flex items-center justify-between gap-3 pt-1 cursor-pointer">
           <span className="text-sm text-[#e6e2d8]">{t.muteAll}</span>
           <input

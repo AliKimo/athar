@@ -11,6 +11,7 @@ import {
   OBSTACLE_SPECS,
   PLAYER_PHYSICS,
   POSITIVE_MORAL_VALUES,
+  POST_FLIGHT_OBSTACLE_DELAY_S,
   RUN_ZONE_SEQUENCE,
   SPEED_GROWTH_PER_100M,
   STAGES,
@@ -19,7 +20,11 @@ import {
   VALUE_TO_POWERUP,
   ZONE_TRANSITION_INTERVAL_M,
 } from './config';
-import { OBSTACLE_PATTERNS, type ObstaclePattern } from './patterns';
+import {
+  OBSTACLE_PATTERNS,
+  OPENING_OBSTACLE_PATTERNS,
+  type ObstaclePattern,
+} from './patterns';
 import type {
   AchievementDef,
   DailyChallengeState,
@@ -216,13 +221,14 @@ export function computeQuadPointValue(hasScoreMultiplier: boolean): number {
 
 export interface SafeLandingZone {
   startDistance: number;
+  touchdownDistance: number;
   endDistance: number;
 }
 
 /**
- * Proactively computes a mathematically safe, obstacle-free and coin-free
- * landing corridor starting just before Jetpack flight finishes and extending
- * well past touchdown so the runner transitions cleanly back into normal running.
+ * Proactively computes a mathematically safe landing corridor so that after
+ * «طيران الإخلاص» completes its descent and the runner's feet actually touch down,
+ * obstacles resume cleanly after EXACTLY 0.75 seconds (`POST_FLIGHT_OBSTACLE_DELAY_S`).
  */
 export function computeSafeLandingZone(params: {
   currentDistance: number;
@@ -235,18 +241,19 @@ export function computeSafeLandingZone(params: {
     currentDistance,
     flightRemaining,
     flightSpeed,
-    descentTimeS = 0.82,
+    descentTimeS = 0.78,
     recoveryRunwayM,
   } = params;
-  // Ground speed resumes ~22% slower than flight boost; reserve a crisp ~1.5s reaction buffer after touchdown
-  // so cars and obstacles reappear promptly while leaving a fair dodging window!
-  const groundSpeed = Math.max(12, flightSpeed / 1.28);
-  const fairBufferM = recoveryRunwayM ?? Math.round(groundSpeed * 1.55);
+  const groundSpeed = Math.max(BASE_START_SPEED, flightSpeed / 1.26);
+  const fairBufferM =
+    recoveryRunwayM ??
+    Math.round(groundSpeed * POST_FLIGHT_OBSTACLE_DELAY_S * 10) / 10;
   const landingStart = currentDistance + Math.max(0, flightRemaining) * flightSpeed;
-  const startDistance = Math.max(currentDistance, landingStart - 10);
+  const startDistance = Math.max(currentDistance, landingStart - 6);
   const descentDist = descentTimeS * groundSpeed;
-  const endDistance = landingStart + descentDist + fairBufferM;
-  return { startDistance, endDistance };
+  const touchdownDistance = landingStart + descentDist;
+  const endDistance = touchdownDistance + fairBufferM;
+  return { startDistance, touchdownDistance, endDistance };
 }
 
 export function isDistanceInSafeLandingZone(
@@ -267,21 +274,16 @@ export function overlapsSafeLandingZone(
 }
 
 /**
- * Decides whether a jump executes an occasional stylish front-tuck flip.
- * - Never triggers while riding the hoverboard (keeps board alignment clean).
- * - Never triggers twice in a row so jumps stay varied and natural.
- * - Purely visual; never alters trajectory, timing, or collision boxes.
+ * Natural athletic jump (NO unnecessary somersault flips or acrobatic body rotations):
+ * explosive single-foot push-off -> balanced mid-air posture with light knee tuck -> shock-absorbing landing.
  */
-export function shouldTriggerJumpFlip(params: {
+export function shouldTriggerJumpFlip(_params: {
   hasHoverboard: boolean;
   isHighJump: boolean;
   previousWasFlip: boolean;
   rng?: () => number;
 }): boolean {
-  if (params.hasHoverboard || params.previousWasFlip) return false;
-  const roll = (params.rng ?? Math.random)();
-  const chance = params.isHighJump ? 0.48 : 0.32;
-  return roll < chance;
+  return false;
 }
 
 /**
@@ -770,11 +772,11 @@ export function getStageForDistance(distanceMeters: number): StageDef {
 }
 
 export function computeSpeedRatio(distanceMeters: number): number {
-  const factor = Math.min(
-    MAX_SPEED_MULTIPLIER,
-    1 + (Math.max(0, distanceMeters) / 100) * SPEED_GROWTH_PER_100M
-  );
-  return Math.max(0, Math.min(1, (factor - 1) / (MAX_SPEED_MULTIPLIER - 1)));
+  const dist = Math.max(0, distanceMeters);
+  // Smooth ease-out progressive speed ramp across 0m -> 2600m (zero sudden jumps, fair top cap)
+  const linearT = Math.min(1, (dist / 100) * (SPEED_GROWTH_PER_100M / (MAX_SPEED_MULTIPLIER - 1)));
+  const smoothRatio = 1 - Math.pow(1 - linearT, 1.35);
+  return Math.max(0, Math.min(1, smoothRatio));
 }
 
 export function computeRunningSpeed(
@@ -783,10 +785,8 @@ export function computeRunningSpeed(
   isStumbleSlowed = false,
   slowTrainingSpeed = false
 ): number {
-  const speedMultiplier = Math.min(
-    MAX_SPEED_MULTIPLIER,
-    1 + (Math.max(0, distanceMeters) / 100) * SPEED_GROWTH_PER_100M
-  );
+  const ratio = computeSpeedRatio(distanceMeters);
+  const speedMultiplier = 1 + ratio * (MAX_SPEED_MULTIPLIER - 1);
   let speed = BASE_START_SPEED * speedMultiplier;
 
   if (slowTrainingSpeed) {
@@ -794,9 +794,9 @@ export function computeRunningSpeed(
   }
 
   if (activePowerUps.has('flight')) {
-    speed *= 1.28;
+    speed *= 1.26;
   } else if (activePowerUps.has('speed_boost')) {
-    speed *= 1.3;
+    speed *= 1.28;
   } else if (activePowerUps.has('focus_mode')) {
     speed *= 0.84;
   }
@@ -853,58 +853,94 @@ export function computeDifficultyFactor(
 }
 
 /**
- * Inter-pattern clear runway gap in meters:
- * Generous (16.5m) at the beginning, gradually tightening to a fair minimum floor (9.5m)
- * so reaction time stays crisp and readable even at top speed.
+ * Distance (in meters) during which the run uses gentle, welcoming opening formations
+ * before transitioning cleanly to the constant balanced main formation pool.
  */
-export function computeInterPatternGap(distanceMeters: number): number {
-  const diff = computeDifficultyFactor(distanceMeters);
-  const gap = 16.5 - diff * 7.0;
-  return Math.round(Math.max(9.5, Math.min(16.5, gap)) * 10) / 10;
+export const OPENING_WARMUP_DISTANCE_M = 250;
+
+/**
+ * Speed-aware inter-pattern reaction gap:
+ * - First 250m (opening warmup): roomy reaction window (~1.08s easing to ~0.78s) so new runs
+ *   feel welcoming, readable, and never ambush the player.
+ * - From 250m onward: CONSTANT reaction-time window (0.68s) scaled by current running speed!
+ *   That guarantees fair reaction space even at high speeds while keeping difficulty escalation
+ *   driven EXCLUSIVELY by progressive speed rather than cramped unfair formations.
+ */
+export function computeInterPatternGap(
+  distanceMeters: number,
+  currentSpeed?: number
+): number {
+  const dist = Math.max(0, distanceMeters);
+  const speed =
+    currentSpeed !== undefined && currentSpeed > 0
+      ? currentSpeed
+      : computeRunningSpeed(dist, new Set());
+
+  if (dist < OPENING_WARMUP_DISTANCE_M) {
+    const t = dist / OPENING_WARMUP_DISTANCE_M;
+    const reactionWindowS = 1.08 - t * 0.3; // 1.08s -> 0.78s across 0..250m
+    return Math.round(Math.max(13.0, Math.min(22.5, speed * reactionWindowS)) * 100) / 100;
+  }
+
+  // Constant fair 0.68s reaction-time window from 250m onward (scales strictly with speed)
+  const constantReactionS = 0.68;
+  return Math.round(Math.max(10.5, Math.min(22.0, speed * constantReactionS)) * 100) / 100;
 }
 
 /**
- * Capped multiplier for oncoming vehicle extra speed (1.0 early -> max 1.25 late-game)
- * so moving traffic feels livelier later on while preserving early warning readability.
+ * Oncoming vehicle speed scales smoothly with progressive game speed so traffic always
+ * stays lively, fair, and readable from start to top speed.
  */
 export function computeOncomingVehicleSpeedMultiplier(distanceMeters: number): number {
-  const d = Math.max(0, distanceMeters);
-  if (d <= 260) return 1.0;
-  const t = Math.min(1, (d - 260) / 1940);
-  return Math.round((1.0 + t * 0.25) * 1000) / 1000;
+  const ratio = computeSpeedRatio(distanceMeters);
+  return Math.round((0.88 + ratio * 0.38) * 1000) / 1000;
 }
 
 /**
- * Smoothly blended obstacle tier probabilities (no jarring difficulty cliffs).
- * Keeps 0..160m strictly Easy, blends Medium steadily from 160m+, introduces Hard
- * gently from 480m+, and caps Hard at 52% at high distances to preserve pacing rhythm.
+ * Constant balanced main-pool pattern tier weights (from 250m onward).
+ * Pattern difficulty & mix stay CONSTANT after the 250m opening warmup —
+ * progressive speed alone escalates challenge smoothly!
  */
-export function computePatternTierWeights(distanceMeters: number): {
+export function computePatternTierWeights(_distanceMeters: number): {
   easy: number;
   medium: number;
   hard: number;
 } {
-  const d = Math.max(0, distanceMeters);
-  if (d < 160) {
-    return { easy: 1, medium: 0, hard: 0 };
-  }
-  if (d < 600) {
-    const t = (d - 160) / 440; // 0..1
-    const hard = d < 460 ? 0 : ((d - 460) / 140) * 0.1;
-    const medium = t * 0.62;
-    const easy = Math.max(0, 1 - medium - hard);
-    return { easy, medium, hard };
-  }
-  const tLate = Math.min(1, (d - 600) / 1400); // 0..1 over 600..2000m
-  const easy = 0.28 * (1 - tLate) + 0.06 * tLate;
-  const hard = 0.1 + tLate * 0.42; // smoothly up to 0.52 cap
-  const medium = Math.max(0, 1 - easy - hard);
-  return { easy, medium, hard };
+  return { easy: 0.42, medium: 0.36, hard: 0.22 };
 }
 
 /**
- * Selects a fair obstacle pattern suited to the smooth progressive difficulty curve
- * without repeating the immediately preceding pattern.
+ * Pure Near-Miss helper: awards a crisp skill bonus when dodging close past a vehicle
+ * or barrier during an active lane cut without colliding or grazing.
+ */
+export function isNearMissPass(params: {
+  playerX: number;
+  playerY: number;
+  obstacleX: number;
+  obstacleZ: number;
+  obstacleLength: number;
+  lateralSpeed: number;
+  hit: boolean;
+  sideGrazed: boolean;
+}): boolean {
+  if (params.hit || params.sideGrazed) return false;
+  const dx = Math.abs(params.playerX - params.obstacleX);
+  const halfLen = params.obstacleLength * 0.5;
+  const passingWindow =
+    params.obstacleZ > -halfLen * 0.35 && params.obstacleZ < halfLen + 1.8;
+  return (
+    passingWindow &&
+    dx >= 1.15 &&
+    dx <= 3.15 &&
+    params.playerY < 2.2 &&
+    Math.abs(params.lateralSpeed) >= 2.8
+  );
+}
+
+/**
+ * Selects a fair obstacle pattern without repeating the immediately preceding pattern:
+ * - 0m..250m: draws EXCLUSIVELY from the gentle OPENING_OBSTACLE_PATTERNS warmup pool.
+ * - 250m+: draws from the constant balanced OBSTACLE_PATTERNS pool (speed-only progression).
  * When `excludeSlideOnly` is true (e.g. during «التواضع» High Jump),
  * strictly excludes patterns containing slide-only barriers so soaring jumps stay fluid!
  */
@@ -914,28 +950,36 @@ export function selectObstaclePattern(
   rng: () => number = Math.random,
   options?: { excludeSlideOnly?: boolean }
 ): ObstaclePattern {
-  const weights = computePatternTierWeights(distanceMeters);
-  const tierRoll = rng();
-  const desiredTier: 'easy' | 'medium' | 'hard' =
-    tierRoll < weights.easy
-      ? 'easy'
-      : tierRoll < weights.easy + weights.medium
-      ? 'medium'
-      : 'hard';
+  const isOpening = Math.max(0, distanceMeters) < OPENING_WARMUP_DISTANCE_M;
 
-  let pool = OBSTACLE_PATTERNS.filter((p) => p.difficulty === desiredTier);
-  if (pool.length === 0) {
-    pool = OBSTACLE_PATTERNS;
+  let pool: ObstaclePattern[];
+  if (isOpening) {
+    pool = OPENING_OBSTACLE_PATTERNS;
+  } else {
+    const weights = computePatternTierWeights(distanceMeters);
+    const tierRoll = rng();
+    const desiredTier: 'easy' | 'medium' | 'hard' =
+      tierRoll < weights.easy
+        ? 'easy'
+        : tierRoll < weights.easy + weights.medium
+        ? 'medium'
+        : 'hard';
+
+    pool = OBSTACLE_PATTERNS.filter((p) => p.difficulty === desiredTier);
+    if (pool.length === 0) {
+      pool = OBSTACLE_PATTERNS;
+    }
   }
 
   if (options?.excludeSlideOnly) {
-    const noSlideInTier = pool.filter(
+    const basePool = isOpening ? OPENING_OBSTACLE_PATTERNS : OBSTACLE_PATTERNS;
+    const noSlideInPool = pool.filter(
       (p) => !p.obstacles.some((o) => isSlideOnlyObstacle(o.kind))
     );
     pool =
-      noSlideInTier.length > 0
-        ? noSlideInTier
-        : OBSTACLE_PATTERNS.filter(
+      noSlideInPool.length > 0
+        ? noSlideInPool
+        : basePool.filter(
             (p) => !p.obstacles.some((o) => isSlideOnlyObstacle(o.kind))
           );
   }
@@ -1009,6 +1053,12 @@ const SOLID_BLOCKERS: ObstacleKind[] = [
   'moving_truck',
 ];
 
+const MOVING_OBSTACLES: ObstacleKind[] = [
+  'moving_vehicle',
+  'moving_bus',
+  'moving_truck',
+];
+
 export function isRowSolvable(obstacles: SpawnedObstacleSpec[]): boolean {
   if (obstacles.length === 0) return true;
   for (const lane of ALL_LANES) {
@@ -1039,6 +1089,86 @@ export function isRowSolvable(obstacles: SpawnedObstacleSpec[]): boolean {
     if (!hasOpenOrPassableLane) return false;
   }
   return true;
+}
+
+/**
+ * Strict pattern fairness audit enforcing:
+ * 1. Solvability at every Z-slice (no 3-lane solid walls).
+ * 2. Generous internal separation between conflicting jump/slide actions (>= 12m in same lane).
+ * 3. Oncoming moving-vehicle isolation: >= 1 lane remains completely free of solid blockers
+ *    across the entire pattern so fast oncoming traffic can never converge into an unavoidable wall.
+ * 4. Opening warmup patterns contain zero oncoming moving vehicles and keep >= 1 empty lane per beat.
+ */
+export function validatePatternFairness(pattern: ObstaclePattern): {
+  fair: boolean;
+  reason?: string;
+} {
+  if (!isRowSolvable(pattern.obstacles)) {
+    return { fair: false, reason: 'Pattern failed basic row solvability' };
+  }
+
+  for (const lane of ALL_LANES) {
+    const inLane = pattern.obstacles
+      .filter((o) => o.lane === lane)
+      .sort((a, b) => b.zOffset - a.zOffset);
+    for (let i = 0; i < inLane.length - 1; i++) {
+      const first = inLane[i];
+      const second = inLane[i + 1];
+      const sep = Math.abs(first.zOffset - second.zOffset);
+      const isJumpSlidePair =
+        (JUMP_OBSTACLES.includes(first.kind) && SLIDE_OBSTACLES.includes(second.kind)) ||
+        (SLIDE_OBSTACLES.includes(first.kind) && JUMP_OBSTACLES.includes(second.kind));
+      if (isJumpSlidePair && sep < 12) {
+        return {
+          fair: false,
+          reason: `Rapid jump/slide conflict in lane ${lane} (${sep}m < 12m)`,
+        };
+      }
+      if (sep < 10) {
+        return {
+          fair: false,
+          reason: `Cramped consecutive obstacles in lane ${lane} (${sep}m < 10m)`,
+        };
+      }
+    }
+  }
+
+  const hasMoving = pattern.obstacles.some((o) => MOVING_OBSTACLES.includes(o.kind));
+  if (hasMoving) {
+    if (pattern.difficulty === 'opening') {
+      return { fair: false, reason: 'Opening patterns must not contain oncoming moving vehicles' };
+    }
+    const hasSolidFreeEscapeLane = ALL_LANES.some(
+      (lane) =>
+        !pattern.obstacles.some(
+          (o) => o.lane === lane && SOLID_BLOCKERS.includes(o.kind)
+        )
+    );
+    if (!hasSolidFreeEscapeLane) {
+      return {
+        fair: false,
+        reason: 'Moving-vehicle pattern must preserve >= 1 lane free of solid blockers',
+      };
+    }
+  }
+
+  if (pattern.difficulty === 'opening') {
+    const zPoints = Array.from(
+      new Set(pattern.obstacles.map((o) => Math.round(o.zOffset / 5) * 5))
+    );
+    for (const zp of zPoints) {
+      const slice = pattern.obstacles.filter((o) => Math.abs(o.zOffset - zp) <= 5.0);
+      const occupiedLanes = new Set(slice.map((o) => o.lane));
+      if (occupiedLanes.size >= 3) {
+        return {
+          fair: false,
+          reason: `Opening pattern occupies all 3 lanes around z=${zp}`,
+        };
+      }
+    }
+  }
+
+  return { fair: true };
 }
 
 export interface MoralDecisionSetOptions {
@@ -1094,8 +1224,8 @@ export function generateProceduralRow(
   return {
     obstacles: pattern.obstacles.map((o) => ({ ...o })),
     morals,
-    powerUpLane: pattern.powerUpCandidate ? pattern.powerUpCandidate.lane : null,
-    powerUpZOffset: pattern.powerUpCandidate ? pattern.powerUpCandidate.zOffset : -8,
+    powerUpLane: null,
+    powerUpZOffset: -8,
   };
 }
 
@@ -1385,33 +1515,31 @@ function evaluateSprintLeg(
   speedFactor: number
 ): SprintLegAngles {
   const sf = Math.max(0, Math.min(1, speedFactor));
-  // Asymmetric human hip flexion/extension:
-  // p = 0: mid-swing recovery; p = pi/2: peak forward knee drive; p = pi: mid-stance; p = 3pi/2: toe-off
+  // Energetic real athletic sprint (NOT jog!):
+  // High front knee drive (+1.05..+1.22), sharp forward shin extension, forefoot strike, forceful rear push-off
+  const sp = Math.sin(p);
+  const cp = Math.cos(p);
   const hipX =
-    Math.sin(p) * (0.78 + sf * 0.16) +
-    Math.sin(2 * p - 0.5) * 0.08 +
-    0.12;
+    sp >= 0
+      ? Math.pow(sp, 0.84) * (0.98 + sf * 0.18) + 0.1
+      : -Math.pow(-sp, 0.9) * (0.74 + sf * 0.14) + 0.06;
 
-  // Narrow athletic foot placement: slight inward adduction during stance (p ~= pi)
-  // and subtle outward clearance during high-knee swing recovery (p ~= 0)
-  const hipZ = sideSign * (0.012 + Math.cos(p) * 0.036);
+  // Tight, athletic sprint foot track with subtle clearance during high-knee lift
+  const hipZ = sideSign * (0.012 + cp * 0.026);
 
-  // 4-phase anatomical backward knee flexion (negative X folds shin behind thigh):
-  // - Deep heel-kick recovery sweeping from just after toe-off into early knee drive (p ~= 0.32)
-  // - Soft landing & mid-stance shock absorption cushion (p ~= pi)
-  // - Crisp triple-extension push-off at toe-off (p ~= 3pi/2)
+  // Fast heel-kick recovery -> crisp forward shin extension before forefoot strike -> brief shock knee flexion
   const heelKick =
-    Math.pow(0.5 + 0.5 * Math.cos(p - 0.32), 2.8) * (1.62 + sf * 0.22);
+    Math.pow(0.5 + 0.5 * Math.cos(p - 0.3), 2.5) * (1.72 + sf * 0.24);
+  const frontReachExtend = Math.max(0, sp) * Math.max(0, cp) * 0.34;
   const stanceYield =
-    Math.pow(0.5 + 0.5 * Math.cos(p - Math.PI), 3.6) * 0.44;
-  const kneeX = -(0.1 + heelKick + stanceYield);
+    Math.pow(0.5 + 0.5 * Math.cos(p - Math.PI), 3.4) * 0.38;
+  const kneeX = -Math.max(0.14, 0.12 + heelKick + stanceYield - frontReachExtend);
 
-  // Ankle plantarflexes sharply at toe-off (p ~= 3pi/2 -> negative X pushes toes down)
-  // and dorsiflexes cleanly through midfoot strike, stance loading, and swing clearance
+  // Forefoot strike readiness & explosive rear toe push-off
   const toeOffPush =
-    Math.pow(0.5 - 0.5 * Math.sin(p - 0.12), 2.5) * (0.54 + sf * 0.12);
-  const swingDorsi = Math.pow(0.5 + 0.5 * Math.sin(p + 0.35), 1.6) * 0.24;
-  const ankleX = swingDorsi - toeOffPush;
+    Math.pow(0.5 - 0.5 * Math.sin(p - 0.1), 2.3) * (0.58 + sf * 0.14);
+  const forefootDorsi = Math.pow(0.5 + 0.5 * Math.sin(p + 0.38), 1.5) * 0.24;
+  const ankleX = forefootDorsi - toeOffPush;
 
   return { hipX, hipZ, kneeX, ankleX };
 }
@@ -1424,39 +1552,33 @@ function evaluateSprintArm(
   const sf = Math.max(0, Math.min(1, speedFactor));
   const s = Math.sin(armPhase);
   const c = Math.cos(armPhase);
+  // Crisp, fast alternating sprint arm swing driving close to body
   const swing =
-    s * (0.88 + sf * 0.18) +
-    Math.sin(2 * armPhase + 0.28) * 0.06;
+    s * (0.98 + sf * 0.2) +
+    Math.sin(2 * armPhase + 0.24) * 0.05;
   const fwd = Math.max(0, s);
   const back = Math.max(0, -s);
 
-  // Dynamic scapula/clavicle elevation & protraction synced to arm drive
-  const shPosY = 0.232 + fwd * 0.042 - back * 0.024;
-  const shPosZ = -s * (0.052 + sf * 0.014);
+  const shPosY = 0.232 + fwd * 0.036 - back * 0.02;
+  const shPosZ = -s * (0.055 + sf * 0.015);
+  const shX = swing - 0.06;
 
-  // Fore-aft arm drive (slightly deeper elbow extension behind torso than in front)
-  const shX = swing - 0.08;
-
-  // Authentic human inward/outward arm arc (Three.js right-handed axes, runner facing -Z):
-  // - Forward drive (s > 0): positive sideSign*shY internally rotates humerus & negative sideSign*elbZ
-  //   angles forearm INWARD toward chest midline while elbow tucks close to ribs (small shZ).
-  // - Backward drive (s < 0): external rotation (opposite shY), shoulder abduction (larger shZ),
-  //   and positive sideSign*elbZ sweep elbow & hand clearly OUTWARD past the hip.
-  // - Quadrature cos(armPhase) creates an organic curved elliptical return path.
-  const shY = sideSign * (0.12 + s * (0.34 + sf * 0.05) + c * 0.05);
-  const shZ = sideSign * (0.1 - fwd * 0.05 + back * (0.11 + sf * 0.03));
-  const elbX = 1.34 + fwd * (0.34 + sf * 0.1) - back * (0.26 - sf * 0.04);
+  // Arms stay tight & close to the ribs; elbows bent ~90° (~1.52–1.72 rad) for athletic drive
+  const shY = sideSign * (0.1 + s * (0.28 + sf * 0.04) + c * 0.04);
+  const shZ = sideSign * (0.072 - fwd * 0.032 + back * (0.068 + sf * 0.02));
+  const elbX = 1.52 + fwd * (0.22 + sf * 0.06) - back * (0.14 - sf * 0.02);
   const elbZ =
-    sideSign * (-fwd * (0.18 + sf * 0.04) + back * (0.12 + sf * 0.03) - c * 0.04);
+    sideSign * (-fwd * (0.14 + sf * 0.03) + back * (0.08 + sf * 0.02) - c * 0.03);
 
   return { shPosY, shPosZ, shX, shY, shZ, elbX, elbZ };
 }
 
 /**
- * Pure biomechanical human sprinting gait model (Three.js right-handed axes, runner facing -Z).
- * Features 2-segment lumbar/thoracic spine counter-torsion, Trendelenburg pelvic list,
- * parabolic aerial flight-phase bounce, 4-phase asymmetric leg kinematics, and authentic
- * inward-outward (medial-lateral) cross-body arm drive.
+ * Pure biomechanical human sprinting gait model (True Sprint — NOT Jog!):
+ * - Torso leaned slightly forward into the run; head steady & level looking straight ahead.
+ * - Fast continuous stride rhythm with high knee drive, forward leg reach, forefoot strike,
+ *   rapid weight transfer, and forceful rear push-off with zero pause.
+ * - Opposite arms & legs pump briskly with elbows bent ~90° close to the torso.
  */
 export function evaluateHumanSprintGait(
   phase: number,
@@ -1467,31 +1589,29 @@ export function evaluateHumanSprintGait(
   const pR = phase + Math.PI;
   const s = Math.sin(pL);
 
-  // Aerial flight peaks right after toe-off (p ~= 0.55pi, 1.55pi), dips at mid-stance (p ~= 0.05pi, 1.05pi)
-  const flightWave = -Math.cos(pL * 2 - 0.32);
-  const hipY = 0.935 + flightWave * (0.056 + sf * 0.015);
-  // Subtle lateral weight shift over the grounded stance foot (left at pL=pi -> -X, right at pL=0 -> +X)
-  const hipX = Math.cos(pL - 0.12) * 0.04;
+  // Springy double-frequency stride rhythm
+  const flightWave = -Math.cos(pL * 2 - 0.34);
+  const hipY = 0.938 + flightWave * (0.052 + sf * 0.016);
+  const hipX = Math.cos(pL - 0.12) * 0.03;
 
-  // Pelvis tilts forward, rotates with leading thigh, and drops slightly on unsupported swing side
-  const hipRotX = -(0.1 + sf * 0.045);
+  // Athletic forward torso lean split across pelvis, lumbar, and chest
+  const hipRotX = -(0.14 + sf * 0.055);
   const hipRotY = s * (0.17 + sf * 0.045);
-  const hipRotZ = Math.cos(pL) * (0.072 + sf * 0.015);
+  const hipRotZ = Math.cos(pL) * (0.064 + sf * 0.015);
 
-  // Lower lumbar spine absorbs twist smoothly while leaning forward
-  const lumbarRotX = -(0.12 + sf * 0.055);
+  const lumbarRotX = -(0.13 + sf * 0.05);
   const lumbarRotY = -s * (0.08 + sf * 0.02);
-  const lumbarRotZ = -Math.cos(pL - 0.1) * 0.038;
+  const lumbarRotZ = -Math.cos(pL - 0.1) * 0.034;
 
-  // Upper thoracic chest & shoulders strongly counter-rotate with athletic phase lag
   const chestPhase = Math.sin(pL - 0.12);
-  const chestRotX = -(0.18 + sf * 0.085);
-  const chestRotY = -chestPhase * (0.26 + sf * 0.065);
-  const chestRotZ = -Math.cos(pL - 0.16) * (0.082 + sf * 0.024);
+  const chestRotX = -(0.17 + sf * 0.075);
+  const chestRotY = -chestPhase * (0.25 + sf * 0.06);
+  const chestRotZ = -Math.cos(pL - 0.16) * (0.072 + sf * 0.02);
 
-  // Head leans forward into the sprint while stabilizing gaze against upper-body counter-twist
-  const headRotX = -(0.16 + sf * 0.06) + Math.cos(pL * 2 - 0.5) * 0.03;
-  const headRotY = -(lumbarRotY + chestRotY) * 0.72;
+  // Head remains steady & level pointing straight ahead in the direction of motion
+  const totalForwardLean = hipRotX + lumbarRotX + chestRotX;
+  const headRotX = -totalForwardLean * 0.9 + Math.cos(pL * 2 - 0.5) * 0.012;
+  const headRotY = -(hipRotY + lumbarRotY + chestRotY) * 0.88;
 
   return {
     hipX,
@@ -1509,9 +1629,358 @@ export function evaluateHumanSprintGait(
     headRotY,
     leftLeg: evaluateSprintLeg(pL, -1, sf),
     rightLeg: evaluateSprintLeg(pR, 1, sf),
-    // Opposite arm drives forward with opposite leg (natural human diagonal gait)
     leftArm: evaluateSprintArm(pR, -1, sf),
     rightArm: evaluateSprintArm(pL, 1, sf),
   };
 }
+
+/**
+ * Exact top surface Y of the sculpted «زلاجة بر الوالدين» hoverboard deck in bodyPivot space.
+ */
+export const HOVERBOARD_DECK_TOP_Y = 0.175;
+
+// Exact leg rig constants mirrored from PlayerCharacter.ts for 0.000m foot-to-deck alignment
+const HB_HIP_OFFSET_X = 0.098;
+const HB_HIP_OFFSET_Y = -0.025;
+const HB_THIGH_LEN = 0.425;
+const HB_SHIN_LEN = 0.44;
+const HB_ANKLE_TO_SOLE_Y = -0.056;
+const HB_SHOE_MID_Z = -0.052;
+
+export interface HoverboardLegAngles {
+  hipX: number;
+  hipY: number;
+  hipZ: number;
+  kneeX: number;
+  ankleX: number;
+  ankleZ: number;
+}
+
+export interface HoverboardStanceInput {
+  elapsed: number;
+  lateralVelocity: number;
+  playerVy: number;
+  isAirborne: boolean;
+  landingDip: number;
+  isCrouchSlide: boolean;
+}
+
+export interface HoverboardStanceSample {
+  hipX: number;
+  hipY: number;
+  hipRotX: number;
+  hipRotY: number;
+  hipRotZ: number;
+  torsoRotX: number;
+  torsoRotY: number;
+  torsoRotZ: number;
+  chestRotX: number;
+  chestRotY: number;
+  chestRotZ: number;
+  headRotX: number;
+  headRotY: number;
+  leftLeg: HoverboardLegAngles;
+  rightLeg: HoverboardLegAngles;
+  leftArm: SprintArmAngles;
+  rightArm: SprintArmAngles;
+  // Unified board + rider transforms applied together on bodyPivot so both move as ONE unit
+  boardOlliePitch: number;
+  boardCarveRoll: number;
+  boardCarveYaw: number;
+  boardHoverBobY: number;
+  boardPivotX: number;
+}
+
+export interface HoverboardFootContact {
+  x: number;
+  y: number;
+  z: number;
+  soleUpY: number;
+}
+
+function rotX3(v: [number, number, number], a: number): [number, number, number] {
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  return [v[0], v[1] * c - v[2] * s, v[1] * s + v[2] * c];
+}
+
+function rotY3(v: [number, number, number], a: number): [number, number, number] {
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  return [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c];
+}
+
+function rotZ3(v: [number, number, number], a: number): [number, number, number] {
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  return [v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]];
+}
+
+/** Three.js default Euler XYZ order: Rx(x) * Ry(y) * Rz(z) * v */
+function rotXYZ3(
+  v: [number, number, number],
+  ex: number,
+  ey: number,
+  ez: number
+): [number, number, number] {
+  return rotX3(rotY3(rotZ3(v, ez), ey), ex);
+}
+
+function evalSingleHoverFoot(
+  hipPos: [number, number, number],
+  hipRot: [number, number, number],
+  sideSign: -1 | 1,
+  leg: HoverboardLegAngles
+): HoverboardFootContact {
+  // Sole center & sole up-normal in ankle local space
+  const soleInAnkle: [number, number, number] = [0, HB_ANKLE_TO_SOLE_Y, HB_SHOE_MID_Z];
+  const upInAnkle: [number, number, number] = [0, 1, 0];
+
+  // Ankle -> Knee
+  const pKnee = rotXYZ3(soleInAnkle, leg.ankleX, 0, leg.ankleZ);
+  pKnee[1] -= HB_SHIN_LEN;
+  const uKnee = rotXYZ3(upInAnkle, leg.ankleX, 0, leg.ankleZ);
+
+  // Knee -> Hip socket
+  const pHipLocal = rotX3(pKnee, leg.kneeX);
+  pHipLocal[1] -= HB_THIGH_LEN;
+  const uHipLocal = rotX3(uKnee, leg.kneeX);
+
+  // Hip socket -> Pelvis (hips)
+  const pPelvis = rotXYZ3(pHipLocal, leg.hipX, leg.hipY, leg.hipZ);
+  pPelvis[0] += sideSign * HB_HIP_OFFSET_X;
+  pPelvis[1] += HB_HIP_OFFSET_Y;
+  const uPelvis = rotXYZ3(uHipLocal, leg.hipX, leg.hipY, leg.hipZ);
+
+  // Pelvis -> bodyPivot (where hoverboard deck rests at y = HOVERBOARD_DECK_TOP_Y)
+  const pBody = rotXYZ3(pPelvis, hipRot[0], hipRot[1], hipRot[2]);
+  pBody[0] += hipPos[0];
+  pBody[1] += hipPos[1];
+  pBody[2] += hipPos[2];
+  const uBody = rotXYZ3(uPelvis, hipRot[0], hipRot[1], hipRot[2]);
+
+  return {
+    x: pBody[0],
+    y: pBody[1],
+    z: pBody[2],
+    soleUpY: uBody[1],
+  };
+}
+
+/**
+ * Exact Forward Kinematics evaluator for both sneakers in bodyPivot local space.
+ * Used both internally to lock soles onto the deck AND in automated tests!
+ */
+export function computeHoverboardFeetPositions(stance: HoverboardStanceSample): {
+  left: HoverboardFootContact;
+  right: HoverboardFootContact;
+} {
+  const hipPos: [number, number, number] = [stance.hipX, stance.hipY, 0];
+  const hipRot: [number, number, number] = [
+    stance.hipRotX,
+    stance.hipRotY,
+    stance.hipRotZ,
+  ];
+  return {
+    left: evalSingleHoverFoot(hipPos, hipRot, -1, stance.leftLeg),
+    right: evalSingleHoverFoot(hipPos, hipRot, 1, stance.rightLeg),
+  };
+}
+
+/**
+ * Dynamic Sideways Subway-Surfers Hoverboard Stance + Unified Ollie Jump & Landing Solver:
+ * - True sideways skate stance (~72° pelvis yaw: left foot forward near nose, right foot planted near tail)
+ * - Upper lumbar, chest & head counter-rotate smoothly toward -Z so the rider looks straight ahead
+ * - Analytical foot-to-deck solver locks BOTH sneaker soles flush onto y = HOVERBOARD_DECK_TOP_Y
+ *   with zero floating, zero clipping, and zero lateral drift across cruising, lane carves,
+ *   Ollie jumps, deep shock-absorbing landing crouches, and hoverboard crouch-slides!
+ */
+export function evaluateHoverboardStance(
+  input: HoverboardStanceInput
+): HoverboardStanceSample {
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+  const { elapsed, lateralVelocity, playerVy, isAirborne, isCrouchSlide } = input;
+  const landingDip = clamp(input.landingDip, 0, 0.35);
+
+  // Subtle organic carving & knee-pumping rhythm while gliding
+  const pumpWave = Math.sin(elapsed * 4.6);
+  const surfSway = isCrouchSlide ? pumpWave * 0.045 : pumpWave * 0.085;
+  const carveNorm = clamp(-lateralVelocity / 11.5, -1, 1);
+
+  // Unified board + rider Ollie pitch on bodyPivot.rotation.x:
+  // Positive rotation.x lifts the -Z nose UPWARD cleanly (classic skateboarding Ollie!),
+  // levels near apex, dips slightly before touchdown, and rebounds on landing shock absorption!
+  let boardOlliePitch = 0;
+  if (isAirborne) {
+    if (playerVy >= 0) {
+      // Crisp Ollie nose-up pop peaking at +0.34 rad on ascent
+      const riseNorm = clamp(playerVy / 15.5, 0, 1);
+      boardOlliePitch = 0.06 + Math.pow(riseNorm, 0.72) * 0.28;
+    } else {
+      // Smooth apex leveling into subtle nose-down landing preparation
+      const fallNorm = clamp(-playerVy / 18.0, 0, 1);
+      boardOlliePitch = 0.05 - fallNorm * 0.16;
+    }
+  } else if (landingDip > 0.005) {
+    // Brief tactile nose dip on touchdown rebound
+    boardOlliePitch = -landingDip * 0.32;
+  } else {
+    // Subtle aerodynamic nose float when cruising
+    boardOlliePitch = isCrouchSlide ? -0.02 : 0.03 + Math.sin(elapsed * 3.2) * 0.014;
+  }
+
+  // Unified lane-switch carve roll & yaw on bodyPivot (board + rider carve together as ONE unit)
+  const boardCarveRoll = clamp(
+    -surfSway * 0.88 + carveNorm * 0.32,
+    -0.38,
+    0.38
+  );
+  const boardCarveYaw = clamp(
+    surfSway * 0.34 + carveNorm * 0.19,
+    -0.25,
+    0.25
+  );
+  const boardHoverBobY = isAirborne
+    ? 0
+    : 0.022 + Math.sin(elapsed * 8.4) * 0.016;
+  const boardPivotX = surfSway * 0.52;
+
+  // Athletic knee flexion & wide skateboarding stance splay
+  const airTuck = isAirborne
+    ? clamp(0.18 + Math.max(0, playerVy / 22) * 0.24, 0.12, 0.42)
+    : 0;
+  const landFlex = landingDip * 1.65;
+
+  const hipRotY = isCrouchSlide ? -1.18 : -1.26; // ~-72° regular stance (left foot forward, right foot rear)
+  const hipRotX = 0;
+  const hipRotZ = 0;
+
+  // Compute exact symmetric athletic knee bend & sideways stance splay along board length
+  const kneeBend = isCrouchSlide
+    ? -1.68
+    : -clamp(0.76 + Math.sin(elapsed * 4.6) * 0.055 + airTuck * 1.15 + landFlex, 0.68, 1.56);
+  const hipFlex = -kneeBend * 0.51;
+  const legSplay = isCrouchSlide
+    ? 0.52
+    : clamp(0.34 + airTuck * 0.1 + landingDip * 0.26, 0.3, 0.52);
+
+  // Analytical ankle pitch & roll leveling so BOTH shoe outsoles sit flat on the grip deck
+  const anklePitchComp = -(hipFlex * Math.cos(legSplay) + kneeBend);
+  const ankleRollComp = legSplay * Math.cos(hipFlex);
+
+  // Left leg = lead/front foot toward nose (-Z), slightly toed forward for authentic skate style
+  const leftLeg: HoverboardLegAngles = {
+    hipX: hipFlex,
+    hipY: 0.18,
+    hipZ: -legSplay,
+    kneeX: kneeBend,
+    ankleX: anklePitchComp,
+    ankleZ: ankleRollComp,
+  };
+  // Right leg = rear/tail foot toward tail (+Z), planted firmly across the tail deck
+  const rightLeg: HoverboardLegAngles = {
+    hipX: hipFlex,
+    hipY: -0.06,
+    hipZ: legSplay,
+    kneeX: kneeBend,
+    ankleX: anklePitchComp,
+    ankleZ: -ankleRollComp,
+  };
+
+  // Solve EXACT hipX & hipY via closed-form forward kinematics so BOTH soles rest flush on deck!
+  const probeL = evalSingleHoverFoot([0, 0, 0], [hipRotX, hipRotY, hipRotZ], -1, leftLeg);
+  const probeR = evalSingleHoverFoot([0, 0, 0], [hipRotX, hipRotY, hipRotZ], 1, rightLeg);
+  const minSoleRelY = Math.min(probeL.y, probeR.y);
+  const hipY = HOVERBOARD_DECK_TOP_Y - minSoleRelY;
+  const hipX = -((probeL.x + probeR.x) * 0.5);
+
+  // Upper body counter-rotation: pelvis stays sideways (-1.26 rad), while lumbar + chest + head
+  // smoothly counter-rotate so the rider faces straight down the road (-Z) with an athletic skate profile!
+  const totalCounterYaw = -hipRotY;
+  const torsoRotY = totalCounterYaw * 0.36 - surfSway * 0.14;
+  const chestRotY = totalCounterYaw * 0.36 - surfSway * 0.12;
+  const headRotY = totalCounterYaw * 0.28 + carveNorm * 0.18;
+
+  const torsoRotX = isCrouchSlide
+    ? -0.44
+    : -0.14 - landingDip * 0.52 - airTuck * 0.16;
+  const chestRotX = isCrouchSlide
+    ? -0.46
+    : -0.13 - landingDip * 0.42 - airTuck * 0.12;
+  const headRotX = isCrouchSlide
+    ? 0.56
+    : 0.22 + landingDip * 0.36 + airTuck * 0.12;
+
+  const torsoRotZ = surfSway * 0.16 + carveNorm * 0.14;
+  const chestRotZ = surfSway * 0.18 + carveNorm * 0.16;
+
+  // Dynamic surfing / skateboarding counterbalance arms:
+  // Lead left arm slightly forward & relaxed; trailing right arm out & back for crisp athletic balance!
+  const airArmLift = isAirborne ? 0.36 : 0;
+  const leftArm: SprintArmAngles = isCrouchSlide
+    ? {
+        shPosY: 0.232,
+        shPosZ: -0.02,
+        shX: 0.38,
+        shY: -0.2,
+        shZ: -0.62,
+        elbX: 1.12,
+        elbZ: 0.18,
+      }
+    : {
+        shPosY: 0.232,
+        shPosZ: -0.02,
+        shX: 0.54 + airArmLift * 0.65 - landingDip * 0.45,
+        shY: -0.26,
+        shZ: -0.72 - surfSway * 0.34 - carveNorm * 0.3 - airArmLift * 0.45,
+        elbX: 0.88 + landingDip * 0.52,
+        elbZ: 0.18,
+      };
+
+  const rightArm: SprintArmAngles = isCrouchSlide
+    ? {
+        shPosY: 0.232,
+        shPosZ: 0.02,
+        shX: -0.46,
+        shY: 0.24,
+        shZ: 0.68,
+        elbX: 1.05,
+        elbZ: -0.18,
+      }
+    : {
+        shPosY: 0.232,
+        shPosZ: 0.02,
+        shX: -0.28 + airArmLift * 0.55 - landingDip * 0.32,
+        shY: 0.28,
+        shZ: 0.82 - surfSway * 0.34 - carveNorm * 0.3 + airArmLift * 0.48,
+        elbX: 0.92 + landingDip * 0.45,
+        elbZ: -0.18,
+      };
+
+  return {
+    hipX,
+    hipY,
+    hipRotX,
+    hipRotY,
+    hipRotZ,
+    torsoRotX,
+    torsoRotY,
+    torsoRotZ,
+    chestRotX,
+    chestRotY,
+    chestRotZ,
+    headRotX,
+    headRotY,
+    leftLeg,
+    rightLeg,
+    leftArm,
+    rightArm,
+    boardOlliePitch,
+    boardCarveRoll,
+    boardCarveYaw,
+    boardHoverBobY,
+    boardPivotX,
+  };
+}
+
 

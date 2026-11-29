@@ -5,7 +5,9 @@ import {
   type AnimBlendState,
   type AnimWeights,
   createInitialAnimWeights,
+  evaluateHoverboardStance,
   evaluateHumanSprintGait,
+  HOVERBOARD_DECK_TOP_Y,
   stepAnimationWeights,
 } from './rules';
 
@@ -28,11 +30,13 @@ interface JointPose {
   lHipZ: number;
   lKneeX: number;
   lAnkleX: number;
+  lAnkleZ: number;
   rHipX: number;
   rHipY: number;
   rHipZ: number;
   rKneeX: number;
   rAnkleX: number;
+  rAnkleZ: number;
   lShPosY: number;
   lShPosZ: number;
   lShX: number;
@@ -69,11 +73,13 @@ function createZeroPose(): JointPose {
     lHipZ: 0,
     lKneeX: 0,
     lAnkleX: 0,
+    lAnkleZ: 0,
     rHipX: 0,
     rHipY: 0,
     rHipZ: 0,
     rKneeX: 0,
     rAnkleX: 0,
+    rAnkleZ: 0,
     lShPosY: 0.232,
     lShPosZ: 0,
     lShX: 0,
@@ -110,11 +116,13 @@ function resetPose(p: JointPose): void {
   p.lHipZ = 0;
   p.lKneeX = 0;
   p.lAnkleX = 0;
+  p.lAnkleZ = 0;
   p.rHipX = 0;
   p.rHipY = 0;
   p.rHipZ = 0;
   p.rKneeX = 0;
   p.rAnkleX = 0;
+  p.rAnkleZ = 0;
   p.lShPosY = 0;
   p.lShPosZ = 0;
   p.lShX = 0;
@@ -150,11 +158,13 @@ function accumulatePose(out: JointPose, src: JointPose, w: number): void {
   out.lHipZ += src.lHipZ * w;
   out.lKneeX += src.lKneeX * w;
   out.lAnkleX += src.lAnkleX * w;
+  out.lAnkleZ += src.lAnkleZ * w;
   out.rHipX += src.rHipX * w;
   out.rHipY += src.rHipY * w;
   out.rHipZ += src.rHipZ * w;
   out.rKneeX += src.rKneeX * w;
   out.rAnkleX += src.rAnkleX * w;
+  out.rAnkleZ += src.rAnkleZ * w;
   out.lShPosY += src.lShPosY * w;
   out.lShPosZ += src.lShPosZ * w;
   out.lShX += src.lShX * w;
@@ -233,11 +243,26 @@ export class PlayerCharacter {
   private readonly jetpackGroup = new THREE.Group();
   private readonly jetFlameOuterL: THREE.Mesh;
   private readonly jetFlameOuterR: THREE.Mesh;
+  private readonly jetFlameMidL: THREE.Mesh;
+  private readonly jetFlameMidR: THREE.Mesh;
   private readonly jetFlameInnerL: THREE.Mesh;
   private readonly jetFlameInnerR: THREE.Mesh;
   private readonly jetFlameOuterMat: THREE.MeshBasicMaterial;
+  private readonly jetFlameMidMat: THREE.MeshBasicMaterial;
   private readonly jetFlameInnerMat: THREE.MeshBasicMaterial;
   private readonly jetCoreMat: THREE.MeshStandardMaterial;
+
+  // «التواضع» Giant Glowing Cartoony Shoes (attached to ankles, hidden when inactive)
+  private readonly normalShoeGroups: THREE.Group[] = [];
+  private readonly superShoeGroups: THREE.Group[] = [];
+  private readonly superShoeUpperMat: THREE.MeshStandardMaterial;
+  private readonly superShoeSoleMat: THREE.MeshStandardMaterial;
+  private readonly superShoeStripeMat: THREE.MeshStandardMaterial;
+
+  // «الصدقة» Floating glowing ×2 badge beside the runner
+  private readonly multiplierBadge: THREE.Sprite;
+  private readonly multiplierBadgeMat: THREE.SpriteMaterial;
+  private multiplierPopScale = 0;
 
   // Anime Dizzy Stars halo above head (triggered on side obstacle graze)
   private readonly dizzyGroup = new THREE.Group();
@@ -450,6 +475,29 @@ export class PlayerCharacter {
       metalness: 0.08,
       bumpMap: fabricBump,
       bumpScale: 0.016,
+    });
+
+    // Shared materials for «التواضع» Giant Glowing Stylized Sneakers (Conan-inspired!)
+    this.superShoeUpperMat = new THREE.MeshStandardMaterial({
+      color: 0x9333ea,
+      emissive: 0x7e22ce,
+      emissiveIntensity: 0.68,
+      roughness: 0.22,
+      metalness: 0.28,
+    });
+    this.superShoeSoleMat = new THREE.MeshStandardMaterial({
+      color: 0xfef08a,
+      emissive: 0xfacc15,
+      emissiveIntensity: 1.25,
+      roughness: 0.16,
+      metalness: 0.2,
+    });
+    this.superShoeStripeMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 1.15,
+      roughness: 0.16,
+      metalness: 0.3,
     });
 
     this.root.add(this.bodyPivot);
@@ -1160,47 +1208,221 @@ export class PlayerCharacter {
     this.shadowSmokeGroup.visible = false;
     this.root.add(this.shadowSmokeGroup);
 
-    // Sleek 3D Hoverboard mounted beneath feet (activated via double-tap)
-    const boardDeck = new THREE.Mesh(
-      new THREE.BoxGeometry(0.42, 0.055, 1.38),
-      this.hoverboardDeckMat
-    );
-    boardDeck.position.y = 0.12;
+    // Sculpted Pro 3D Hoverboard «زلاجة بر الوالدين» mounted inside bodyPivot
+    // Flat grip-deck surface sits at EXACT y = HOVERBOARD_DECK_TOP_Y (0.175) so both shoe soles lock flush!
+    const createBoardOutline = (halfW: number, halfL: number): THREE.Shape => {
+      const s = new THREE.Shape();
+      s.moveTo(0, halfL);
+      s.bezierCurveTo(halfW * 0.72, halfL * 0.96, halfW, halfL * 0.62, halfW, halfL * 0.16);
+      s.bezierCurveTo(halfW * 0.94, 0, halfW, -halfL * 0.16, halfW, -halfL * 0.62);
+      s.bezierCurveTo(halfW * 0.72, -halfL * 0.96, halfW * 0.25, -halfL, 0, -halfL);
+      s.bezierCurveTo(-halfW * 0.25, -halfL, -halfW * 0.72, -halfL * 0.96, -halfW, -halfL * 0.62);
+      s.bezierCurveTo(-halfW, -halfL * 0.16, -halfW * 0.94, 0, -halfW, halfL * 0.16);
+      s.bezierCurveTo(-halfW, halfL * 0.62, -halfW * 0.72, halfL * 0.96, 0, halfL);
+      return s;
+    };
+
+    const deckGeom = new THREE.ExtrudeGeometry(createBoardOutline(0.245, 0.66), {
+      depth: 0.03,
+      bevelEnabled: true,
+      bevelThickness: 0.014,
+      bevelSize: 0.015,
+      bevelSegments: 4,
+      curveSegments: 18,
+    });
+    const boardDeck = new THREE.Mesh(deckGeom, this.hoverboardDeckMat);
+    boardDeck.rotation.x = -Math.PI / 2;
+    // Top flat surface of ExtrudeGeometry (z = depth + bevelThickness = 0.044) maps to y = HOVERBOARD_DECK_TOP_Y
+    boardDeck.position.y = HOVERBOARD_DECK_TOP_Y - 0.044;
     boardDeck.castShadow = true;
+    boardDeck.receiveShadow = true;
     this.hoverboardGroup.add(boardDeck);
 
-    const boardNose = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.21, 0.21, 0.055, 14),
-      this.hoverboardDeckMat
-    );
-    boardNose.position.set(0, 0.12, -0.68);
-    this.hoverboardGroup.add(boardNose);
+    // Textured dark matte grip-tape top pad inset flush on the riding surface
+    const gripMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.94,
+      metalness: 0.06,
+    });
+    const gripGeom = new THREE.ExtrudeGeometry(createBoardOutline(0.205, 0.57), {
+      depth: 0.005,
+      bevelEnabled: true,
+      bevelThickness: 0.002,
+      bevelSize: 0.004,
+      bevelSegments: 2,
+      curveSegments: 16,
+    });
+    const gripPad = new THREE.Mesh(gripGeom, gripMat);
+    gripPad.rotation.x = -Math.PI / 2;
+    gripPad.position.y = HOVERBOARD_DECK_TOP_Y - 0.004;
+    gripPad.receiveShadow = true;
+    this.hoverboardGroup.add(gripPad);
 
-    const boardTail = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.2, 0.2, 0.055, 14),
-      this.hoverboardDeckMat
+    // Luminous center spine & twin racing chevron stripes along grip surface
+    const centerStripe = new THREE.Mesh(
+      new THREE.BoxGeometry(0.058, 0.006, 1.12),
+      this.hoverboardTrimMat
     );
-    boardTail.position.set(0, 0.12, 0.68);
-    this.hoverboardGroup.add(boardTail);
+    centerStripe.position.set(0, HOVERBOARD_DECK_TOP_Y + 0.002, 0);
+    this.hoverboardGroup.add(centerStripe);
 
-    [-0.215, 0.215].forEach((rx) => {
-      const rail = new THREE.Mesh(
-        new THREE.BoxGeometry(0.028, 0.04, 1.24),
+    [-0.125, 0.125].forEach((sx) => {
+      const sidePin = new THREE.Mesh(
+        new THREE.BoxGeometry(0.016, 0.005, 0.92),
         this.hoverboardTrimMat
       );
-      rail.position.set(rx, 0.12, 0);
+      sidePin.position.set(sx, HOVERBOARD_DECK_TOP_Y + 0.002, 0);
+      this.hoverboardGroup.add(sidePin);
+    });
+
+    // Sculpted upturned aerodynamic nose & tail kicktails (visible silhouette during Ollie jumps!)
+    const kickShape = new THREE.Shape();
+    kickShape.moveTo(-0.18, 0);
+    kickShape.quadraticCurveTo(-0.16, 0.16, 0, 0.21);
+    kickShape.quadraticCurveTo(0.16, 0.16, 0.18, 0);
+    kickShape.closePath();
+
+    const kickGeom = new THREE.ExtrudeGeometry(kickShape, {
+      depth: 0.024,
+      bevelEnabled: true,
+      bevelThickness: 0.01,
+      bevelSize: 0.01,
+      bevelSegments: 3,
+      curveSegments: 14,
+    });
+
+    const boardNose = new THREE.Mesh(kickGeom, this.hoverboardDeckMat);
+    boardNose.rotation.x = -Math.PI / 2 + 0.34;
+    boardNose.position.set(0, HOVERBOARD_DECK_TOP_Y - 0.032, -0.57);
+    boardNose.castShadow = true;
+    this.hoverboardGroup.add(boardNose);
+
+    const noseTipTrim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.11, 0.014, 8, 16, Math.PI),
+      this.hoverboardTrimMat
+    );
+    noseTipTrim.rotation.x = -Math.PI / 2 + 0.34;
+    noseTipTrim.position.set(0, HOVERBOARD_DECK_TOP_Y + 0.028, -0.68);
+    this.hoverboardGroup.add(noseTipTrim);
+
+    const boardTail = new THREE.Mesh(kickGeom, this.hoverboardDeckMat);
+    boardTail.rotation.x = -Math.PI / 2 - 0.32;
+    boardTail.rotation.z = Math.PI;
+    boardTail.position.set(0, HOVERBOARD_DECK_TOP_Y - 0.032, 0.57);
+    boardTail.castShadow = true;
+    this.hoverboardGroup.add(boardTail);
+
+    // Contoured glowing edge-trim rails hugging both flanks of the deck
+    [-0.258, 0.258].forEach((rx) => {
+      const rail = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.016, 0.94, 6, 10),
+        this.hoverboardTrimMat
+      );
+      rail.rotation.x = Math.PI / 2;
+      rail.position.set(rx, HOVERBOARD_DECK_TOP_Y - 0.026, 0);
       this.hoverboardGroup.add(rail);
     });
 
+    // Twin underside hover-repulsor turbine pods + glowing energy rings
+    const podCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xa7f3d0,
+      transparent: true,
+      opacity: 0.92,
+    });
+    [-0.38, 0.38].forEach((pz) => {
+      const podHousing = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.165, 0.135, 0.056, 16),
+        gripMat
+      );
+      podHousing.position.set(0, 0.092, pz);
+      this.hoverboardGroup.add(podHousing);
+
+      const podRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.148, 0.022, 10, 20),
+        this.hoverboardTrimMat
+      );
+      podRing.rotation.x = Math.PI / 2;
+      podRing.position.set(0, 0.068, pz);
+      this.hoverboardGroup.add(podRing);
+
+      const podCore = new THREE.Mesh(
+        new THREE.CircleGeometry(0.115, 16),
+        podCoreMat
+      );
+      podCore.rotation.x = Math.PI / 2;
+      podCore.position.set(0, 0.062, pz);
+      this.hoverboardGroup.add(podCore);
+    });
+
+    // Soft hovering under-glow cushion hovering above asphalt
     const boardThruster = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.46, 1.42),
+      new THREE.CircleGeometry(0.46, 24),
       this.hoverboardGlowMat
     );
     boardThruster.rotation.x = -Math.PI / 2;
-    boardThruster.position.y = 0.05;
+    boardThruster.scale.set(0.72, 1.85, 1);
+    boardThruster.position.y = 0.026;
     this.hoverboardGroup.add(boardThruster);
     this.hoverboardGroup.visible = false;
     this.bodyPivot.add(this.hoverboardGroup);
+
+    // Floating Glowing «×2» Charity Badge mounted cleanly beside the runner's right shoulder
+    const x2Canvas = document.createElement('canvas');
+    x2Canvas.width = 256;
+    x2Canvas.height = 256;
+    const x2Ctx = x2Canvas.getContext('2d');
+    if (x2Ctx) {
+      const cx = 128;
+      const cy = 128;
+      const halo = x2Ctx.createRadialGradient(cx, cy, 18, cx, cy, 124);
+      halo.addColorStop(0, 'rgba(254, 240, 138, 0.96)');
+      halo.addColorStop(0.55, 'rgba(245, 158, 11, 0.85)');
+      halo.addColorStop(0.82, 'rgba(217, 119, 6, 0.35)');
+      halo.addColorStop(1, 'rgba(217, 119, 6, 0)');
+      x2Ctx.fillStyle = halo;
+      x2Ctx.beginPath();
+      x2Ctx.arc(cx, cy, 124, 0, Math.PI * 2);
+      x2Ctx.fill();
+
+      const discGrad = x2Ctx.createLinearGradient(44, 34, 212, 222);
+      discGrad.addColorStop(0, '#fffbeb');
+      discGrad.addColorStop(0.35, '#fde047');
+      discGrad.addColorStop(0.8, '#f59e0b');
+      discGrad.addColorStop(1, '#d97706');
+      x2Ctx.fillStyle = discGrad;
+      x2Ctx.beginPath();
+      x2Ctx.arc(cx, cy, 86, 0, Math.PI * 2);
+      x2Ctx.fill();
+
+      x2Ctx.strokeStyle = '#ffffff';
+      x2Ctx.lineWidth = 8;
+      x2Ctx.beginPath();
+      x2Ctx.arc(cx, cy, 86, 0, Math.PI * 2);
+      x2Ctx.stroke();
+
+      x2Ctx.textAlign = 'center';
+      x2Ctx.textBaseline = 'middle';
+      x2Ctx.font = '900 104px "Cairo", "Segoe UI", system-ui, sans-serif';
+      x2Ctx.lineWidth = 13;
+      x2Ctx.strokeStyle = '#78350f';
+      x2Ctx.strokeText('×2', cx, cy + 5);
+      x2Ctx.fillStyle = '#ffffff';
+      x2Ctx.fillText('×2', cx, cy + 5);
+    }
+    const x2Tex = new THREE.CanvasTexture(x2Canvas);
+    x2Tex.colorSpace = THREE.SRGBColorSpace;
+    this.multiplierBadgeMat = new THREE.SpriteMaterial({
+      map: x2Tex,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    this.multiplierBadge = new THREE.Sprite(this.multiplierBadgeMat);
+    this.multiplierBadge.position.set(0.72, 1.56, 0.06);
+    this.multiplierBadge.scale.set(0.76, 0.76, 1);
+    this.multiplierBadge.renderOrder = 8;
+    this.multiplierBadge.visible = false;
+    this.root.add(this.multiplierBadge);
 
     // Sleek aerodynamic slipstream ribbons trailing behind shoulders during Jetpack Flight
     const streamMat = new THREE.MeshBasicMaterial({
@@ -1227,84 +1449,108 @@ export class PlayerCharacter {
     this.upperChest.add(this.flightAuraGroup);
 
     // Sleek 3D Jetpack mounted on upper back during «طيران الإخلاص» (Flight)
+    // FIXED: Twin 3-layer Red / Orange / Golden-Yellow flames erupt strictly from REAR nozzles (-Y -> +Z behind runner!)
     const jetBodyMat = new THREE.MeshStandardMaterial({
       color: 0x1e293b,
-      roughness: 0.28,
+      roughness: 0.25,
       metalness: 0.78,
     });
     const jetTrimMat = new THREE.MeshStandardMaterial({
       color: 0xfbbf24,
-      emissive: 0x92400e,
-      emissiveIntensity: 0.35,
-      roughness: 0.24,
+      emissive: 0xb45309,
+      emissiveIntensity: 0.48,
+      roughness: 0.22,
       metalness: 0.85,
     });
     const jetNozzleMat = new THREE.MeshStandardMaterial({
       color: 0x334155,
-      roughness: 0.32,
+      roughness: 0.3,
       metalness: 0.86,
+    });
+    const nozzleGlowMat = new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
     });
     this.jetCoreMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x0ea5e9,
-      emissiveIntensity: 1.25,
+      emissiveIntensity: 1.35,
       roughness: 0.16,
       metalness: 0.45,
     });
+    // Vibrant 3-layer fiery rocket exhaust (Crimson Red outer -> Blazing Orange mid -> Hot Yellow-White core)
     this.jetFlameOuterMat = new THREE.MeshBasicMaterial({
-      color: 0xf97316,
+      color: 0xef4444,
       transparent: true,
-      opacity: 0.86,
+      opacity: 0.9,
       depthWrite: false,
     });
-    this.jetFlameInnerMat = new THREE.MeshBasicMaterial({
-      color: 0xe0f2fe,
+    this.jetFlameMidMat = new THREE.MeshBasicMaterial({
+      color: 0xf97316,
       transparent: true,
       opacity: 0.94,
       depthWrite: false,
     });
+    this.jetFlameInnerMat = new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.98,
+      depthWrite: false,
+    });
 
     const jetCenterHub = new THREE.Mesh(
-      new THREE.BoxGeometry(0.14, 0.26, 0.11),
+      new THREE.BoxGeometry(0.15, 0.28, 0.12),
       jetBodyMat
     );
     this.jetpackGroup.add(jetCenterHub);
 
     const jetEnergyCore = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.044, 0.044, 0.045, 14),
+      new THREE.CylinderGeometry(0.048, 0.048, 0.048, 14),
       this.jetCoreMat
     );
     jetEnergyCore.rotation.x = Math.PI / 2;
-    jetEnergyCore.position.set(0, 0.01, 0.055);
+    jetEnergyCore.position.set(0, 0.01, 0.06);
     this.jetpackGroup.add(jetEnergyCore);
 
     const jetTopBridge = new THREE.Mesh(
-      new THREE.BoxGeometry(0.28, 0.04, 0.09),
+      new THREE.BoxGeometry(0.3, 0.042, 0.095),
       jetTrimMat
     );
-    jetTopBridge.position.set(0, 0.11, 0.01);
+    jetTopBridge.position.set(0, 0.115, 0.01);
     this.jetpackGroup.add(jetTopBridge);
 
-    // Twin fuel cylinders, domes, mini aero winglets, flared nozzles, and dual-layer flames
-    const tankGeo = new THREE.CylinderGeometry(0.068, 0.064, 0.33, 14);
-    const domeGeo = new THREE.SphereGeometry(0.068, 12, 10);
-    const collarGeo = new THREE.TorusGeometry(0.068, 0.014, 8, 16);
-    const nozzleGeo = new THREE.CylinderGeometry(0.045, 0.066, 0.085, 14);
-    const wingGeo = new THREE.BoxGeometry(0.12, 0.025, 0.085);
-    const flameOuterGeo = new THREE.ConeGeometry(0.072, 0.56, 12);
-    flameOuterGeo.translate(0, -0.28, 0);
-    const flameInnerGeo = new THREE.ConeGeometry(0.038, 0.38, 10);
-    flameInnerGeo.translate(0, -0.19, 0);
+    // Twin fuel cylinders, domes, mini aero winglets, flared rear nozzles, and TRUE REAR-FIRING 3-layer flames
+    const tankGeo = new THREE.CylinderGeometry(0.072, 0.068, 0.34, 14);
+    const domeGeo = new THREE.SphereGeometry(0.072, 12, 10);
+    const collarGeo = new THREE.TorusGeometry(0.072, 0.015, 8, 16);
+    const nozzleGeo = new THREE.CylinderGeometry(0.048, 0.072, 0.09, 14);
+    const nozzleRingGeo = new THREE.TorusGeometry(0.056, 0.012, 8, 14);
+    const wingGeo = new THREE.BoxGeometry(0.13, 0.028, 0.09);
 
-    const buildJetThruster = (side: -1 | 1): { outer: THREE.Mesh; inner: THREE.Mesh } => {
-      const tx = side * 0.118;
+    // Rotate ConeGeometry by PI FIRST so tip points -Y (REAR/DOWN away from head!),
+    // then translate by -h/2 so wide hot base sits flush inside rear nozzle at y = 0 and tip streams to y = -h!
+    const flameOuterGeo = new THREE.ConeGeometry(0.088, 0.72, 14);
+    flameOuterGeo.rotateX(Math.PI);
+    flameOuterGeo.translate(0, -0.36, 0);
+
+    const flameMidGeo = new THREE.ConeGeometry(0.062, 0.54, 12);
+    flameMidGeo.rotateX(Math.PI);
+    flameMidGeo.translate(0, -0.27, 0);
+
+    const flameInnerGeo = new THREE.ConeGeometry(0.036, 0.36, 10);
+    flameInnerGeo.rotateX(Math.PI);
+    flameInnerGeo.translate(0, -0.18, 0);
+
+    const buildJetThruster = (
+      side: -1 | 1
+    ): { outer: THREE.Mesh; mid: THREE.Mesh; inner: THREE.Mesh } => {
+      const tx = side * 0.122;
       const tank = new THREE.Mesh(tankGeo, jetBodyMat);
       tank.position.set(tx, 0, 0.02);
       tank.castShadow = true;
       this.jetpackGroup.add(tank);
 
       const dome = new THREE.Mesh(domeGeo, jetTrimMat);
-      dome.position.set(tx, 0.165, 0.02);
+      dome.position.set(tx, 0.17, 0.02);
       this.jetpackGroup.add(dome);
 
       const collar = new THREE.Mesh(collarGeo, jetTrimMat);
@@ -1313,35 +1559,45 @@ export class PlayerCharacter {
       this.jetpackGroup.add(collar);
 
       const wing = new THREE.Mesh(wingGeo, jetTrimMat);
-      wing.position.set(side * 0.21, 0.03, 0.03);
+      wing.position.set(side * 0.22, 0.03, 0.03);
       wing.rotation.z = side * -0.28;
       this.jetpackGroup.add(wing);
 
       const nozzle = new THREE.Mesh(nozzleGeo, jetNozzleMat);
-      nozzle.position.set(tx, -0.195, 0.02);
+      nozzle.position.set(tx, -0.2, 0.02);
       this.jetpackGroup.add(nozzle);
 
+      const glowRing = new THREE.Mesh(nozzleRingGeo, nozzleGlowMat);
+      glowRing.rotation.x = Math.PI / 2;
+      glowRing.position.set(tx, -0.242, 0.02);
+      this.jetpackGroup.add(glowRing);
+
+      // Zero mesh X-rotation: flame shoots strictly OUT THE REAR NOZZLE (-Y local -> +Z behind runner!)
       const outer = new THREE.Mesh(flameOuterGeo, this.jetFlameOuterMat);
-      outer.position.set(tx, -0.225, 0.02);
-      outer.rotation.x = Math.PI;
+      outer.position.set(tx, -0.238, 0.02);
       this.jetpackGroup.add(outer);
 
+      const mid = new THREE.Mesh(flameMidGeo, this.jetFlameMidMat);
+      mid.position.set(tx, -0.238, 0.02);
+      this.jetpackGroup.add(mid);
+
       const inner = new THREE.Mesh(flameInnerGeo, this.jetFlameInnerMat);
-      inner.position.set(tx, -0.225, 0.02);
-      inner.rotation.x = Math.PI;
+      inner.position.set(tx, -0.238, 0.02);
       this.jetpackGroup.add(inner);
 
-      return { outer, inner };
+      return { outer, mid, inner };
     };
 
     const leftThruster = buildJetThruster(-1);
     const rightThruster = buildJetThruster(1);
     this.jetFlameOuterL = leftThruster.outer;
+    this.jetFlameMidL = leftThruster.mid;
     this.jetFlameInnerL = leftThruster.inner;
     this.jetFlameOuterR = rightThruster.outer;
+    this.jetFlameMidR = rightThruster.mid;
     this.jetFlameInnerR = rightThruster.inner;
 
-    this.jetpackGroup.position.set(0, 0.1, 0.165);
+    this.jetpackGroup.position.set(0, 0.1, 0.17);
     this.jetpackGroup.visible = false;
     this.upperChest.add(this.jetpackGroup);
 
@@ -1672,6 +1928,75 @@ export class PlayerCharacter {
     shoeGroup.add(pullTab);
 
     ankle.add(shoeGroup);
+    this.normalShoeGroups.push(shoeGroup);
+
+    // «التواضع» Giant Glowing Stylized Super Sneakers (Conan-inspired oversized glowing shoes!)
+    // Mounted directly on each ankle so they animate 100% seamlessly with every stride, jump & landing!
+    const superShoe = new THREE.Group();
+    superShoe.position.set(0, -0.015, -0.068);
+
+    const sHeel = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.088, 0.098, 0.155, 14),
+      this.superShoeUpperMat
+    );
+    sHeel.position.set(0, 0.06, 0.11);
+    sHeel.castShadow = true;
+    superShoe.add(sHeel);
+
+    const sMid = new THREE.Mesh(
+      new THREE.BoxGeometry(0.195, 0.135, 0.24),
+      this.superShoeUpperMat
+    );
+    sMid.position.set(0, 0.048, -0.015);
+    sMid.castShadow = true;
+    superShoe.add(sMid);
+
+    // Chunky rounded cartoon toe cap
+    const sToe = new THREE.Mesh(
+      new THREE.SphereGeometry(0.105, 14, 12),
+      this.shoeSoleMat
+    );
+    sToe.position.set(0, 0.032, -0.155);
+    sToe.scale.set(1.02, 0.78, 1.38);
+    sToe.castShadow = true;
+    superShoe.add(sToe);
+
+    // Thick glowing electric platform sole
+    const sSole = new THREE.Mesh(
+      new THREE.BoxGeometry(0.215, 0.062, 0.43),
+      this.superShoeSoleMat
+    );
+    sSole.position.set(0, -0.028, -0.015);
+    superShoe.add(sSole);
+
+    // Glowing electric side energy strips & rear heel thruster bar (clearly readable from rear camera!)
+    [-0.104, 0.104].forEach((sx) => {
+      const bolt = new THREE.Mesh(
+        new THREE.BoxGeometry(0.022, 0.042, 0.28),
+        this.superShoeStripeMat
+      );
+      bolt.position.set(sx, 0.042, -0.02);
+      superShoe.add(bolt);
+    });
+
+    const sHeelGlow = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, 0.055, 0.035),
+      this.superShoeStripeMat
+    );
+    sHeelGlow.position.set(0, 0.045, 0.206);
+    superShoe.add(sHeelGlow);
+
+    const sCollarRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.082, 0.018, 8, 16),
+      this.superShoeSoleMat
+    );
+    sCollarRing.rotation.x = Math.PI / 2;
+    sCollarRing.position.set(0, 0.132, 0.095);
+    superShoe.add(sCollarRing);
+
+    superShoe.visible = false;
+    ankle.add(superShoe);
+    this.superShoeGroups.push(superShoe);
   }
 
   public applyCustomization(c: CharacterCustomization): void {
@@ -1940,7 +2265,8 @@ export class PlayerCharacter {
     this.staggerTime = 0;
     this.hitFlashTimer = 0;
     this.sideBrushImpulse = 0;
-    this.bodyPivot.position.x = 0;
+    this.bodyPivot.position.set(0, 0, 0);
+    this.bodyPivot.rotation.set(0, 0, 0);
   }
 
   public triggerDoubleJumpBoost(): void {
@@ -2002,6 +2328,7 @@ export class PlayerCharacter {
     jetpackThrust?: number;
     hasHoverboard?: boolean;
     hasHighJump?: boolean;
+    hasMultiplier?: boolean;
     activePowerHex?: number | null;
     isInvulnerable: boolean;
     onFootstep: () => void;
@@ -2021,6 +2348,7 @@ export class PlayerCharacter {
       jetpackThrust = hasFlight ? 1 : 0,
       hasHoverboard = false,
       hasHighJump = false,
+      hasMultiplier = false,
       activePowerHex = null,
     } = params;
 
@@ -2180,8 +2508,25 @@ export class PlayerCharacter {
       this.focusRing.rotation.z = elapsed * 1.6;
     }
 
-    this.highJumpRing.visible =
-      hasHighJump && !hasFlight && action !== 'gameover' && action !== 'collision';
+    // «التواضع» Giant Glowing Stylized Shoes: strictly visible while High Jump is active, animated with every step!
+    const showSuperShoes =
+      hasHighJump &&
+      !hasFlight &&
+      action !== 'gameover' &&
+      action !== 'collision';
+    for (let i = 0; i < this.superShoeGroups.length; i++) {
+      this.superShoeGroups[i].visible = showSuperShoes;
+    }
+    for (let i = 0; i < this.normalShoeGroups.length; i++) {
+      this.normalShoeGroups[i].visible = !showSuperShoes;
+    }
+    if (showSuperShoes) {
+      const pulse = 1.05 + Math.sin(elapsed * 12) * 0.28;
+      this.superShoeSoleMat.emissiveIntensity = 1.15 * pulse;
+      this.superShoeStripeMat.emissiveIntensity = 1.05 * pulse;
+    }
+
+    this.highJumpRing.visible = showSuperShoes;
     if (this.highJumpRing.visible) {
       const springPulse = 1 + Math.sin(elapsed * 9.5) * 0.12;
       this.highJumpRing.scale.setScalar(springPulse);
@@ -2189,6 +2534,27 @@ export class PlayerCharacter {
       this.highJumpRing.rotation.z = elapsed * 3.0;
       (this.highJumpRing.material as THREE.MeshStandardMaterial).opacity =
         0.52 * auraDamp;
+    }
+
+    // «الصدقة» Floating Glowing ×2 Badge beside the runner (elastic pop-in, subtle float, zero track clutter)
+    const showMultiplierBadge =
+      hasMultiplier && action !== 'gameover' && action !== 'collision' && action !== 'idle';
+    const badgeTarget = showMultiplierBadge ? 1 : 0;
+    this.multiplierPopScale +=
+      (badgeTarget - this.multiplierPopScale) * (1 - Math.exp(-14 * dt));
+    if (this.multiplierPopScale > 0.02) {
+      this.multiplierBadge.visible = true;
+      const pulse = 1 + Math.sin(elapsed * 7.5) * 0.08;
+      const s = 0.78 * this.multiplierPopScale * pulse;
+      this.multiplierBadge.scale.set(s, s, 1);
+      this.multiplierBadge.position.set(
+        0.74,
+        (action === 'sliding' ? 0.96 : 1.56) + Math.sin(elapsed * 5.2) * 0.07,
+        0.06
+      );
+      this.multiplierBadgeMat.opacity = Math.min(1, this.multiplierPopScale * 1.15);
+    } else {
+      this.multiplierBadge.visible = false;
     }
 
     // Dominant empowerment aura ring (pulses smoothly beneath runner while any superpower is active)
@@ -2204,26 +2570,30 @@ export class PlayerCharacter {
       this.dominantAuraMat.opacity = (0.32 + surgeNorm * 0.42) * auraDamp;
     }
 
-    // Synchronized Hoverboard «بر الوالدين»: board & runner share ONE unified transform on bodyPivot!
+    // Unified Pro Hoverboard «بر الوالدين»: board & rider share ONE locked transform on bodyPivot!
+    const isHoverAir = action === 'jumping' || action === 'falling';
     const isHoverCrouch = hasHoverboard && action === 'sliding';
-    const carveAmp = isHoverCrouch ? 0.08 : 0.14;
-    const surfSway = hasHoverboard && !hasFlight ? Math.sin(elapsed * 4.4) * carveAmp : 0;
+    const hoverStance = evaluateHoverboardStance({
+      elapsed,
+      lateralVelocity,
+      playerVy,
+      isAirborne: isHoverAir,
+      landingDip: this.landingDip,
+      isCrouchSlide: isHoverCrouch,
+    });
 
     this.hoverboardGroup.visible =
       hasHoverboard && !hasFlight && action !== 'gameover' && action !== 'collision';
     if (this.hoverboardGroup.visible) {
-      // Zero local X/Z drift: board is locked strictly underneath the runner inside bodyPivot
-      this.hoverboardGroup.position.set(
-        0,
-        0.03 + Math.sin(elapsed * 8.5) * 0.022,
-        0
-      );
+      // Board sits locked at local origin inside bodyPivot so Ollie pitch, carve roll,
+      // yaw turn, and hover bob move board + rider together as ONE cohesive unit!
+      this.hoverboardGroup.position.set(0, 0, 0);
       this.hoverboardGroup.rotation.set(0, 0, 0);
       this.hoverboardGlowMat.opacity =
-        (0.45 + Math.sin(elapsed * 12) * 0.14) * auraDamp;
+        (0.52 + Math.sin(elapsed * 14) * 0.16) * auraDamp;
     }
 
-    // 3D Jetpack visuals + reactive twin thruster flames (visible during flight & smooth descent)
+    // 3D Jetpack visuals + vibrant 3-layer REAR-FIRING Red/Orange/Yellow thruster flames
     const showJetpack =
       (hasFlight || jetpackThrust > 0.02) &&
       action !== 'gameover' &&
@@ -2231,26 +2601,33 @@ export class PlayerCharacter {
     this.jetpackGroup.visible = showJetpack;
     this.backpackGroup.visible = this.userWantsBackpack && !showJetpack;
     if (showJetpack) {
-      const thrust = THREE.MathUtils.clamp(jetpackThrust, 0.15, 1.25);
-      const flickerL = 0.86 + Math.sin(elapsed * 42) * 0.18 + Math.cos(elapsed * 67) * 0.08;
-      const flickerR = 0.86 + Math.cos(elapsed * 46) * 0.18 + Math.sin(elapsed * 61) * 0.08;
-      const lateralTilt = THREE.MathUtils.clamp(lateralVelocity * 0.026, -0.24, 0.24);
-      const climbBoost = THREE.MathUtils.clamp(playerVy * 0.04, -0.18, 0.35);
-      const flameLenL = (0.72 + thrust * 0.68 + climbBoost) * flickerL;
-      const flameLenR = (0.72 + thrust * 0.68 + climbBoost) * flickerR;
-      const flameRad = 0.82 + thrust * 0.28;
+      const thrust = THREE.MathUtils.clamp(jetpackThrust, 0.2, 1.25);
+      const flickerL = 0.88 + Math.sin(elapsed * 46) * 0.18 + Math.cos(elapsed * 71) * 0.08;
+      const flickerR = 0.88 + Math.cos(elapsed * 49) * 0.18 + Math.sin(elapsed * 65) * 0.08;
+      const lateralTilt = THREE.MathUtils.clamp(-lateralVelocity * 0.024, -0.22, 0.22);
+      const climbBoost = THREE.MathUtils.clamp(playerVy * 0.035, -0.15, 0.3);
+      const flameLenL = (0.85 + thrust * 0.72 + climbBoost) * flickerL;
+      const flameLenR = (0.85 + thrust * 0.72 + climbBoost) * flickerR;
+      const flameRad = 0.88 + thrust * 0.28;
 
       this.jetFlameOuterL.scale.set(flameRad, flameLenL, flameRad);
       this.jetFlameOuterR.scale.set(flameRad, flameLenR, flameRad);
-      this.jetFlameInnerL.scale.set(flameRad * 0.9, flameLenL * 0.92, flameRad * 0.9);
-      this.jetFlameInnerR.scale.set(flameRad * 0.9, flameLenR * 0.92, flameRad * 0.9);
+      this.jetFlameMidL.scale.set(flameRad * 0.92, flameLenL * 0.94, flameRad * 0.92);
+      this.jetFlameMidR.scale.set(flameRad * 0.92, flameLenR * 0.94, flameRad * 0.92);
+      this.jetFlameInnerL.scale.set(flameRad * 0.84, flameLenL * 0.86, flameRad * 0.84);
+      this.jetFlameInnerR.scale.set(flameRad * 0.84, flameLenR * 0.86, flameRad * 0.84);
+
       this.jetFlameOuterL.rotation.z = lateralTilt;
       this.jetFlameOuterR.rotation.z = lateralTilt;
+      this.jetFlameMidL.rotation.z = lateralTilt;
+      this.jetFlameMidR.rotation.z = lateralTilt;
       this.jetFlameInnerL.rotation.z = lateralTilt;
       this.jetFlameInnerR.rotation.z = lateralTilt;
-      this.jetFlameOuterMat.opacity = THREE.MathUtils.clamp(thrust * 0.9, 0.25, 0.92);
-      this.jetFlameInnerMat.opacity = THREE.MathUtils.clamp(thrust * 0.96, 0.3, 0.98);
-      this.jetCoreMat.emissiveIntensity = 0.95 + Math.sin(elapsed * 16) * 0.35 + thrust * 0.45;
+
+      this.jetFlameOuterMat.opacity = THREE.MathUtils.clamp(thrust * 0.92, 0.35, 0.94);
+      this.jetFlameMidMat.opacity = THREE.MathUtils.clamp(thrust * 0.95, 0.4, 0.96);
+      this.jetFlameInnerMat.opacity = THREE.MathUtils.clamp(thrust * 0.98, 0.45, 0.99);
+      this.jetCoreMat.emissiveIntensity = 1.0 + Math.sin(elapsed * 18) * 0.35 + thrust * 0.45;
     }
 
     this.flightAuraGroup.visible = hasFlight && action !== 'gameover' && action !== 'collision';
@@ -2385,14 +2762,16 @@ export class PlayerCharacter {
       this.staggerTime = Math.max(0, this.staggerTime - dt);
     }
 
-    // Smooth agile lateral banking & subtle turn-in during lane cuts — unified with hoverboard carving!
+    // Smooth agile lateral banking, yaw carving, and unified hoverboard Ollie pitch on bodyPivot!
     const hoverActive = this.hoverboardGroup.visible;
-    const targetPivotX = hoverActive ? surfSway * 0.8 : 0;
+    const targetPivotX = hoverActive ? hoverStance.boardPivotX : 0;
+    const targetPivotY = hoverActive ? hoverStance.boardHoverBobY : 0;
+    const targetPitch = hoverActive ? hoverStance.boardOlliePitch : 0;
     const targetBank = hoverActive
       ? THREE.MathUtils.clamp(
-          -surfSway * 1.05 - lateralVelocity * 0.034 + this.sideBrushImpulse * 0.18,
-          -0.38,
-          0.38
+          hoverStance.boardCarveRoll + this.sideBrushImpulse * 0.18,
+          -0.42,
+          0.42
         )
       : THREE.MathUtils.clamp(
           -lateralVelocity * (hasFlight ? 0.038 : 0.028) + this.sideBrushImpulse * 0.2,
@@ -2401,7 +2780,7 @@ export class PlayerCharacter {
         );
     const targetYaw = hoverActive
       ? THREE.MathUtils.clamp(
-          surfSway * 0.48 - lateralVelocity * 0.022 + this.sideBrushImpulse * 0.12,
+          hoverStance.boardCarveYaw + this.sideBrushImpulse * 0.12,
           -0.28,
           0.28
         )
@@ -2410,9 +2789,13 @@ export class PlayerCharacter {
           -0.23,
           0.23
         );
-    const pivotLerp = 1 - Math.exp(-15 * dt);
+    const pivotLerp = 1 - Math.exp(-16 * dt);
     this.bodyPivot.position.x +=
       (targetPivotX - this.bodyPivot.position.x) * pivotLerp;
+    this.bodyPivot.position.y +=
+      (targetPivotY - this.bodyPivot.position.y) * pivotLerp;
+    this.bodyPivot.rotation.x +=
+      (targetPitch - this.bodyPivot.rotation.x) * pivotLerp;
     this.bodyPivot.rotation.z +=
       (targetBank - this.bodyPivot.rotation.z) * pivotLerp;
     this.bodyPivot.rotation.y +=
@@ -2434,7 +2817,12 @@ export class PlayerCharacter {
       targetState = hasHoverboard ? 'hoverboard_slide' : 'slide';
       blendRate = 16.0;
     } else if (action === 'jumping' || action === 'falling') {
-      targetState = isDoubleJumping ? 'double_jump' : 'jump';
+      // Keep feet planted on hoverboard deck during hoverboard jumps (ONE unified board+rider motion!)
+      targetState = hasHoverboard
+        ? 'hoverboard'
+        : isDoubleJumping
+        ? 'double_jump'
+        : 'jump';
       blendRate = isDoubleJumping ? 16.0 : 14.0;
     } else if (hasHoverboard || action === 'hoverboard') {
       targetState = 'hoverboard';
@@ -2461,12 +2849,11 @@ export class PlayerCharacter {
     const wHoverboardSlide = this.animWeights.hoverboard_slide;
     const wGameOver = this.animWeights.gameover;
 
-    // 2. Motion-capture-grade 2-segment spine human sprinting biomechanics
+    // 2. True athletic sprinting biomechanics (fast, energetic cadence synced to game speed — NOT a slow jog!)
     let runBounceC2 = 0;
     if (wRun > 0.001) {
-      // Natural human running cadence scales gracefully with speed (faster runs lengthen stride, avoiding frantic leg flicker)
-      const speedFactor = THREE.MathUtils.clamp((speed - 14) / 20, 0, 1);
-      const strideRate = 9.0 + speedFactor * 3.8;
+      const speedFactor = THREE.MathUtils.clamp((speed - 14.5) / 16, 0, 1);
+      const strideRate = 11.4 + speedFactor * 4.4;
       this.runPhase += dt * strideRate * Math.max(0.45, wRun);
       const isGroundedRunning =
         heightAboveFloor <= 0.08 &&
@@ -2624,57 +3011,58 @@ export class PlayerCharacter {
     }
 
     if (wJump > 0.001) {
-      // Dynamic 3-phase jump: Takeoff Drive -> Apex / Optional Smooth Front-Tuck Flip -> Landing Prep
+      // Realistic Athletic Human Jump (per user's exact biomechanics description):
+      // - Powerful single-foot push-off extending knee & ankle upward and forward
+      // - Mid-air: torso rises slightly upright, arms lift slightly up & outward for balance,
+      //   knees flex lightly toward body ready for landing — ZERO acrobatic body rotation/flip!
+      // - Descent: both legs extend smoothly ready for forefoot/two-foot shock-absorbing landing
       const airBlend = THREE.MathUtils.clamp(playerVy / 12, -1, 1);
-      const isLandingPrep = playerVy < -4.5 && !this.jumpFlipActive;
-      const tuckAmt = this.jumpFlipActive
-        ? Math.sin(this.jumpFlipProgress * Math.PI)
-        : 0;
+      const isTakeoff = playerVy > 4.5;
+      const isLandingPrep = playerVy < -4.2;
       const pj = this.poseJump;
       pj.hipX = 0;
-      pj.hipY = 0.98 + tuckAmt * 0.1;
-      pj.hipRotX = -0.15 + airBlend * 0.06 - tuckAmt * 0.25;
-      pj.hipRotY = 0.08 * airBlend * (1 - tuckAmt);
+      pj.hipY = 1.0 + Math.max(0, airBlend) * 0.04;
+      // Torso rises slightly upright in mid-air, leans slightly forward preparing for landing
+      pj.hipRotX = isLandingPrep ? -0.14 : -0.07 + airBlend * 0.04;
+      pj.hipRotY = 0.04 * airBlend;
       pj.hipRotZ = 0;
-      pj.torsoRotX = -0.11 + airBlend * 0.03 - tuckAmt * 0.22;
-      pj.torsoRotY = -0.03 * airBlend * (1 - tuckAmt);
+      pj.torsoRotX = isLandingPrep ? -0.1 : -0.05;
+      pj.torsoRotY = -0.02 * airBlend;
       pj.torsoRotZ = 0;
-      pj.chestRotX = -0.13 + airBlend * 0.03 - tuckAmt * 0.2;
-      pj.chestRotY = -0.05 * airBlend * (1 - tuckAmt);
+      pj.chestRotX = isLandingPrep ? -0.1 : -0.06;
+      pj.chestRotY = -0.02 * airBlend;
       pj.chestRotZ = 0;
-      pj.headRotX = -0.08 - tuckAmt * 0.26;
-      pj.headRotY = 0.04 * airBlend;
-      pj.lHipX =
-        (isLandingPrep ? 0.34 : 0.66 + airBlend * 0.44) + tuckAmt * 0.68;
+      pj.headRotX = 0.14;
+      pj.headRotY = THREE.MathUtils.clamp(-lateralVelocity * 0.018, -0.14, 0.14);
+
+      // Lead leg drives up on takeoff, both knees tuck lightly mid-air, then ready together for landing
+      pj.lHipX = isTakeoff ? 0.78 : isLandingPrep ? 0.32 : 0.56;
       pj.lHipY = 0;
-      pj.lHipZ = 0;
-      pj.lKneeX = -(
-        (isLandingPrep ? 0.38 : 0.72 + Math.max(0, airBlend) * 0.52) +
-        tuckAmt * 0.85
-      );
-      pj.lAnkleX = 0.18 - airBlend * 0.2;
-      pj.rHipX =
-        (isLandingPrep ? 0.22 : 0.08 - airBlend * 0.44) + tuckAmt * 0.92;
+      pj.lHipZ = -0.03;
+      pj.lKneeX = isTakeoff ? -0.78 : isLandingPrep ? -0.34 : -0.68;
+      pj.lAnkleX = isTakeoff ? 0.16 : isLandingPrep ? 0.1 : 0.08;
+
+      pj.rHipX = isTakeoff ? -0.34 : isLandingPrep ? 0.28 : 0.42;
       pj.rHipY = 0;
-      pj.rHipZ = 0;
-      pj.rKneeX = -(
-        (isLandingPrep ? 0.32 : 0.54 + Math.max(0, airBlend) * 0.4) +
-        tuckAmt * 0.95
-      );
-      pj.rAnkleX = -0.18 * airBlend;
-      pj.lShPosY = 0.248;
-      pj.lShPosZ = -0.02;
-      pj.lShX = (0.56 + airBlend * 0.66) * (1 - tuckAmt) + tuckAmt * 1.15;
-      pj.lShY = -0.12;
-      pj.lShZ = -0.26 + tuckAmt * 0.14;
-      pj.lElbX = 0.92 + Math.max(0, airBlend) * 0.24 + tuckAmt * 0.55;
+      pj.rHipZ = 0.03;
+      pj.rKneeX = isTakeoff ? -0.22 : isLandingPrep ? -0.3 : -0.58;
+      pj.rAnkleX = isTakeoff ? -0.44 : isLandingPrep ? 0.08 : 0.04;
+
+      // Arms lift slightly upward and outward for clean mid-air balance
+      pj.lShPosY = 0.244;
+      pj.lShPosZ = -0.015;
+      pj.lShX = isTakeoff ? 0.65 : isLandingPrep ? 0.28 : 0.46;
+      pj.lShY = -0.1;
+      pj.lShZ = -0.34;
+      pj.lElbX = 1.05;
       pj.lElbZ = 0;
-      pj.rShPosY = 0.24;
-      pj.rShPosZ = 0.01;
-      pj.rShX = (0.24 - airBlend * 0.52) * (1 - tuckAmt) + tuckAmt * 1.12;
-      pj.rShY = 0.12;
-      pj.rShZ = 0.26 - tuckAmt * 0.14;
-      pj.rElbX = 0.88 + tuckAmt * 0.55;
+
+      pj.rShPosY = 0.242;
+      pj.rShPosZ = -0.01;
+      pj.rShX = isTakeoff ? 0.22 : isLandingPrep ? 0.24 : 0.42;
+      pj.rShY = 0.1;
+      pj.rShZ = 0.34;
+      pj.rElbX = 1.02;
       pj.rElbZ = 0;
     }
 
@@ -2683,169 +3071,199 @@ export class PlayerCharacter {
       const boost = this.doubleJumpImpulse;
       const pd = this.poseDoubleJump;
       pd.hipX = 0;
-      pd.hipY = 1.04 + boost * 0.08;
-      pd.hipRotX = -(0.24 + boost * 0.14 - Math.min(0, airBlend) * 0.12);
+      pd.hipY = 1.02 + boost * 0.06;
+      pd.hipRotX = -(0.12 + boost * 0.08);
       pd.hipRotY = 0;
       pd.hipRotZ = 0;
-      pd.torsoRotX = -(0.13 + boost * 0.08);
+      pd.torsoRotX = -0.08;
       pd.torsoRotY = 0;
       pd.torsoRotZ = 0;
-      pd.chestRotX = -(0.15 + boost * 0.08);
+      pd.chestRotX = -0.08;
       pd.chestRotY = 0;
       pd.chestRotZ = 0;
-      pd.headRotX = -0.14;
+      pd.headRotX = 0.14;
       pd.headRotY = 0;
-      pd.lHipX = 0.92 + Math.max(0, airBlend) * 0.36 + boost * 0.22;
+      pd.lHipX = 0.62 + Math.max(0, airBlend) * 0.24;
       pd.lHipY = 0;
-      pd.lHipZ = 0;
-      pd.lKneeX = -(1.25 + Math.max(0, airBlend) * 0.45 + boost * 0.2);
-      pd.lAnkleX = 0.26;
-      pd.rHipX = 0.72 + Math.max(0, airBlend) * 0.34 + boost * 0.18;
+      pd.lHipZ = -0.03;
+      pd.lKneeX = -(0.78 + Math.max(0, airBlend) * 0.28);
+      pd.lAnkleX = 0.16;
+      pd.rHipX = 0.52 + Math.max(0, airBlend) * 0.22;
       pd.rHipY = 0;
-      pd.rHipZ = 0;
-      pd.rKneeX = -(1.12 + Math.max(0, airBlend) * 0.42 + boost * 0.18);
-      pd.rAnkleX = 0.22;
-      pd.lShPosY = 0.25;
-      pd.lShPosZ = -0.02;
-      pd.lShX = 0.98 + boost * 0.45 + airBlend * 0.28;
-      pd.lShY = -0.12;
-      pd.lShZ = -(0.32 + boost * 0.12);
-      pd.lElbX = 1.15 + boost * 0.25;
+      pd.rHipZ = 0.03;
+      pd.rKneeX = -(0.68 + Math.max(0, airBlend) * 0.24);
+      pd.rAnkleX = 0.12;
+      pd.lShPosY = 0.246;
+      pd.lShPosZ = -0.015;
+      pd.lShX = 0.52 + airBlend * 0.22;
+      pd.lShY = -0.1;
+      pd.lShZ = -0.38;
+      pd.lElbX = 1.08;
       pd.lElbZ = 0;
-      pd.rShPosY = 0.25;
-      pd.rShPosZ = -0.02;
-      pd.rShX = 0.92 + boost * 0.45 + airBlend * 0.28;
-      pd.rShY = 0.12;
-      pd.rShZ = 0.32 + boost * 0.12;
-      pd.rElbX = 1.12 + boost * 0.25;
+      pd.rShPosY = 0.246;
+      pd.rShPosZ = -0.015;
+      pd.rShX = 0.48 + airBlend * 0.22;
+      pd.rShY = 0.1;
+      pd.rShZ = 0.38;
+      pd.rElbX = 1.05;
       pd.rElbZ = 0;
     }
 
     if (wFlight > 0.001) {
-      // Iconic Superman horizontal flight pose (body streamlined forward, fists stretched ahead, legs straight behind)
-      const hoverBob = Math.sin(elapsed * 4.5) * 0.055;
+      // Natural Subway-Surfers Jetpack Flight Posture:
+      // Smooth dynamic forward lean, head looking clearly ahead, twin rear nozzles firing fiery exhaust backward!
+      const hoverBob = Math.sin(elapsed * 5.0) * 0.05;
+      const bankArm = THREE.MathUtils.clamp(-lateralVelocity * 0.025, -0.22, 0.22);
       const pf = this.poseFlight;
       pf.hipX = 0;
-      pf.hipY = 1.12 + hoverBob;
-      pf.hipRotX = -1.26;
+      pf.hipY = 1.1 + hoverBob;
+      pf.hipRotX = -0.64;
       pf.hipRotY = 0;
       pf.hipRotZ = 0;
-      pf.torsoRotX = -0.1;
+      pf.torsoRotX = -0.12;
       pf.torsoRotY = 0;
       pf.torsoRotZ = 0;
-      pf.chestRotX = -0.12;
+      pf.chestRotX = -0.14;
       pf.chestRotY = 0;
       pf.chestRotZ = 0;
-      pf.headRotX = 1.05;
-      pf.headRotY = 0;
-      pf.lHipX = -0.06;
+      pf.headRotX = 0.68;
+      pf.headRotY = THREE.MathUtils.clamp(-lateralVelocity * 0.02, -0.16, 0.16);
+      // Relaxed slightly staggered airborne legs trailing cleanly
+      pf.lHipX = -0.14 + Math.sin(elapsed * 4.2) * 0.04;
       pf.lHipY = 0;
-      pf.lHipZ = 0;
-      pf.lKneeX = -0.08;
-      pf.lAnkleX = -0.46;
-      pf.rHipX = 0.05;
+      pf.lHipZ = -0.04;
+      pf.lKneeX = -0.34;
+      pf.lAnkleX = -0.36;
+      pf.rHipX = 0.06 - Math.sin(elapsed * 4.2) * 0.04;
       pf.rHipY = 0;
-      pf.rHipZ = 0;
-      pf.rKneeX = -0.18;
-      pf.rAnkleX = -0.42;
-      pf.lShPosY = 0.256;
-      pf.lShPosZ = -0.03;
-      pf.lShX = 3.04;
-      pf.lShY = 0.04;
-      pf.lShZ = 0.06;
-      pf.lElbX = 0.08;
+      pf.rHipZ = 0.04;
+      pf.rKneeX = -0.46;
+      pf.rAnkleX = -0.38;
+      // Balanced aerodynamic arms holding natural flight poise (not awkward stiff horizontal plank)
+      pf.lShPosY = 0.242;
+      pf.lShPosZ = -0.015;
+      pf.lShX = 0.58;
+      pf.lShY = -0.12;
+      pf.lShZ = -0.42 + bankArm;
+      pf.lElbX = 0.92;
       pf.lElbZ = 0;
-      pf.rShPosY = 0.26;
-      pf.rShPosZ = -0.035;
-      pf.rShX = 3.1;
-      pf.rShY = -0.04;
-      pf.rShZ = -0.06;
-      pf.rElbX = 0.04;
+      pf.rShPosY = 0.242;
+      pf.rShPosZ = -0.015;
+      pf.rShX = 0.54;
+      pf.rShY = 0.12;
+      pf.rShZ = 0.42 + bankArm;
+      pf.rElbX = 0.9;
       pf.rElbZ = 0;
     }
 
     if (wHoverboard > 0.001) {
-      // Existing hoverboard stance preserved cleanly; shared lateral carve & roll live on bodyPivot so feet NEVER drift!
+      // Dynamic Sideways Subway-Surfers Stance («زلاجة بر الوالدين»):
+      // Closed-form kinematics locks BOTH shoe soles flush onto y = HOVERBOARD_DECK_TOP_Y
+      // across cruising, lane carves, Ollie jumps, and shock-absorbing landing crouches!
+      const hs = isHoverCrouch
+        ? evaluateHoverboardStance({
+            elapsed,
+            lateralVelocity,
+            playerVy,
+            isAirborne: isHoverAir,
+            landingDip: this.landingDip,
+            isCrouchSlide: false,
+          })
+        : hoverStance;
       const ph = this.poseHoverboard;
-      ph.hipX = 0;
-      ph.hipY = 1.06 + Math.sin(elapsed * 8.5) * 0.022;
-      ph.hipRotX = -0.14;
-      ph.hipRotY = 0.24;
-      ph.hipRotZ = 0;
-      ph.torsoRotX = -0.09;
-      ph.torsoRotY = -0.08 - surfSway * 0.2;
-      ph.torsoRotZ = surfSway * 0.22;
-      ph.chestRotX = -0.11;
-      ph.chestRotY = -0.1 - surfSway * 0.2;
-      ph.chestRotZ = surfSway * 0.22;
-      ph.headRotX = 0.14;
-      ph.headRotY = -0.06;
-      ph.lHipX = 0.38;
-      ph.lHipY = 0;
-      ph.lHipZ = 0;
-      ph.lKneeX = -0.56;
-      ph.lAnkleX = 0.18;
-      ph.rHipX = -0.22;
-      ph.rHipY = 0;
-      ph.rHipZ = 0;
-      ph.rKneeX = -0.48;
-      ph.rAnkleX = 0.12;
-      ph.lShPosY = 0.232;
-      ph.lShPosZ = 0;
-      ph.lShX = 0.24;
-      ph.lShY = -0.12;
-      ph.lShZ = -0.48 - surfSway * 0.35;
-      ph.lElbX = 0.58;
-      ph.lElbZ = 0;
-      ph.rShPosY = 0.232;
-      ph.rShPosZ = 0;
-      ph.rShX = -0.18;
-      ph.rShY = 0.12;
-      ph.rShZ = 0.48 - surfSway * 0.35;
-      ph.rElbX = 0.55;
-      ph.rElbZ = 0;
+      ph.hipX = hs.hipX;
+      ph.hipY = hs.hipY;
+      ph.hipRotX = hs.hipRotX;
+      ph.hipRotY = hs.hipRotY;
+      ph.hipRotZ = hs.hipRotZ;
+      ph.torsoRotX = hs.torsoRotX;
+      ph.torsoRotY = hs.torsoRotY;
+      ph.torsoRotZ = hs.torsoRotZ;
+      ph.chestRotX = hs.chestRotX;
+      ph.chestRotY = hs.chestRotY;
+      ph.chestRotZ = hs.chestRotZ;
+      ph.headRotX = hs.headRotX;
+      ph.headRotY = hs.headRotY;
+      ph.lHipX = hs.leftLeg.hipX;
+      ph.lHipY = hs.leftLeg.hipY;
+      ph.lHipZ = hs.leftLeg.hipZ;
+      ph.lKneeX = hs.leftLeg.kneeX;
+      ph.lAnkleX = hs.leftLeg.ankleX;
+      ph.lAnkleZ = hs.leftLeg.ankleZ;
+      ph.rHipX = hs.rightLeg.hipX;
+      ph.rHipY = hs.rightLeg.hipY;
+      ph.rHipZ = hs.rightLeg.hipZ;
+      ph.rKneeX = hs.rightLeg.kneeX;
+      ph.rAnkleX = hs.rightLeg.ankleX;
+      ph.rAnkleZ = hs.rightLeg.ankleZ;
+      ph.lShPosY = hs.leftArm.shPosY;
+      ph.lShPosZ = hs.leftArm.shPosZ;
+      ph.lShX = hs.leftArm.shX;
+      ph.lShY = hs.leftArm.shY;
+      ph.lShZ = hs.leftArm.shZ;
+      ph.lElbX = hs.leftArm.elbX;
+      ph.lElbZ = hs.leftArm.elbZ;
+      ph.rShPosY = hs.rightArm.shPosY;
+      ph.rShPosZ = hs.rightArm.shPosZ;
+      ph.rShX = hs.rightArm.shX;
+      ph.rShY = hs.rightArm.shY;
+      ph.rShZ = hs.rightArm.shZ;
+      ph.rElbX = hs.rightArm.elbX;
+      ph.rElbZ = hs.rightArm.elbZ;
     }
 
     if (wHoverboardSlide > 0.001) {
-      // Existing low crouch ON hoverboard preserved cleanly; shared carve lives on bodyPivot so feet stay locked to deck!
+      // Aerodynamic low crouch ON hoverboard maintaining sideways skate stance & exact foot-to-deck contact!
+      const hcs = isHoverCrouch
+        ? hoverStance
+        : evaluateHoverboardStance({
+            elapsed,
+            lateralVelocity,
+            playerVy,
+            isAirborne: false,
+            landingDip: this.landingDip,
+            isCrouchSlide: true,
+          });
       const phs = this.poseHoverboardSlide;
-      phs.hipX = 0;
-      phs.hipY = 0.54 + Math.sin(elapsed * 8.5) * 0.014;
-      phs.hipRotX = -0.54;
-      phs.hipRotY = 0.18;
-      phs.hipRotZ = 0;
-      phs.torsoRotX = -0.26;
-      phs.torsoRotY = -0.06;
-      phs.torsoRotZ = surfSway * 0.18;
-      phs.chestRotX = -0.28;
-      phs.chestRotY = -0.08;
-      phs.chestRotZ = surfSway * 0.18;
-      phs.headRotX = 0.42;
-      phs.headRotY = -0.04;
-      phs.lHipX = 1.18;
-      phs.lHipY = 0;
-      phs.lHipZ = -0.06;
-      phs.lKneeX = -1.48;
-      phs.lAnkleX = 0.34;
-      phs.rHipX = 0.92;
-      phs.rHipY = 0;
-      phs.rHipZ = 0.06;
-      phs.rKneeX = -1.38;
-      phs.rAnkleX = 0.28;
-      phs.lShPosY = 0.232;
-      phs.lShPosZ = 0;
-      phs.lShX = -0.42;
-      phs.lShY = -0.12;
-      phs.lShZ = -0.52;
-      phs.lElbX = 0.96;
-      phs.lElbZ = 0;
-      phs.rShPosY = 0.232;
-      phs.rShPosZ = 0;
-      phs.rShX = -0.52;
-      phs.rShY = 0.12;
-      phs.rShZ = 0.52;
-      phs.rElbX = 0.92;
-      phs.rElbZ = 0;
+      phs.hipX = hcs.hipX;
+      phs.hipY = hcs.hipY;
+      phs.hipRotX = hcs.hipRotX;
+      phs.hipRotY = hcs.hipRotY;
+      phs.hipRotZ = hcs.hipRotZ;
+      phs.torsoRotX = hcs.torsoRotX;
+      phs.torsoRotY = hcs.torsoRotY;
+      phs.torsoRotZ = hcs.torsoRotZ;
+      phs.chestRotX = hcs.chestRotX;
+      phs.chestRotY = hcs.chestRotY;
+      phs.chestRotZ = hcs.chestRotZ;
+      phs.headRotX = hcs.headRotX;
+      phs.headRotY = hcs.headRotY;
+      phs.lHipX = hcs.leftLeg.hipX;
+      phs.lHipY = hcs.leftLeg.hipY;
+      phs.lHipZ = hcs.leftLeg.hipZ;
+      phs.lKneeX = hcs.leftLeg.kneeX;
+      phs.lAnkleX = hcs.leftLeg.ankleX;
+      phs.lAnkleZ = hcs.leftLeg.ankleZ;
+      phs.rHipX = hcs.rightLeg.hipX;
+      phs.rHipY = hcs.rightLeg.hipY;
+      phs.rHipZ = hcs.rightLeg.hipZ;
+      phs.rKneeX = hcs.rightLeg.kneeX;
+      phs.rAnkleX = hcs.rightLeg.ankleX;
+      phs.rAnkleZ = hcs.rightLeg.ankleZ;
+      phs.lShPosY = hcs.leftArm.shPosY;
+      phs.lShPosZ = hcs.leftArm.shPosZ;
+      phs.lShX = hcs.leftArm.shX;
+      phs.lShY = hcs.leftArm.shY;
+      phs.lShZ = hcs.leftArm.shZ;
+      phs.lElbX = hcs.leftArm.elbX;
+      phs.lElbZ = hcs.leftArm.elbZ;
+      phs.rShPosY = hcs.rightArm.shPosY;
+      phs.rShPosZ = hcs.rightArm.shPosZ;
+      phs.rShX = hcs.rightArm.shX;
+      phs.rShY = hcs.rightArm.shY;
+      phs.rShZ = hcs.rightArm.shZ;
+      phs.rElbX = hcs.rightArm.elbX;
+      phs.rElbZ = hcs.rightArm.elbZ;
     }
 
     if (wGameOver > 0.001) {
@@ -3044,11 +3462,13 @@ export class PlayerCharacter {
     this.leftHip.rotation.z += (p.lHipZ - this.leftHip.rotation.z) * jointLerp;
     this.leftKnee.rotation.x += (p.lKneeX - this.leftKnee.rotation.x) * jointLerp;
     this.leftAnkle.rotation.x += (p.lAnkleX - this.leftAnkle.rotation.x) * jointLerp;
+    this.leftAnkle.rotation.z += (p.lAnkleZ - this.leftAnkle.rotation.z) * jointLerp;
     this.rightHip.rotation.x += (p.rHipX - this.rightHip.rotation.x) * jointLerp;
     this.rightHip.rotation.y += (p.rHipY - this.rightHip.rotation.y) * jointLerp;
     this.rightHip.rotation.z += (p.rHipZ - this.rightHip.rotation.z) * jointLerp;
     this.rightKnee.rotation.x += (p.rKneeX - this.rightKnee.rotation.x) * jointLerp;
     this.rightAnkle.rotation.x += (p.rAnkleX - this.rightAnkle.rotation.x) * jointLerp;
+    this.rightAnkle.rotation.z += (p.rAnkleZ - this.rightAnkle.rotation.z) * jointLerp;
     this.leftShoulder.position.y += (p.lShPosY - this.leftShoulder.position.y) * jointLerp;
     this.leftShoulder.position.z += (p.lShPosZ - this.leftShoulder.position.z) * jointLerp;
     this.leftShoulder.rotation.x += (p.lShX - this.leftShoulder.rotation.x) * jointLerp;

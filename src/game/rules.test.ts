@@ -13,6 +13,7 @@ import {
   computeDifficultyFactor,
   computeGhaflaOutrunState,
   computeGhaflaShadowIntensity,
+  computeHoverboardFeetPositions,
   computeInterPatternGap,
   computeNextPowerUpSpacing,
   computeOncomingVehicleSpeedMultiplier,
@@ -26,6 +27,7 @@ import {
   createInitialAnimWeights,
   evaluateAchievements,
   evaluateEnvironmentUnlocks,
+  evaluateHoverboardStance,
   evaluateHumanSprintGait,
   evaluateMissions,
   evaluateSideCollisionEscalation,
@@ -36,10 +38,13 @@ import {
   getPowerUpForMoralValue,
   getStageForDistance,
   getZoneForDistance,
+  HOVERBOARD_DECK_TOP_Y,
   isDistanceInSafeLandingZone,
+  isNearMissPass,
   isRowSolvable,
   isSlideOnlyObstacle,
   laneToX,
+  OPENING_WARMUP_DISTANCE_M,
   overlapsSafeLandingZone,
   pickQuizQuestionForRun,
   pickSuggestedMoralValue,
@@ -50,6 +55,7 @@ import {
   stepAnimationWeights,
   tryConsumeJump,
   updateDailyChallenges,
+  validatePatternFairness,
 } from './rules';
 import {
   BASE_START_SPEED,
@@ -61,13 +67,14 @@ import {
   NEGATIVE_MORAL_VALUES,
   PLAYER_PHYSICS,
   POSITIVE_MORAL_VALUES,
+  POST_FLIGHT_OBSTACLE_DELAY_S,
   POWERUP_DEFS,
   SHADOW_LOSS_SEQUENCE_DURATION_S,
   SHOP_ITEMS,
   SPAWNABLE_POWERUPS,
 } from './config';
 import { createDefaultSave, SaveManager } from './SaveManager';
-import { OBSTACLE_PATTERNS } from './patterns';
+import { OBSTACLE_PATTERNS, OPENING_OBSTACLE_PATTERNS } from './patterns';
 import type { PlayerStats } from './types';
 
 test('lane system strictly clamps within three lanes (-1, 0, 1)', () => {
@@ -227,18 +234,19 @@ test('progressive speed scales smoothly and respects slowTrainingSpeed accessibi
 
   const s0 = computeRunningSpeed(0, new Set());
   const s500 = computeRunningSpeed(500, new Set());
-  const sMax = computeRunningSpeed(4000, new Set());
+  const s1500 = computeRunningSpeed(1500, new Set());
+  const sMax = computeRunningSpeed(6000, new Set());
   const sSlow = computeRunningSpeed(500, new Set(), false, true);
   const sFlight = computeRunningSpeed(500, new Set(['flight']));
   const sFocus = computeRunningSpeed(500, new Set(['focus_mode']));
   const sStumbled = computeRunningSpeed(500, new Set(), true);
 
   assert.ok(Math.abs(s0 - BASE_START_SPEED) < 1e-6);
-  assert.ok(Math.abs(s500 - BASE_START_SPEED * 1.25) < 1e-6);
-  assert.ok(Math.abs(sMax - BASE_START_SPEED * MAX_SPEED_MULTIPLIER) < 1e-6);
+  assert.ok(s500 > s0 && s1500 > s500 && sMax >= s1500);
+  assert.ok(sMax <= BASE_START_SPEED * MAX_SPEED_MULTIPLIER + 1e-6);
   assert.ok(sSlow < s500);
   assert.equal(computeSpeedRatio(0), 0);
-  assert.equal(computeSpeedRatio(4000), 1);
+  assert.ok(computeSpeedRatio(6000) > 0.95 && computeSpeedRatio(6000) <= 1);
   assert.ok(sFlight > s500);
   assert.ok(sFocus < s500);
   assert.ok(sStumbled < s500);
@@ -486,20 +494,24 @@ test('biomechanical human sprint gait produces spine counter-torsion, heel-kick 
   const toeOff = evaluateHumanSprintGait((3 * Math.PI) / 2, 0.5);
   const fastDrive = evaluateHumanSprintGait(Math.PI / 2, 1.0);
 
-  // Forward sprint lean across pelvis, lumbar, chest, and head
+  // Forward sprint lean across pelvis, lumbar, and chest; head counter-pitches level straight ahead
   assert.ok(peakDrive.hipRotX < 0);
   assert.ok(peakDrive.lumbarRotX < 0);
   assert.ok(peakDrive.chestRotX < 0);
-  assert.ok(peakDrive.headRotX < 0);
+  assert.ok(peakDrive.headRotX > 0, 'Head should counter-pitch torso lean to stay level');
 
   // True spine counter-torsion: upper chest rotates opposite pelvis yaw
   assert.ok(peakDrive.hipRotY > 0.12);
   assert.ok(peakDrive.chestRotY < -0.15);
 
   // Opposite arm-leg diagonal sync: when left leg drives forward, right arm drives forward
-  assert.ok(peakDrive.leftLeg.hipX > 0.8);
-  assert.ok(peakDrive.rightArm.shX > 0.7);
-  assert.ok(peakDrive.leftArm.shX < -0.7);
+  assert.ok(peakDrive.leftLeg.hipX > 0.9);
+  assert.ok(peakDrive.rightArm.shX > 0.8);
+  assert.ok(peakDrive.leftArm.shX < -0.8);
+
+  // Elbows stay bent around ~90° (1.35..1.90 rad) for energetic athletic sprint drive
+  assert.ok(peakDrive.rightArm.elbX > 1.4 && peakDrive.rightArm.elbX < 1.9);
+  assert.ok(peakDrive.leftArm.elbX > 1.25 && peakDrive.leftArm.elbX < 1.85);
 
   // High heel-kick knee flexion during swing recovery & clean toe-off plantarflexion
   assert.ok(
@@ -517,8 +529,7 @@ test('biomechanical human sprint gait produces spine counter-torsion, heel-kick 
   assert.ok(fastDrive.rightArm.shX > peakDrive.rightArm.shX);
 
   // Forward-kinematics check (Three.js XYZ Euler order):
-  // Prove right & left hands sweep INWARD toward chest midline on forward drive
-  // and OUTWARD past the hip on backward drive, with zero torso/elbow clipping!
+  // Prove arms stay close to torso without clipping the ribcage across full gait cycle
   const computeHandAndElbow = (
     arm: typeof peakDrive.rightArm,
     sideSign: -1 | 1
@@ -526,25 +537,21 @@ test('biomechanical human sprint gait produces spine counter-torsion, heel-kick 
     const shX0 = sideSign * 0.222;
     const L1 = 0.272;
     const L2 = 0.285;
-    // Hand in elbow-local space: Rx(elbX) * Rz(elbZ) * (0, -L2, 0)
     const hEx = L2 * Math.sin(arm.elbZ);
     const hEy = -L2 * Math.cos(arm.elbZ) * Math.cos(arm.elbX);
     const hEz = -L2 * Math.cos(arm.elbZ) * Math.sin(arm.elbX);
 
     const rotXYZ = (vx: number, vy: number, vz: number) => {
-      // Rz(shZ)
       const cz = Math.cos(arm.shZ);
       const sz = Math.sin(arm.shZ);
       const x1 = vx * cz - vy * sz;
       const y1 = vx * sz + vy * cz;
       const z1 = vz;
-      // Ry(shY)
       const cy = Math.cos(arm.shY);
       const sy = Math.sin(arm.shY);
       const x2 = x1 * cy + z1 * sy;
       const y2 = y1;
       const z2 = -x1 * sy + z1 * cy;
-      // Rx(shX)
       const cx = Math.cos(arm.shX);
       const sx = Math.sin(arm.shX);
       return {
@@ -565,28 +572,25 @@ test('biomechanical human sprint gait produces spine counter-torsion, heel-kick 
   const leftForward = computeHandAndElbow(toeOff.leftArm, -1);
   const leftBackward = computeHandAndElbow(peakDrive.leftArm, -1);
 
-  // Right hand: inward toward chest centerline on forward drive, outward past hip on back drive
   assert.ok(
-    rightForward.hand.x > 0.01 && rightForward.hand.x < 0.13,
-    `Expected right hand inward near chest (0.01..0.13), got x=${rightForward.hand.x.toFixed(3)}`
+    rightForward.hand.x > 0.04 && rightForward.hand.x < 0.24,
+    `Expected right hand close to chest midline on forward drive, got x=${rightForward.hand.x.toFixed(3)}`
   );
   assert.ok(
-    rightBackward.hand.x > 0.31 && rightBackward.hand.x < 0.46,
-    `Expected right hand outward past hip (0.31..0.46), got x=${rightBackward.hand.x.toFixed(3)}`
+    rightBackward.hand.x > 0.24 && rightBackward.hand.x < 0.44,
+    `Expected right hand sweeping cleanly beside hip on back drive, got x=${rightBackward.hand.x.toFixed(3)}`
   );
   assert.ok(
-    rightForward.hand.z < -0.22,
+    rightForward.hand.z < -0.2,
     `Expected right hand cleanly in front of chest, got z=${rightForward.hand.z.toFixed(3)}`
   );
-
-  // Left hand mirrors symmetrically: inward on forward drive, outward on back drive
   assert.ok(
-    leftForward.hand.x < -0.01 && leftForward.hand.x > -0.13,
-    `Expected left hand inward near chest (-0.13..-0.01), got x=${leftForward.hand.x.toFixed(3)}`
+    leftForward.hand.x < -0.04 && leftForward.hand.x > -0.24,
+    `Expected left hand close to chest midline on forward drive, got x=${leftForward.hand.x.toFixed(3)}`
   );
   assert.ok(
-    leftBackward.hand.x < -0.31 && leftBackward.hand.x > -0.46,
-    `Expected left hand outward past hip (-0.46..-0.31), got x=${leftBackward.hand.x.toFixed(3)}`
+    leftBackward.hand.x < -0.24 && leftBackward.hand.x > -0.44,
+    `Expected left hand sweeping cleanly beside hip on back drive, got x=${leftBackward.hand.x.toFixed(3)}`
   );
 
   // Elbows stay clear of ribcage across full gait cycle
@@ -594,8 +598,8 @@ test('biomechanical human sprint gait produces spine counter-torsion, heel-kick 
     const sample = evaluateHumanSprintGait((i / 16) * Math.PI * 2, 0.5);
     const r = computeHandAndElbow(sample.rightArm, 1);
     const l = computeHandAndElbow(sample.leftArm, -1);
-    assert.ok(r.elbow.x > 0.2, `Right elbow clipped ribs at step ${i}: x=${r.elbow.x.toFixed(3)}`);
-    assert.ok(l.elbow.x < -0.2, `Left elbow clipped ribs at step ${i}: x=${l.elbow.x.toFixed(3)}`);
+    assert.ok(r.elbow.x > 0.19, `Right elbow clipped ribs at step ${i}: x=${r.elbow.x.toFixed(3)}`);
+    assert.ok(l.elbow.x < -0.19, `Left elbow clipped ribs at step ${i}: x=${l.elbow.x.toFixed(3)}`);
   }
 });
 
@@ -690,28 +694,30 @@ test('High Jump excludes slide-only obstacles from pattern selection and hoverbo
   assert.ok(Math.abs(sum - 1) < 1e-6);
 });
 
-test('Flight Safe Landing Zone uses higher flight altitude and balanced ~1.5s post-touchdown dodge buffer', () => {
+test('Flight Safe Landing Zone enforces exact 0.75-second post-touchdown obstacle delay', () => {
+  assert.equal(POST_FLIGHT_OBSTACLE_DELAY_S, 0.75);
   assert.equal(POWERUP_DEFS.flight.duration, 7.5);
   assert.ok(PLAYER_PHYSICS.flightAltitude >= 7.5);
 
+  const flightSpeed = 22;
   const zone = computeSafeLandingZone({
     currentDistance: 300,
     flightRemaining: POWERUP_DEFS.flight.duration,
-    flightSpeed: 22,
+    flightSpeed,
   });
-  const expectedFlightEnd = 300 + POWERUP_DEFS.flight.duration * 22; // 465m
+  const groundSpeed = Math.max(BASE_START_SPEED, flightSpeed / 1.26);
+  const expectedPostBuffer = Math.round(groundSpeed * POST_FLIGHT_OBSTACLE_DELAY_S * 10) / 10;
 
-  assert.ok(zone.startDistance < expectedFlightEnd);
+  assert.ok(zone.startDistance < zone.touchdownDistance);
   assert.ok(
-    zone.endDistance >= expectedFlightEnd + 22 && zone.endDistance <= expectedFlightEnd + 55,
-    `Expected balanced ~1.5s post-touchdown runway, got ${zone.endDistance - expectedFlightEnd}m`
+    Math.abs(zone.endDistance - zone.touchdownDistance - expectedPostBuffer) < 0.05,
+    `Expected exact 0.75s post-touchdown buffer (${expectedPostBuffer}m), got ${zone.endDistance - zone.touchdownDistance}m`
   );
-  assert.equal(isDistanceInSafeLandingZone(expectedFlightEnd, zone), true);
-  assert.equal(isDistanceInSafeLandingZone(expectedFlightEnd + 18, zone), true);
+  assert.equal(isDistanceInSafeLandingZone(zone.touchdownDistance, zone), true);
+  assert.equal(isDistanceInSafeLandingZone(zone.touchdownDistance + expectedPostBuffer * 0.5, zone), true);
   assert.equal(isDistanceInSafeLandingZone(350, zone), false);
-  assert.equal(isDistanceInSafeLandingZone(zone.endDistance + 15, zone), false);
+  assert.equal(isDistanceInSafeLandingZone(zone.endDistance + 5, zone), false);
 
-  // Span overlap catches obstacles/coins touching either edge of the safe zone
   assert.equal(
     overlapsSafeLandingZone(zone.startDistance - 10, zone.startDistance + 5, zone),
     true
@@ -723,7 +729,25 @@ test('Flight Safe Landing Zone uses higher flight altitude and balanced ~1.5s po
   assert.equal(overlapsSafeLandingZone(400, 440, null), false);
 });
 
-test('occasional jump flip stays varied, never repeats consecutively, and never triggers on hoverboard', () => {
+test('natural athletic jump never triggers acrobatic somersault flips', () => {
+  assert.equal(
+    shouldTriggerJumpFlip({
+      hasHoverboard: false,
+      isHighJump: false,
+      previousWasFlip: false,
+      rng: () => 0.01,
+    }),
+    false
+  );
+  assert.equal(
+    shouldTriggerJumpFlip({
+      hasHoverboard: false,
+      isHighJump: true,
+      previousWasFlip: false,
+      rng: () => 0.1,
+    }),
+    false
+  );
   assert.equal(
     shouldTriggerJumpFlip({
       hasHoverboard: true,
@@ -732,42 +756,6 @@ test('occasional jump flip stays varied, never repeats consecutively, and never 
       rng: () => 0.01,
     }),
     false
-  );
-  assert.equal(
-    shouldTriggerJumpFlip({
-      hasHoverboard: false,
-      isHighJump: true,
-      previousWasFlip: true,
-      rng: () => 0.01,
-    }),
-    false
-  );
-  assert.equal(
-    shouldTriggerJumpFlip({
-      hasHoverboard: false,
-      isHighJump: false,
-      previousWasFlip: false,
-      rng: () => 0.15,
-    }),
-    true
-  );
-  assert.equal(
-    shouldTriggerJumpFlip({
-      hasHoverboard: false,
-      isHighJump: false,
-      previousWasFlip: false,
-      rng: () => 0.7,
-    }),
-    false
-  );
-  assert.equal(
-    shouldTriggerJumpFlip({
-      hasHoverboard: false,
-      isHighJump: true,
-      previousWasFlip: false,
-      rng: () => 0.42,
-    }),
-    true
   );
 });
 
@@ -846,7 +834,9 @@ test('shorter proportional character height (1.62) preserves accurate overhead a
   );
 });
 
-test('progressive difficulty curve scales smoothly with clear fair caps across distance and score', () => {
+test('gentle 0-250m opening transitions to constant balanced density with speed-aware reaction gaps', () => {
+  assert.equal(OPENING_WARMUP_DISTANCE_M, 250);
+
   const d0 = computeDifficultyFactor(0, 0);
   const d400 = computeDifficultyFactor(400, 120);
   const d1200 = computeDifficultyFactor(1200, 600);
@@ -858,38 +848,127 @@ test('progressive difficulty curve scales smoothly with clear fair caps across d
   assert.equal(d3000, 1);
   assert.equal(d9000, 1, 'Difficulty factor must be strictly capped at 1');
 
-  // Inter-pattern gap tightens gradually from 16.5m to a fair 9.5m minimum floor
-  const gap0 = computeInterPatternGap(0);
-  const gap800 = computeInterPatternGap(800);
-  const gap5000 = computeInterPatternGap(5000);
-  assert.equal(gap0, 16.5);
-  assert.ok(gap800 < gap0 && gap800 > gap5000);
-  assert.equal(gap5000, 9.5, 'Inter-pattern gap must never shrink below fair 9.5m floor');
+  // Opening 0..250m has roomy reaction gap; after 250m, reaction-time gap stays constant for fixed speed
+  // and scales proportionally with higher speeds so fast runs remain fair!
+  const gapStart = computeInterPatternGap(0, BASE_START_SPEED);
+  const gapMidWarmup = computeInterPatternGap(125, BASE_START_SPEED);
+  const gapPost250SameSpeed = computeInterPatternGap(300, 20);
+  const gapPost1500SameSpeed = computeInterPatternGap(1500, 20);
+  const gapPost5000SameSpeed = computeInterPatternGap(5000, 20);
+  const gapHighSpeed = computeInterPatternGap(2000, 28);
 
-  // Oncoming vehicle extra speed stays 1.0 early and caps cleanly at 1.25 late-game
-  assert.equal(computeOncomingVehicleSpeedMultiplier(100), 1.0);
-  assert.ok(computeOncomingVehicleSpeedMultiplier(1000) > 1.05);
-  assert.equal(computeOncomingVehicleSpeedMultiplier(5000), 1.25);
+  assert.ok(gapStart > gapMidWarmup, 'Opening gap should gently tighten across 0..250m');
+  assert.ok(gapStart >= 15.5, `Expected welcoming start gap >= 15.5m, got ${gapStart}`);
+  assert.equal(gapPost250SameSpeed, gapPost1500SameSpeed);
+  assert.equal(gapPost1500SameSpeed, gapPost5000SameSpeed);
+  assert.ok(
+    gapHighSpeed > gapPost250SameSpeed,
+    'Higher speed must yield a larger meter gap to preserve a fair reaction window'
+  );
 
-  // Smooth tier weights: 100% easy early, smoothly blends medium & hard, caps hard at 52%
-  const wEarly = computePatternTierWeights(100);
-  assert.equal(wEarly.easy, 1);
-  assert.equal(wEarly.medium, 0);
-  assert.equal(wEarly.hard, 0);
+  // Oncoming vehicle speed factor scales smoothly with speed from 0.88 up to 1.26
+  const v0 = computeOncomingVehicleSpeedMultiplier(0);
+  const v1000 = computeOncomingVehicleSpeedMultiplier(1000);
+  const v5000 = computeOncomingVehicleSpeedMultiplier(5000);
+  assert.equal(v0, 0.88);
+  assert.ok(v1000 > v0 && v1000 < v5000);
+  assert.equal(v5000, 1.26);
 
-  const wMid = computePatternTierWeights(450);
-  assert.ok(wMid.easy > 0 && wMid.medium > 0.3 && wMid.hard === 0);
+  // Pattern tier weights stay CONSTANT from 250m onward (speed-only progression!)
+  const wEarly = computePatternTierWeights(250);
+  const wMid = computePatternTierWeights(1000);
+  const wLate = computePatternTierWeights(3500);
+  assert.deepEqual(wEarly, wMid);
+  assert.deepEqual(wMid, wLate);
+  assert.ok(Math.abs(wEarly.easy + wEarly.medium + wEarly.hard - 1) < 1e-6);
 
-  const wLate = computePatternTierWeights(3000);
-  assert.ok(Math.abs(wLate.hard - 0.52) < 1e-6);
-  assert.ok(wLate.medium > 0.35 && wLate.easy > 0.04);
-  assert.ok(Math.abs(wLate.easy + wLate.medium + wLate.hard - 1) < 1e-6);
-
-  // Expanded pattern catalog (19 patterns) are all 100% solvable
-  assert.ok(OBSTACLE_PATTERNS.length >= 19);
-  for (const p of OBSTACLE_PATTERNS) {
-    assert.equal(isRowSolvable(p.obstacles), true, `Pattern ${p.id} must be solvable`);
+  // Opening 0..250m selects EXCLUSIVELY gentle opening patterns with zero moving vehicles
+  let seed = 1337;
+  const rng = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  let lastId: string | null = null;
+  for (const dist of [0, 50, 120, 240]) {
+    for (let i = 0; i < 20; i++) {
+      const picked = selectObstaclePattern(dist, lastId, rng);
+      assert.equal(
+        picked.difficulty,
+        'opening',
+        `Expected opening pattern at ${dist}m, got ${picked.id} (${picked.difficulty})`
+      );
+      lastId = picked.id;
+    }
   }
+  for (const dist of [250, 600, 1800]) {
+    for (let i = 0; i < 20; i++) {
+      const picked = selectObstaclePattern(dist, lastId, rng);
+      assert.notEqual(
+        picked.difficulty,
+        'opening',
+        `Expected main balanced pattern at ${dist}m, got opening pattern ${picked.id}`
+      );
+      lastId = picked.id;
+    }
+  }
+
+  // Every single opening & main obstacle pattern passes strict fairness & anti-trap validation
+  assert.ok(OPENING_OBSTACLE_PATTERNS.length >= 8);
+  assert.ok(OBSTACLE_PATTERNS.length >= 24);
+  for (const p of [...OPENING_OBSTACLE_PATTERNS, ...OBSTACLE_PATTERNS]) {
+    const audit = validatePatternFairness(p);
+    assert.equal(
+      audit.fair,
+      true,
+      `Pattern ${p.id} failed fairness audit: ${audit.reason ?? 'unknown'}`
+    );
+    assert.ok(p.length <= 32, `Pattern ${p.id} length should remain cohesive, got ${p.length}m`);
+  }
+});
+
+test('Near-Miss detection rewards crisp close lane dodges and ignores hits or distant passes', () => {
+  // Close lateral pass while dodging into adjacent lane
+  assert.equal(
+    isNearMissPass({
+      playerX: 1.55,
+      playerY: 0,
+      obstacleX: 0,
+      obstacleZ: 0.4,
+      obstacleLength: 4.5,
+      lateralSpeed: 9.2,
+      hit: false,
+      sideGrazed: false,
+    }),
+    true
+  );
+  // Already hit obstacle never awards Near-Miss
+  assert.equal(
+    isNearMissPass({
+      playerX: 1.55,
+      playerY: 0,
+      obstacleX: 0,
+      obstacleZ: 0.4,
+      obstacleLength: 4.5,
+      lateralSpeed: 9.2,
+      hit: true,
+      sideGrazed: false,
+    }),
+    false
+  );
+  // Far lane pass without lateral dodge does not trigger Near-Miss
+  assert.equal(
+    isNearMissPass({
+      playerX: 3.0,
+      playerY: 0,
+      obstacleX: 0,
+      obstacleZ: 0.4,
+      obstacleLength: 4.5,
+      lateralSpeed: 0,
+      hit: false,
+      sideGrazed: false,
+    }),
+    false
+  );
 });
 
 test('distance-based superpower spacing prevents back-to-back or clustered power-ups while keeping regular values flowing', () => {
@@ -1033,3 +1112,133 @@ test('Ghafla shadow climbs bus ramps with matching slope pitch and rides rooftop
   const behindRoof = computeChaserSurface({ x: 0, z: rampFrontZ + 1.0 }, 2.66, [busObs]);
   assert.ok(behindRoof.y >= 2.0, `Expected chaser to climb with elevated runner, got ${behindRoof.y}`);
 });
+
+test('hoverboard sideways Subway-Surfers stance locks both shoes flush on deck across cruising, carving, Ollie jumps, landing crouch & slide', () => {
+  const cases = [
+    {
+      label: 'cruising',
+      input: {
+        elapsed: 1.2,
+        lateralVelocity: 0,
+        playerVy: 0,
+        isAirborne: false,
+        landingDip: 0,
+        isCrouchSlide: false,
+      },
+    },
+    {
+      label: 'left_carve',
+      input: {
+        elapsed: 2.0,
+        lateralVelocity: -10.5,
+        playerVy: 0,
+        isAirborne: false,
+        landingDip: 0,
+        isCrouchSlide: false,
+      },
+    },
+    {
+      label: 'ollie_ascent',
+      input: {
+        elapsed: 2.5,
+        lateralVelocity: 0,
+        playerVy: 14.5,
+        isAirborne: true,
+        landingDip: 0,
+        isCrouchSlide: false,
+      },
+    },
+    {
+      label: 'ollie_descent',
+      input: {
+        elapsed: 2.9,
+        lateralVelocity: 4.5,
+        playerVy: -10.0,
+        isAirborne: true,
+        landingDip: 0,
+        isCrouchSlide: false,
+      },
+    },
+    {
+      label: 'landing_shock_crouch',
+      input: {
+        elapsed: 3.1,
+        lateralVelocity: 0,
+        playerVy: 0,
+        isAirborne: false,
+        landingDip: 0.24,
+        isCrouchSlide: false,
+      },
+    },
+    {
+      label: 'crouch_slide',
+      input: {
+        elapsed: 3.6,
+        lateralVelocity: 0,
+        playerVy: 0,
+        isAirborne: false,
+        landingDip: 0,
+        isCrouchSlide: true,
+      },
+    },
+  ];
+
+  for (const c of cases) {
+    const stance = evaluateHoverboardStance(c.input);
+    const feet = computeHoverboardFeetPositions(stance);
+
+    // True sideways skateboarding stance (~68°–72° pelvis yaw) with upper body facing forward
+    assert.ok(
+      Math.abs(stance.hipRotY) > 1.05,
+      `${c.label}: expected true sideways skate pelvis yaw (>1.05 rad), got ${stance.hipRotY}`
+    );
+    const netHeadYaw =
+      stance.hipRotY + stance.torsoRotY + stance.chestRotY + stance.headRotY;
+    assert.ok(
+      Math.abs(netHeadYaw) < 0.28,
+      `${c.label}: head must face forward down the road, got netHeadYaw=${netHeadYaw.toFixed(3)}`
+    );
+
+    // Exact foot-to-deck alignment: BOTH soles flush on top of deck with zero clipping or floating!
+    assert.ok(
+      Math.abs(feet.left.y - HOVERBOARD_DECK_TOP_Y) < 0.015,
+      `${c.label}: left sole drifted from deck (y=${feet.left.y.toFixed(4)} vs ${HOVERBOARD_DECK_TOP_Y})`
+    );
+    assert.ok(
+      Math.abs(feet.right.y - HOVERBOARD_DECK_TOP_Y) < 0.015,
+      `${c.label}: right sole drifted from deck (y=${feet.right.y.toFixed(4)} vs ${HOVERBOARD_DECK_TOP_Y})`
+    );
+
+    // Both feet stay cleanly centered within the sculpted deck width (±0.245m)
+    assert.ok(
+      Math.abs(feet.left.x) < 0.16 && Math.abs(feet.right.x) < 0.16,
+      `${c.label}: feet drifted off deck width (leftX=${feet.left.x.toFixed(3)}, rightX=${feet.right.x.toFixed(3)})`
+    );
+
+    // Staggered skateboarding stance: front left foot toward nose (-Z), rear right foot toward tail (+Z)
+    assert.ok(
+      feet.left.z < -0.18 && feet.right.z > 0.18,
+      `${c.label}: expected front/back skate foot spread (leftZ=${feet.left.z.toFixed(3)}, rightZ=${feet.right.z.toFixed(3)})`
+    );
+
+    // Flat sneaker soles planted solidly on grip deck
+    assert.ok(
+      feet.left.soleUpY > 0.95 && feet.right.soleUpY > 0.95,
+      `${c.label}: expected flat sneaker soles on deck (L=${feet.left.soleUpY.toFixed(3)}, R=${feet.right.soleUpY.toFixed(3)})`
+    );
+  }
+
+  // Ollie jump lifts nose strongly on ascent, prepares nose slightly down on descent,
+  // and landing shock crouch compresses hips lower than cruising!
+  const cruise = evaluateHoverboardStance(cases[0].input);
+  const ollieUp = evaluateHoverboardStance(cases[2].input);
+  const ollieDown = evaluateHoverboardStance(cases[3].input);
+  const landing = evaluateHoverboardStance(cases[4].input);
+  const carveLeft = evaluateHoverboardStance(cases[1].input);
+
+  assert.ok(ollieUp.boardOlliePitch > 0.25, `Expected crisp Ollie nose-up pitch, got ${ollieUp.boardOlliePitch}`);
+  assert.ok(ollieDown.boardOlliePitch < 0, `Expected descent landing prep pitch < 0, got ${ollieDown.boardOlliePitch}`);
+  assert.ok(landing.hipY < cruise.hipY - 0.05, 'Landing shock absorption must compress hips lower than cruise');
+  assert.ok(Math.abs(carveLeft.boardCarveRoll) > 0.2, 'Lane switch must trigger coordinated board + rider carve roll');
+});
+

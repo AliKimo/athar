@@ -6,9 +6,11 @@ import {
   ENVIRONMENTS,
   GHAFLA_OUTRUN_DURATION_S,
   MAX_REVIVES_PER_RUN,
+  NEAR_MISS_BONUS_VALUES,
   OBSTACLE_SPECS,
   PLAYER_PHYSICS,
   POSITIVE_MORAL_VALUES,
+  POST_FLIGHT_OBSTACLE_DELAY_S,
   POWERUP_DEFS,
   SECOND_CHANCE_DURATION_S,
   SECOND_CHANCE_VALUES_COST,
@@ -45,6 +47,7 @@ import {
   getPowerUpForMoralValue,
   getStageForDistance,
   getZoneForDistance,
+  isNearMissPass,
   isSlideOnlyObstacle,
   laneToX,
   overlapsSafeLandingZone,
@@ -103,6 +106,18 @@ interface ActiveObstacle {
   hit: boolean;
   sideGrazed?: boolean;
   warned?: boolean;
+  nearMissed?: boolean;
+}
+
+interface FloatingX2Popup {
+  sprite: THREE.Sprite;
+  mat: THREE.SpriteMaterial;
+  active: boolean;
+  life: number;
+  maxLife: number;
+  x: number;
+  y: number;
+  z: number;
 }
 
 interface ActiveMoralItem {
@@ -290,6 +305,12 @@ export class GameEngine {
   private powerTrailAccum = 0;
   private sledSparkAccum = 0;
   private jetpackTrailAccum = 0;
+  private superShoeTrailAccum = 0;
+  private nearMissCooldown = 0;
+  private postFlightTouchdownTimer = 0;
+  private x2PopupTex: THREE.CanvasTexture | null = null;
+  private x2CoinPopups: FloatingX2Popup[] = [];
+  private x2PopupCursor = 0;
   private safeLandingZone: SafeLandingZone | null = null;
   private flightDescentTimer = 0;
   private flightDescentStartY = 0;
@@ -299,7 +320,7 @@ export class GameEngine {
   private distance = 0;
   private noCollisionDistance = 0;
   private currentSpeed = BASE_START_SPEED;
-  private spawnZCursor = -62;
+  private spawnZCursor = -54;
   private lastPatternId: string | null = null;
   private patternsSinceMoral = 0;
   private moralState = {
@@ -440,6 +461,7 @@ export class GameEngine {
     this.scene.add(this.playerChar.root);
     this.scene.add(this.chaser.root);
     this.scene.add(this.particles.mesh);
+    this.initX2CoinPopupPool();
 
     this.buildEnvironment(this.currentEnvironment);
 
@@ -637,6 +659,98 @@ export class GameEngine {
     this.quadCombo = 0;
     this.quadComboTimer = 0;
     this.joltedObstacle = null;
+    for (const p of this.x2CoinPopups) {
+      p.active = false;
+      p.life = 0;
+      p.sprite.visible = false;
+    }
+  }
+
+  private initX2CoinPopupPool(): void {
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const ctx = c.getContext('2d')!;
+    const grad = ctx.createRadialGradient(64, 64, 8, 64, 64, 58);
+    grad.addColorStop(0, 'rgba(254, 240, 138, 0.96)');
+    grad.addColorStop(0.55, 'rgba(245, 158, 11, 0.75)');
+    grad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(64, 64, 58, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 72px "Cairo", "Segoe UI", system-ui, sans-serif';
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = '#78350f';
+    ctx.strokeText('×2', 64, 68);
+    ctx.fillStyle = '#fffef0';
+    ctx.fillText('×2', 64, 68);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.x2PopupTex = tex;
+
+    for (let i = 0; i < 10; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: tex,
+        transparent: true,
+        opacity: 1,
+        depthWrite: false,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.visible = false;
+      sprite.scale.set(0.75, 0.75, 1);
+      this.scene.add(sprite);
+      this.x2CoinPopups.push({
+        sprite,
+        mat,
+        active: false,
+        life: 0,
+        maxLife: 0.38,
+        x: 0,
+        y: -100,
+        z: 0,
+      });
+    }
+  }
+
+  private spawnX2CoinPopup(x: number, y: number, z: number): void {
+    if (this.x2CoinPopups.length === 0) return;
+    const slot = this.x2CoinPopups[this.x2PopupCursor];
+    this.x2PopupCursor = (this.x2PopupCursor + 1) % this.x2CoinPopups.length;
+    slot.active = true;
+    slot.life = slot.maxLife;
+    slot.x = x;
+    slot.y = y + 0.35;
+    slot.z = z;
+    slot.sprite.position.set(slot.x, slot.y, slot.z);
+    slot.sprite.scale.set(0.58, 0.58, 1);
+    slot.mat.opacity = 1;
+    slot.sprite.visible = true;
+  }
+
+  private updateX2CoinPopups(dt: number): void {
+    for (const p of this.x2CoinPopups) {
+      if (!p.active) continue;
+      p.life -= dt;
+      if (p.life <= 0) {
+        p.active = false;
+        p.sprite.visible = false;
+        continue;
+      }
+      const prog = 1 - p.life / p.maxLife;
+      p.y += 2.6 * dt;
+      p.sprite.position.set(p.x, p.y, p.z);
+      const scale =
+        prog < 0.25
+          ? 0.58 + (prog / 0.25) * 0.42
+          : 1.0 - ((prog - 0.25) / 0.75) * 0.22;
+      p.sprite.scale.set(scale, scale, 1);
+      p.mat.opacity = prog < 0.55 ? 1 : Math.max(0, 1 - (prog - 0.55) / 0.45);
+    }
   }
 
   private resetRunValues(forceTutorial = false): void {
@@ -646,7 +760,19 @@ export class GameEngine {
       this.buildEnvironment(this.startingEnvironment);
     }
 
-    this.tutorialActive = forceTutorial || !this.saveData.tutorialCompleted;
+    const urlParamsInit =
+      typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search)
+        : null;
+    const isPreviewMode = Boolean(
+      urlParamsInit?.get('previewPower') ||
+        urlParamsInit?.get('previewIcon') ||
+        urlParamsInit?.get('previewChaser') ||
+        urlParamsInit?.get('previewShadowLoss') ||
+        urlParamsInit?.get('previewShadowAbsorb')
+    );
+    this.tutorialActive =
+      !isPreviewMode && (forceTutorial || !this.saveData.tutorialCompleted);
     this.tutorialStep = this.tutorialActive ? 'lane' : 'done';
 
     this.targetLane = 0;
@@ -705,6 +831,9 @@ export class GameEngine {
     this.powerTrailAccum = 0;
     this.sledSparkAccum = 0;
     this.jetpackTrailAccum = 0;
+    this.superShoeTrailAccum = 0;
+    this.nearMissCooldown = 0;
+    this.postFlightTouchdownTimer = 0;
     this.safeLandingZone = null;
     this.flightDescentTimer = 0;
     this.flightDescentStartY = 0;
@@ -712,8 +841,8 @@ export class GameEngine {
     this.distance = 0;
     this.noCollisionDistance = 0;
     this.currentSpeed = BASE_START_SPEED;
-    // Generous opening runway (extra long during quick training)
-    this.spawnZCursor = this.tutorialActive ? -78 : -60;
+    // Welcoming opening runway before the first gentle 0-250m formation arrives
+    this.spawnZCursor = this.tutorialActive ? -68 : -54;
     this.lastPatternId = null;
     this.patternsSinceMoral = 0;
     this.lastSuperpowerId = null;
@@ -928,23 +1057,33 @@ export class GameEngine {
       this.spawnQuadPoint(0, 1.05, -12 - i * 3.0);
     }
 
-    // Stage 1 welcoming Sculptural Superpower Value at z = -34m (NO gate!)
+    // Stage 1 welcoming Sculptural Superpower Value at z = -26m (supports ?previewIcon=... for verification)
     const groupId = this.nextMoralGroupId++;
+    const previewIconParam =
+      typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search).get('previewIcon')
+        : null;
+    const matchedPreview = previewIconParam
+      ? SUPERPOWER_MORAL_VALUES.find((v) => v.powerUp === previewIconParam)
+      : undefined;
     const welcomeValue =
+      matchedPreview ??
       SUPERPOWER_MORAL_VALUES[
         Math.floor(Math.random() * SUPERPOWER_MORAL_VALUES.length)
-      ] ?? POSITIVE_MORAL_VALUES[0];
+      ] ??
+      POSITIVE_MORAL_VALUES[0];
+    const welcomeZ = matchedPreview ? -14 : -28;
     const lane: LaneIndex = 0;
     const mesh = this.builder.createMoralChoiceMesh(welcomeValue, 'orb');
     const x = laneToX(lane);
-    mesh.position.set(x, 0, -34);
+    mesh.position.set(x, 0, welcomeZ);
     this.entityGroup.add(mesh);
     this.activeMorals.push({
       id: this.nextEntityId++,
       groupId,
       lane,
       x,
-      z: -34,
+      z: welcomeZ,
       value: welcomeValue,
       style: 'orb',
       mesh,
@@ -1026,7 +1165,7 @@ export class GameEngine {
     // 3. Spawn positive sculptural Moral Value collectibles ONLY when NOT flying
     // Enforce balanced path-distance spacing between superpower spawns (never clustered or back-to-back!)
     const moralCadence = distAhead < 250 ? 1 : 2;
-    const interPatternGap = computeInterPatternGap(distAhead);
+    const interPatternGap = computeInterPatternGap(distAhead, this.currentSpeed);
     if (!isFlying && this.patternsSinceMoral >= moralCadence) {
       this.patternsSinceMoral = 0;
       const moralZ = this.spawnZCursor - 15;
@@ -1233,6 +1372,52 @@ export class GameEngine {
       });
       this.syncBodyState('crashing');
     }
+
+    const previewPower = urlParams?.get('previewPower') as PowerUpType | null;
+    if (
+      previewPower &&
+      (previewPower === 'flight' ||
+        previewPower === 'high_jump' ||
+        previewPower === 'hoverboard' ||
+        previewPower === 'score_multiplier' ||
+        previewPower === 'magnet' ||
+        previewPower === 'shield')
+    ) {
+      const pDef = POWERUP_DEFS[previewPower];
+      this.activePowerUps.set(previewPower, {
+        type: previewPower,
+        remaining: pDef.duration,
+        duration: pDef.duration,
+      });
+      if (previewPower === 'flight') {
+        this.playerY = PLAYER_PHYSICS.flightAltitude;
+        this.safeLandingZone = computeSafeLandingZone({
+          currentDistance: this.distance,
+          flightRemaining: pDef.duration,
+          flightSpeed: Math.max(this.currentSpeed, BASE_START_SPEED * 1.15),
+        });
+        this.clearEntitiesInSafeLandingZone();
+        for (const qp of this.activeQuadPoints) {
+          if (!qp.isSky) qp.mesh.visible = false;
+        }
+        for (const m of this.activeMorals) m.mesh.visible = false;
+        this.spawnSkyQuadTrail(-14);
+        this.camPos.set(0, 4.95 + this.playerY * 0.78, 6.65);
+        this.camLook.set(0, 1.65 + this.playerY * 0.74, -18);
+      }
+      // Pre-step simulation by 0.65s so mid-stride / mid-flight / hoverboard / x2 poses settle immediately
+      this.launchSeqTimer = 0;
+      for (let k = 0; k < 13; k++) {
+        this.stepSimulation(0.05);
+        this.updateCamera(0.05);
+      }
+    } else if (urlParams?.get('previewIcon')) {
+      this.launchSeqTimer = 0;
+      for (let k = 0; k < 10; k++) {
+        this.stepSimulation(0.05);
+        this.updateCamera(0.05);
+      }
+    }
     this.emitHud();
   }
 
@@ -1257,6 +1442,8 @@ export class GameEngine {
     this.clearRunEntities();
     this.safeLandingZone = null;
     this.flightDescentTimer = 0;
+    this.postFlightTouchdownTimer = 0;
+    this.nearMissCooldown = 0;
     this.launchSeqTimer = 0;
     this.playerChar.clearTransientEffects();
     this.playerAction = 'idle';
@@ -1840,7 +2027,10 @@ export class GameEngine {
       // Smooth Jetpack-assisted descent into the pre-cleared Safe Landing Zone
       this.flightDescentTimer = this.flightDescentDuration;
       this.flightDescentStartY = Math.max(this.playerY, 0.5);
-      this.invulnTimer = Math.max(this.invulnTimer, 1.8);
+      this.invulnTimer = Math.max(
+        this.invulnTimer,
+        this.flightDescentDuration + POST_FLIGHT_OBSTACLE_DELAY_S
+      );
       this.playerVy = 0;
       // Clear leftover high-altitude sky coins and restore upcoming non-safe-zone ground items
       for (let i = this.activeQuadPoints.length - 1; i >= 0; i--) {
@@ -1858,6 +2048,17 @@ export class GameEngine {
       }
     }
 
+    if (this.postFlightTouchdownTimer > 0) {
+      this.postFlightTouchdownTimer = Math.max(
+        0,
+        this.postFlightTouchdownTimer - dt
+      );
+    }
+    if (this.nearMissCooldown > 0) {
+      this.nearMissCooldown = Math.max(0, this.nearMissCooldown - dt);
+    }
+    this.updateX2CoinPopups(dt);
+
     if (this.launchSeqTimer > 0) {
       this.launchSeqTimer = Math.max(0, this.launchSeqTimer - dt);
     }
@@ -1866,37 +2067,68 @@ export class GameEngine {
       this.powerSurgeTimer = Math.max(0, this.powerSurgeTimer - dt);
     }
 
-    // Jetpack flame exhaust trails during flight & smooth descent
+    // Fiery Red / Orange / Golden-Yellow Jetpack exhaust trails shooting strictly from the REAR nozzles!
     if (isFlying || this.flightDescentTimer > 0) {
       this.jetpackTrailAccum += dt;
-      if (this.jetpackTrailAccum >= 0.045) {
+      if (this.jetpackTrailAccum >= 0.036) {
         this.jetpackTrailAccum = 0;
         const thrustScale = isFlying
-          ? 0.72
-          : 0.35 + (this.flightDescentTimer / this.flightDescentDuration) * 0.4;
+          ? 0.85
+          : 0.35 + (this.flightDescentTimer / this.flightDescentDuration) * 0.48;
         this.emitVfx(
           this.playerX - 0.14,
-          this.playerY + 0.88,
-          0.55,
-          0xf97316,
+          this.playerY + 0.92,
+          0.62,
+          0xef4444,
           1,
-          0.9,
-          -1.2,
+          0.65,
+          -1.4,
           thrustScale
         );
         this.emitVfx(
           this.playerX + 0.14,
-          this.playerY + 0.88,
-          0.55,
-          0x38bdf8,
+          this.playerY + 0.92,
+          0.62,
+          0xf97316,
           1,
-          0.85,
-          -1.1,
-          thrustScale * 0.85
+          0.65,
+          -1.4,
+          thrustScale * 0.95
+        );
+        this.emitVfx(
+          this.playerX + (Math.random() - 0.5) * 0.22,
+          this.playerY + 0.96,
+          0.56,
+          0xfef08a,
+          1,
+          0.45,
+          -0.9,
+          thrustScale * 0.72
         );
       }
     } else {
       this.jetpackTrailAccum = 0;
+    }
+
+    // Glowing footstep / aerial jump energy trail for «التواضع» Giant Super-Sneakers
+    if (hasHighJump && !isFlying) {
+      this.superShoeTrailAccum += dt;
+      if (this.superShoeTrailAccum >= 0.065) {
+        this.superShoeTrailAccum = 0;
+        const trailHex = this.playerY > this.currentFloorY + 0.2 ? 0xfef08a : 0xa855f7;
+        this.emitVfx(
+          this.playerX + (Math.random() - 0.5) * 0.26,
+          this.playerY + 0.12,
+          0.32,
+          trailHex,
+          1,
+          0.85,
+          0.75,
+          0.58
+        );
+      }
+    } else {
+      this.superShoeTrailAccum = 0;
     }
 
     // Continuous subtle empowerment energy sparkles while any superpower is active
@@ -2084,6 +2316,18 @@ export class GameEngine {
         this.camLandDip = Math.min(0.24, this.camLandDip + 0.18);
         this.playerChar.triggerLandSquash();
         this.audio.playLand();
+        // Exact 0.75-second post-touchdown obstacle delay: sweep any obstacle closer than 0.75s runway
+        this.postFlightTouchdownTimer = POST_FLIGHT_OBSTACLE_DELAY_S;
+        this.invulnTimer = Math.max(this.invulnTimer, POST_FLIGHT_OBSTACLE_DELAY_S);
+        const exactSafeDist = this.currentSpeed * POST_FLIGHT_OBSTACLE_DELAY_S + 2.0;
+        for (let oi = this.activeObstacles.length - 1; oi >= 0; oi--) {
+          const obs = this.activeObstacles[oi];
+          if (obs.z < 2 && obs.z > -exactSafeDist) {
+            this.entityGroup.remove(obs.mesh);
+            this.obstaclePool.release(obs.kind, obs.mesh);
+            this.activeObstacles.splice(oi, 1);
+          }
+        }
         this.emitVfx(
           this.playerX,
           this.playerY + 0.1,
@@ -2384,6 +2628,48 @@ export class GameEngine {
         if (!obs.hit) this.obstaclesAvoided += 1;
       }
 
+      // Near-Miss skill bonus (+3 «رصيد القيم» + crisp chime when dodging swiftly right beside an obstacle)
+      if (
+        !isFlying &&
+        !obs.hit &&
+        !obs.sideGrazed &&
+        !obs.nearMissed &&
+        this.nearMissCooldown <= 0 &&
+        isNearMissPass({
+          playerX: this.playerX,
+          playerY: this.playerY,
+          obstacleX: obs.x,
+          obstacleZ: obs.z,
+          obstacleLength: spec.length,
+          lateralSpeed: this.lateralVel,
+          hit: obs.hit,
+          sideGrazed: Boolean(obs.sideGrazed),
+        })
+      ) {
+        obs.nearMissed = true;
+        this.nearMissCooldown = 0.55;
+        this.moralState.valuesScore += NEAR_MISS_BONUS_VALUES;
+        this.audio.playNearMiss();
+        this.emitVfx(
+          (this.playerX + obs.x) * 0.5,
+          this.playerY + 0.85,
+          0.1,
+          0xfacc15,
+          6,
+          2.2,
+          2.1,
+          0.62
+        );
+        this.recentFeedback = {
+          id: this.feedbackCounter++,
+          ar: 'تفادي قريب!',
+          en: 'Near Miss!',
+          delta: NEAR_MISS_BONUS_VALUES,
+          isPositive: true,
+          timestamp: performance.now(),
+        };
+      }
+
       if (
         !isFlying &&
         !obs.hit &&
@@ -2679,8 +2965,14 @@ export class GameEngine {
         this.audio.playQuadPoint(this.quadCombo);
         this.quadCombo = Math.min(12, this.quadCombo + 1);
         this.quadComboTimer = 0.85;
-        // Subtle, soft pale-yellow pickup sparkle (zero visual clutter)
-        this.emitVfx(qp.x, qp.y, 0, 0xfff59d, 2, 1.4, 1.3, 0.42);
+        // Clear «×2» world-space floating popup at every coin ONLY when «الصدقة» multiplier is active
+        if (hasMultiplier) {
+          this.spawnX2CoinPopup(qp.x, qp.y, qp.z);
+          this.emitVfx(qp.x, qp.y, 0, 0xfacc15, 3, 1.7, 1.8, 0.52);
+        } else {
+          // Subtle, soft pale-yellow pickup sparkle (zero visual clutter)
+          this.emitVfx(qp.x, qp.y, 0, 0xfff59d, 2, 1.4, 1.3, 0.42);
+        }
         continue;
       }
 
@@ -3231,6 +3523,7 @@ export class GameEngine {
       jetpackThrust,
       hasHoverboard: this.activePowerUps.has('hoverboard'),
       hasHighJump: this.activePowerUps.has('high_jump'),
+      hasMultiplier: this.activePowerUps.has('score_multiplier'),
       activePowerHex: this.getPrimaryActivePowerHex(),
       isInvulnerable: this.invulnTimer > 0,
       onFootstep: () => {
@@ -3547,6 +3840,13 @@ export class GameEngine {
     window.removeEventListener('touchmove', this.boundTouchMove);
     window.removeEventListener('touchend', this.boundTouchEnd);
     this.renderer.domElement.removeEventListener('dblclick', this.boundDblClick);
+    for (const p of this.x2CoinPopups) {
+      this.scene.remove(p.sprite);
+      p.mat.dispose();
+    }
+    this.x2PopupTex?.dispose();
+    this.x2PopupTex = null;
+    this.x2CoinPopups = [];
     this.audio.dispose();
     this.chaser.dispose();
     this.textures.dispose();
