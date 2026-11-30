@@ -428,6 +428,40 @@ export class WorldBuilder {
     group.add(sh);
   }
 
+  /**
+   * Clones shared materials on a pooled vehicle mesh once at creation time so individual
+   * side vehicles can smoothly fade to ~35% opacity without affecting other vehicles.
+   */
+  private attachInstanceFadeMaterials(group: THREE.Group): void {
+    const clonedByOrig = new Map<THREE.Material, THREE.Material>();
+    const fadeMats: THREE.Material[] = [];
+
+    group.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      // Leave the ground contact shadow untouched
+      if (child.material === this.obstacleShadowMat) return;
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      const nextMats = mats.map((m) => {
+        const existing = clonedByOrig.get(m);
+        if (existing) return existing;
+        const inst = m.clone();
+        inst.userData = {
+          ...(inst.userData || {}),
+          baseTransparent: inst.transparent,
+          baseDepthWrite: inst.depthWrite,
+        };
+        clonedByOrig.set(m, inst);
+        fadeMats.push(inst);
+        return inst;
+      });
+      child.material = Array.isArray(child.material) ? nextMats : nextMats[0];
+    });
+
+    group.userData.fadeMats = fadeMats;
+    group.userData.isLargeVehicle = true;
+    group.userData.currentFadeOpacity = 1;
+  }
+
   public createEnvironmentSegment(
     env: EnvironmentId,
     segmentIdx: number
@@ -539,9 +573,36 @@ export class WorldBuilder {
       this.populateFutureCity(group, segmentIdx);
     }
 
-    // Cache gently swaying foliage crowns once at build time for zero-GC animation in GameEngine
+    // 4.5. InstancedMesh road-edge cat's-eye reflector studs (1 draw call per segment, zero lane-line doubling!)
+    const studGeo = new THREE.BoxGeometry(0.14, 0.035, 0.34);
+    const studMat = new THREE.MeshBasicMaterial({
+      color: env === 'night_city' || env === 'future_city' ? 0x38bdf8 : 0xfef08a,
+    });
+    const studRows = 10;
+    const studInst = new THREE.InstancedMesh(studGeo, studMat, studRows * 2);
+    const dDummy = new THREE.Object3D();
+    let dIdx = 0;
+    for (let r = 0; r < studRows; r++) {
+      const dz = -SEGMENT_LENGTH * 0.46 + r * (SEGMENT_LENGTH / studRows);
+      for (const lx of [-4.45, 4.45]) {
+        dDummy.position.set(lx, 0.02, dz);
+        dDummy.rotation.set(0, 0, 0);
+        dDummy.scale.set(1, 1, 1);
+        dDummy.updateMatrix();
+        studInst.setMatrixAt(dIdx++, dDummy.matrix);
+      }
+    }
+    studInst.instanceMatrix.needsUpdate = true;
+    studInst.frustumCulled = false;
+    group.add(studInst);
+
+    // 5. Cache gently swaying foliage crowns & disable real-time shadow-map overhead (Blob Shadows used instead)
     const swayMeshes: THREE.Object3D[] = [];
     group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = false;
+        obj.receiveShadow = false;
+      }
       if (obj.userData && obj.userData.swayTarget) {
         swayMeshes.push(obj);
       }
@@ -1804,6 +1865,7 @@ export class WorldBuilder {
       });
 
       this.addContactShadow(group, 2.65, bodyLen + 0.8);
+      this.attachInstanceFadeMaterials(group);
       return group;
     }
 
@@ -1958,6 +2020,7 @@ export class WorldBuilder {
       }
 
       this.addContactShadow(group, 3.05, busLen + 1.0, busCenterZ);
+      this.attachInstanceFadeMaterials(group);
       return group;
     }
 
@@ -2032,6 +2095,7 @@ export class WorldBuilder {
       });
 
       this.addContactShadow(group, 3.0, 9.8, 0.4);
+      this.attachInstanceFadeMaterials(group);
       return group;
     }
 
@@ -2680,6 +2744,24 @@ export class WorldBuilder {
     return group;
   }
 
+  public getCoinInstancedAssets(): {
+    discGeo: THREE.BufferGeometry;
+    rimGeo: THREE.BufferGeometry;
+    shadowGeo: THREE.BufferGeometry;
+    discMat: THREE.Material;
+    rimMat: THREE.Material;
+    shadowMat: THREE.Material;
+  } {
+    return {
+      discGeo: this.coinDiscGeo,
+      rimGeo: this.coinRimGeo,
+      shadowGeo: this.quadShadowGeo,
+      discMat: this.coinGoldMat,
+      rimMat: this.coinRimMat,
+      shadowMat: this.quadShadowMat,
+    };
+  }
+
   public dispose(): void {
     this.coinDiscGeo.dispose();
     this.coinRimGeo.dispose();
@@ -2995,6 +3077,130 @@ export class QuadPointPool {
     }
     if (this.pool.length < 120) {
       this.pool.push(mesh);
+    }
+  }
+}
+
+export interface InstancedCoinRecord {
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  scale: number;
+  visible: boolean;
+  showShadow: boolean;
+  shadowY: number;
+}
+
+/**
+ * High-Performance THREE.InstancedMesh Coin Renderer:
+ * Renders up to 160 spinning metallic 3D gold coins + beveled rims + ground Blob Shadows
+ * in just 3 draw calls total with zero runtime mesh allocation or garbage collection!
+ */
+export class InstancedCoinRenderer {
+  public readonly group = new THREE.Group();
+  private readonly discMesh: THREE.InstancedMesh;
+  private readonly rimMesh: THREE.InstancedMesh;
+  private readonly shadowMesh: THREE.InstancedMesh;
+  private readonly capacity: number;
+  private readonly dummy = new THREE.Object3D();
+
+  constructor(builder: WorldBuilder, capacity = 160) {
+    this.capacity = capacity;
+    const assets = builder.getCoinInstancedAssets();
+
+    this.discMesh = new THREE.InstancedMesh(assets.discGeo, assets.discMat, capacity);
+    this.discMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.discMesh.frustumCulled = false;
+
+    this.rimMesh = new THREE.InstancedMesh(assets.rimGeo, assets.rimMat, capacity);
+    this.rimMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.rimMesh.frustumCulled = false;
+
+    this.shadowMesh = new THREE.InstancedMesh(assets.shadowGeo, assets.shadowMat, capacity);
+    this.shadowMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.shadowMesh.frustumCulled = false;
+
+    this.group.add(this.discMesh, this.rimMesh, this.shadowMesh);
+    this.clear();
+  }
+
+  public clear(): void {
+    this.discMesh.count = 0;
+    this.rimMesh.count = 0;
+    this.shadowMesh.count = 0;
+  }
+
+  public sync(coins: InstancedCoinRecord[]): void {
+    let coinIdx = 0;
+    let shadowIdx = 0;
+    const limit = Math.min(coins.length, this.capacity);
+
+    for (let i = 0; i < limit; i++) {
+      const c = coins[i];
+      if (!c.visible || c.scale <= 0.02) continue;
+
+      this.dummy.position.set(c.x, c.y, c.z);
+      this.dummy.rotation.set(0, c.rotY, 0);
+      this.dummy.scale.setScalar(c.scale);
+      this.dummy.updateMatrix();
+      this.discMesh.setMatrixAt(coinIdx, this.dummy.matrix);
+      this.rimMesh.setMatrixAt(coinIdx, this.dummy.matrix);
+      coinIdx++;
+
+      if (c.showShadow) {
+        const sScale = Math.max(0.35, 1 - Math.max(0, c.y - c.shadowY) * 0.18) * c.scale;
+        this.dummy.position.set(c.x, c.shadowY + 0.02, c.z);
+        this.dummy.rotation.set(0, 0, 0);
+        this.dummy.scale.setScalar(sScale);
+        this.dummy.updateMatrix();
+        this.shadowMesh.setMatrixAt(shadowIdx++, this.dummy.matrix);
+      }
+    }
+
+    this.discMesh.count = coinIdx;
+    this.rimMesh.count = coinIdx;
+    this.shadowMesh.count = shadowIdx;
+    this.discMesh.instanceMatrix.needsUpdate = true;
+    this.rimMesh.instanceMatrix.needsUpdate = true;
+    this.shadowMesh.instanceMatrix.needsUpdate = true;
+  }
+}
+
+/**
+ * Reusable Object Pool for Environment Segments keyed by EnvironmentId.
+ * Prevents instantiating/destroying buildings, lamps, or foliage mid-run during zone changes!
+ */
+export class EnvironmentSegmentPool {
+  private readonly pools = new Map<EnvironmentId, THREE.Group[]>();
+  private readonly builder: WorldBuilder;
+  private counter = 0;
+
+  constructor(builder: WorldBuilder) {
+    this.builder = builder;
+  }
+
+  public acquire(env: EnvironmentId): THREE.Group {
+    const bucket = this.pools.get(env);
+    if (bucket && bucket.length > 0) {
+      const seg = bucket.pop()!;
+      seg.visible = true;
+      return seg;
+    }
+    return this.builder.createEnvironmentSegment(env, this.counter++);
+  }
+
+  public release(seg: THREE.Group): void {
+    seg.visible = false;
+    const env = seg.userData.envId as EnvironmentId | undefined;
+    if (!env) return;
+    let bucket = this.pools.get(env);
+    if (!bucket) {
+      bucket = [];
+      this.pools.set(env, bucket);
+    }
+    if (bucket.length < 8) {
+      bucket.push(seg);
     }
   }
 }

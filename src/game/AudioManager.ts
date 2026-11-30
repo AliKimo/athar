@@ -248,6 +248,38 @@ export class AudioManager {
     this.playNoise(0.12, 420, 0.14, 'lowpass');
   }
 
+  /** Satisfying cloth/air tumble whoosh for forward roll (stronger punch on airborne dive-roll). */
+  public playRoll(isDiveRoll = false): void {
+    this.playNoise(
+      isDiveRoll ? 0.24 : 0.18,
+      isDiveRoll ? 720 : 960,
+      isDiveRoll ? 0.17 : 0.13,
+      'bandpass'
+    );
+    this.playTone(
+      isDiveRoll ? 210 : 280,
+      isDiveRoll ? 95 : 135,
+      isDiveRoll ? 0.18 : 0.14,
+      'triangle',
+      isDiveRoll ? 0.16 : 0.11,
+      0
+    );
+    this.playTone(190, 340, 0.12, 'sine', 0.08, 0.09);
+  }
+
+  /** Crisp upward spinning air whoosh when performing a 360° flip. */
+  public playFlipWhoosh(isBackflip = false): void {
+    this.playNoise(0.2, 1650, 0.11, 'bandpass');
+    this.playTone(
+      isBackflip ? 340 : 290,
+      isBackflip ? 680 : 590,
+      0.16,
+      'sine',
+      0.1,
+      0
+    );
+  }
+
   public playCollision(cause: CrashCauseKey = 'barrier'): void {
     if (cause === 'crate') {
       this.playNoise(0.24, 680, 0.22, 'bandpass');

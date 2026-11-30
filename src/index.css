@@ -125,11 +125,31 @@
   animation: floatTowardHud 1.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+@keyframes floatNearMiss {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 4px) scale(0.84);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(-50%, -6px) scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -36px) scale(0.95);
+  }
+}
+
+.animate-near-miss {
+  animation: floatNearMiss 500ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-modal-in,
   .animate-powerup-in,
   .animate-counter-pop,
-  .animate-float-hud {
+  .animate-float-hud,
+  .animate-near-miss {
     animation: none !important;
   }
 }

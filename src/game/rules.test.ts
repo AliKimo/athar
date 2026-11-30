@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  advanceSynchronizedFlip,
+  applyAirborneFastDrop,
   applyChaserPositiveRecovery,
   applyMoralChoice,
+  areConsecutiveRowsFair,
   canSpawnPowerUpNow,
   canSpawnSuperpowerAtDistance,
   checkObstacleCollision,
@@ -18,22 +21,29 @@ import {
   computeHoverboardFeetPositions,
   computeInterPatternGap,
   computeMaxCoinGapMeters,
+  computeMinReactionDistance,
   computeNextPowerUpSpacing,
   computeOncomingVehicleSpeedMultiplier,
   computePatternTierWeights,
   computePermanentMultiplier,
   computeQuadPointValue,
+  computeRemainingAirtime,
   computeRunningSpeed,
   computeSafeLandingZone,
   computeSpeedRatio,
   computeSupportFloorY,
   createInitialAnimWeights,
+  decideJumpFlip,
   evaluateAchievements,
   evaluateEnvironmentUnlocks,
   evaluateHoverboardStance,
   evaluateHumanSprintGait,
+  evaluateJumpPosePhases,
+  evaluateLandingAbsorption,
   evaluateMissions,
   evaluateSideCollisionEscalation,
+  evaluateSmoothFlipProgress,
+  evaluateSmoothJumpGravity,
   evaluateStumble,
   generateMoralDecisionSet,
   generateProceduralRow,
@@ -44,21 +54,30 @@ import {
   HOVERBOARD_DECK_TOP_Y,
   isDistanceInSafeLandingZone,
   isNearMissPass,
+  isNonJumpableVehicle,
   isRowSolvable,
   isSlideOnlyObstacle,
+  isWithinShieldClearRange,
   laneToX,
   OPENING_WARMUP_DISTANCE_M,
   overlapsSafeLandingZone,
   pickQuizQuestionForRun,
   pickSuggestedMoralValue,
+  predictJumpAirtime,
+  selectLaneSweepCoins,
   selectObstaclePattern,
   shiftLane,
+  shortestAngleDelta,
   shouldMagnetAttract,
   shouldTriggerJumpFlip,
+  shuffleQuizQuestion,
   stepAnimationWeights,
+  stepVerticalJumpPhysics,
+  trackBestMultiplier,
   tryConsumeJump,
   updateDailyChallenges,
   validatePatternFairness,
+  wrapAngleNear,
 } from './rules';
 import {
   BASE_START_SPEED,
@@ -68,13 +87,16 @@ import {
   GHAFLA_OUTRUN_DURATION_S,
   getCharacterPreset,
   MAX_SPEED_MULTIPLIER,
+  MORAL_QUIZ_QUESTIONS,
   NEGATIVE_MORAL_VALUES,
+  OBSTACLE_SPECS,
   PLAYER_PHYSICS,
   POSITIVE_MORAL_VALUES,
   POST_FLIGHT_OBSTACLE_DELAY_S,
   POWERUP_DEFS,
   SECOND_CHANCE_DURATION_S,
   SHADOW_LOSS_SEQUENCE_DURATION_S,
+  SHIELD_CLEAR_RANGE,
   SHOP_ITEMS,
   SPAWNABLE_POWERUPS,
 } from './config';
@@ -707,7 +729,7 @@ test('Flight Safe Landing Zone enforces exact 0.75-second post-touchdown obstacl
   assert.equal(POST_FLIGHT_OBSTACLE_DELAY_S, 0.75);
   assert.equal(POWERUP_DEFS.flight.duration, GAME_TUNING.powerUps.durations.flight);
   assert.equal(POWERUP_DEFS.flight.duration, 5.0);
-  assert.ok(PLAYER_PHYSICS.flightAltitude >= 7.5);
+  assert.equal(PLAYER_PHYSICS.flightAltitude, 6.5);
 
   const flightSpeed = 22;
   const zone = computeSafeLandingZone({
@@ -739,34 +761,76 @@ test('Flight Safe Landing Zone enforces exact 0.75-second post-touchdown obstacl
   assert.equal(overlapsSafeLandingZone(400, 440, null), false);
 });
 
-test('natural athletic jump never triggers acrobatic somersault flips', () => {
+test('jump flip rules trigger always on super jumps and obstacle clears, ~28% randomly, never on hoverboard, and finish before landing', () => {
+  // Never triggers on hoverboard
+  const boardRes = decideJumpFlip({
+    hasHoverboard: true,
+    isHighJump: true,
+    clearingObstacle: true,
+    predictedAirtime: 1.1,
+    previousWasFlip: false,
+    rng: () => 0.01,
+  });
+  assert.equal(boardRes.shouldFlip, false);
+
+  // Always triggers on Jump-Shoes super jump
+  const superJumpRes = decideJumpFlip({
+    hasHoverboard: false,
+    isHighJump: true,
+    clearingObstacle: false,
+    predictedAirtime: 1.15,
+    previousWasFlip: false,
+    rng: () => 0.99,
+  });
+  assert.equal(superJumpRes.shouldFlip, true);
+  assert.ok(superJumpRes.duration > 0 && superJumpRes.duration < 1.15, 'Flip must finish cleanly before landing');
+
+  // Always triggers on obstacle-clearing jump with sufficient airtime
+  const obstacleRes = decideJumpFlip({
+    hasHoverboard: false,
+    isHighJump: false,
+    clearingObstacle: true,
+    predictedAirtime: 0.7,
+    previousWasFlip: false,
+    rng: () => 0.95,
+  });
+  assert.equal(obstacleRes.shouldFlip, true);
+  assert.equal(obstacleRes.direction, 1);
+
+  // Random chance ~28% on regular jumps
   assert.equal(
     shouldTriggerJumpFlip({
       hasHoverboard: false,
       isHighJump: false,
       previousWasFlip: false,
-      rng: () => 0.01,
+      rng: () => 0.15,
     }),
-    false
+    true
   );
   assert.equal(
     shouldTriggerJumpFlip({
+      hasHoverboard: false,
+      isHighJump: false,
+      previousWasFlip: false,
+      rng: () => 0.55,
+    }),
+    false
+  );
+
+  // Occasional ~10% backflip on high/obstacle flips
+  let backflips = 0;
+  for (let i = 0; i < 100; i++) {
+    const res = decideJumpFlip({
       hasHoverboard: false,
       isHighJump: true,
+      clearingObstacle: false,
+      predictedAirtime: 1.1,
       previousWasFlip: false,
-      rng: () => 0.1,
-    }),
-    false
-  );
-  assert.equal(
-    shouldTriggerJumpFlip({
-      hasHoverboard: true,
-      isHighJump: false,
-      previousWasFlip: false,
-      rng: () => 0.01,
-    }),
-    false
-  );
+      rng: () => i / 100,
+    });
+    if (res.direction === -1) backflips++;
+  }
+  assert.ok(backflips >= 8 && backflips <= 12, `Expected ~10% backflips, got ${backflips}%`);
 });
 
 test('peripheral speed lines stay strictly zero at idle/normal/opening speed and only appear at high speed or flight', () => {
@@ -1033,78 +1097,65 @@ test('distance-based superpower spacing prevents back-to-back or clustered power
   }
 });
 
-test('3-stage side collision escalation brings «الغفلة» closer on 1st and 2nd hits, causes shadow-consumed loss on 3rd, and recovers via positive values', () => {
+test('2-stumble side collision escalation brings «الغفلة» close on 1st hit, causes defeat on 2nd hit while close, and recovers via positive values', () => {
   const hit1 = evaluateSideCollisionEscalation(0);
   assert.equal(hit1.fatal, false);
   assert.equal(hit1.nextStage, 1);
-  assert.ok(hit1.closeness > 0.3 && hit1.closeness < 0.6);
+  assert.ok(hit1.closeness >= 0.8);
 
   const hit2 = evaluateSideCollisionEscalation(hit1.nextStage);
-  assert.equal(hit2.fatal, false);
+  assert.equal(hit2.fatal, true);
   assert.equal(hit2.nextStage, 2);
-  assert.ok(hit2.closeness > hit1.closeness && hit2.closeness >= 0.85);
+  assert.ok(hit2.closeness > 1.0);
 
-  const hit3 = evaluateSideCollisionEscalation(hit2.nextStage);
-  assert.equal(hit3.fatal, true);
-  assert.equal(hit3.nextStage, 3);
-  assert.ok(hit3.closeness > 1.0);
-
-  // Closeness and visual shadow intensity strictly escalate from stage 0 -> 1 -> 2 -> 3
+  // Closeness and visual shadow intensity strictly escalate from stage 0 -> 1 -> 2
   const c0 = computeChaserCloseness(0, 0);
   const c1 = computeChaserCloseness(1, 0);
   const c2 = computeChaserCloseness(2, 0);
-  const c3 = computeChaserCloseness(3, 0);
   assert.equal(c0, 0);
-  assert.ok(c1 > c0 && c2 > c1 && c3 > c2);
+  assert.ok(c1 > c0 && c2 > c1);
 
   const i0 = computeGhaflaShadowIntensity(0, 0);
   const i1 = computeGhaflaShadowIntensity(1, 0);
   const i2 = computeGhaflaShadowIntensity(2, 0);
-  const i3 = computeGhaflaShadowIntensity(3, 0);
   assert.equal(i0, 0);
-  assert.ok(i1 >= 0.4 && i1 <= 0.6);
-  assert.ok(i2 > i1 && i2 >= 0.8);
-  assert.equal(i3, 1.0);
+  assert.ok(i1 >= 0.6 && i1 < 1.0);
+  assert.equal(i2, 1.0);
   assert.ok(SHADOW_LOSS_SEQUENCE_DURATION_S >= 2.2);
 
-  // Collecting 3 positive values steps stage 2 back to stage 1, then another 3 hides «الغفلة» completely
-  const r1 = applyChaserPositiveRecovery(2, 0);
-  assert.equal(r1.nextStage, 2);
+  // Collecting 3 positive values clears stage 1 chaser cleanly
+  const r1 = applyChaserPositiveRecovery(1, 0);
+  assert.equal(r1.nextStage, 1);
   assert.equal(r1.nextCounter, 1);
   assert.equal(r1.chaserActive, true);
 
   const r2 = applyChaserPositiveRecovery(r1.nextStage, r1.nextCounter);
-  assert.equal(r2.nextStage, 2);
+  assert.equal(r2.nextStage, 1);
   assert.equal(r2.nextCounter, 2);
   assert.equal(r2.chaserActive, true);
 
   const r3 = applyChaserPositiveRecovery(r2.nextStage, r2.nextCounter);
-  assert.equal(r3.nextStage, 1);
+  assert.equal(r3.nextStage, 0);
   assert.equal(r3.nextCounter, 0);
-  assert.equal(r3.chaserActive, true);
-
-  const r4 = applyChaserPositiveRecovery(1, 2);
-  assert.equal(r4.nextStage, 0);
-  assert.equal(r4.nextCounter, 0);
-  assert.equal(r4.chaserActive, false);
+  assert.equal(r3.chaserActive, false);
 });
 
-test('Ghafla shadow gradually falls behind and fades out over 10s of clean running', () => {
-  assert.equal(GHAFLA_OUTRUN_DURATION_S, 10.0);
+test('Ghafla stalking entity gradually falls behind and fades out over 8s of clean running', () => {
+  assert.equal(GHAFLA_OUTRUN_DURATION_S, 8.0);
 
   const s0 = computeGhaflaOutrunState(0);
-  const s3 = computeGhaflaOutrunState(3.5);
-  const s7 = computeGhaflaOutrunState(7.5);
-  const s10 = computeGhaflaOutrunState(10.0);
+  const s3 = computeGhaflaOutrunState(3.0);
+  const s6 = computeGhaflaOutrunState(6.0);
+  const s8 = computeGhaflaOutrunState(8.0);
 
   assert.equal(s0.fadeFactor, 1);
   assert.equal(s0.extraLagZ, 0);
   assert.equal(s0.cleared, false);
 
   assert.ok(s3.extraLagZ > s0.extraLagZ);
-  assert.ok(s7.extraLagZ > s3.extraLagZ && s7.fadeFactor < s3.fadeFactor);
-  assert.equal(s10.fadeFactor, 0);
-  assert.equal(s10.cleared, true);
+  assert.ok(s6.extraLagZ > s3.extraLagZ && s6.fadeFactor < s3.fadeFactor);
+  assert.equal(s8.fadeFactor, 0);
+  assert.equal(s8.cleared, true);
 });
 
 test('Ghafla shadow climbs bus ramps with matching slope pitch and rides rooftops with the runner', () => {
@@ -1430,5 +1481,389 @@ test('P1/P2 tuning invariants: 16->30 m/s ramp over ~70s, asymmetric snappy jump
     `Expected speed near 30 m/s after ~70s (dist=${dist.toFixed(0)}m), got ${speedAt70s.toFixed(2)} m/s`
   );
 });
+
+test('Subway Surfers jump-cancel fast-drop (-48) queues slide on landing and crisp slide shrinks hitbox by 55%', () => {
+  assert.equal(PLAYER_PHYSICS.fastDropForce, -48.0);
+  assert.equal(PLAYER_PHYSICS.slideDuration, 0.62);
+  // 55% height reduction: 1.62 * 0.45 = 0.729 -> 0.73
+  assert.ok(
+    Math.abs(PLAYER_PHYSICS.slidingHeight - PLAYER_PHYSICS.standingHeight * 0.45) < 0.01
+  );
+
+  // Airborne swipe-down immediately overrides upward velocity with -48 and sets queuedSlide = true
+  const midJumpDrop = applyAirborneFastDrop({
+    playerY: 1.8,
+    floorY: 0,
+    playerVy: 11.5,
+  });
+  assert.equal(midJumpDrop.fastDropped, true);
+  assert.equal(midJumpDrop.vy, -48.0);
+  assert.equal(midJumpDrop.queuedSlide, true);
+
+  // Grounded swipe-down does not fast-drop (triggers immediate ground slide instead)
+  const groundedDrop = applyAirborneFastDrop({
+    playerY: 0,
+    floorY: 0,
+    playerVy: 0,
+  });
+  assert.equal(groundedDrop.fastDropped, false);
+  assert.equal(groundedDrop.queuedSlide, false);
+});
+
+test('strict collision rules: sliding into low barriers collides, vehicle roofs never teleport below roofY - 0.25', () => {
+  // Low barriers CANNOT be slid through — only jumped over
+  for (const kind of ['low_barrier', 'wooden_crates', 'construction_barrier'] as const) {
+    assert.equal(
+      checkObstacleCollision({ x: 0, y: 0, z: 0, isSliding: true }, { kind, x: 0, z: 0 }),
+      true,
+      `Sliding into ${kind} must be a real collision`
+    );
+    assert.equal(
+      checkObstacleCollision({ x: 0, y: 1.3, z: 0, isSliding: false }, { kind, x: 0, z: 0 }),
+      false,
+      `Jumping over ${kind} must clear cleanly`
+    );
+  }
+
+  // Vehicles: zero teleport onto roof when player.y < roofY - 0.25
+  const busRoof = OBSTACLE_SPECS.parked_bus.roofY!;
+  const parkedBus = { kind: 'parked_bus' as const, x: 0, z: 0 };
+
+  assert.equal(
+    computeSupportFloorY({ x: 0, y: busRoof - 0.4, z: 0 }, [parkedBus]),
+    0,
+    'Must NOT snap/teleport onto bus roof below roofY - 0.25'
+  );
+  assert.equal(
+    checkObstacleCollision({ x: 0, y: busRoof - 0.4, z: 0, isSliding: false }, parkedBus),
+    true,
+    'Running/jumping below roofY - 0.25 must collide with vehicle'
+  );
+
+  // Standing/landing cleanly at roofY - 0.25 or higher supports rooftop running safely
+  assert.equal(
+    computeSupportFloorY({ x: 0, y: busRoof - 0.2, z: 0 }, [parkedBus]),
+    busRoof
+  );
+  assert.equal(
+    checkObstacleCollision({ x: 0, y: busRoof - 0.2, z: 0, isSliding: false }, parkedBus),
+    false
+  );
+});
+
+test('حماية التوكل shield clears all obstacles within 25 units ahead, camera, 12-15° lean & 35% side-vehicle fade match spec', () => {
+  assert.equal(SHIELD_CLEAR_RANGE, 25.0);
+  assert.equal(isWithinShieldClearRange(0), true);
+  assert.equal(isWithinShieldClearRange(-12), true);
+  assert.equal(isWithinShieldClearRange(-25), true);
+  assert.equal(isWithinShieldClearRange(-26.5), false);
+  assert.equal(isWithinShieldClearRange(10), false);
+
+  // Camera 40% lateral follow + 55% rooftop elevation follow + lowered park lookY
+  assert.equal(GAME_TUNING.camera.laneSwayFactor, 0.4);
+  assert.equal(GAME_TUNING.camera.roofFollowFactorY, 0.55);
+  assert.ok(GAME_TUNING.camera.parkLookYOffset < 0);
+
+  // Character lane-switch banking 12°-15° (0.21..0.26 rad)
+  assert.ok(GAME_TUNING.animation.laneLeanMinRad >= 0.20 && GAME_TUNING.animation.laneLeanMinRad <= 0.22);
+  assert.ok(GAME_TUNING.animation.laneLeanMaxRad >= 0.25 && GAME_TUNING.animation.laneLeanMaxRad <= 0.27);
+
+  // Side-vehicle readability fade ~35% opacity
+  assert.equal(GAME_TUNING.readability.vehicleFadeOpacity, 0.35);
+});
+
+test('P1 #1 obstacle fairness enforces 1.6s reaction distance and forbids all-3-lane non-jumpable vehicle walls', () => {
+  assert.equal(computeMinReactionDistance(20), 32);
+  assert.equal(computeMinReactionDistance(30), 48);
+
+  assert.equal(isNonJumpableVehicle('parked_bus'), true);
+  assert.equal(isNonJumpableVehicle('moving_truck'), true);
+  assert.equal(isNonJumpableVehicle('bus_with_ramp'), false);
+  assert.equal(isNonJumpableVehicle('low_barrier'), false);
+
+  // Single row blocking all 3 lanes with non-jumpable vehicles is UNFAIR
+  assert.equal(
+    areConsecutiveRowsFair(
+      [
+        { lane: -1, kind: 'parked_bus' },
+        { lane: 0, kind: 'moving_vehicle' },
+        { lane: 1, kind: 'parked_truck' },
+      ],
+      [],
+      50,
+      20
+    ),
+    false
+  );
+
+  // Single row with a ramp in one lane is FAIR
+  assert.equal(
+    areConsecutiveRowsFair(
+      [
+        { lane: -1, kind: 'parked_bus' },
+        { lane: 0, kind: 'bus_with_ramp' },
+        { lane: 1, kind: 'parked_truck' },
+      ],
+      [],
+      50,
+      20
+    ),
+    true
+  );
+
+  // Two rows closer than speed * 1.6s whose union blocks all 3 lanes with non-jumpable vehicles is UNFAIR
+  assert.equal(
+    areConsecutiveRowsFair(
+      [{ lane: 1, kind: 'parked_bus' }],
+      [
+        { lane: -1, kind: 'parked_truck' },
+        { lane: 0, kind: 'moving_vehicle' },
+      ],
+      20, // < 20 * 1.6 = 32m
+      20
+    ),
+    false
+  );
+
+  // Same two rows spaced >= reaction distance (32m+) is FAIR
+  assert.equal(
+    areConsecutiveRowsFair(
+      [{ lane: 1, kind: 'parked_bus' }],
+      [
+        { lane: -1, kind: 'parked_truck' },
+        { lane: 0, kind: 'moving_vehicle' },
+      ],
+      35,
+      20
+    ),
+    true
+  );
+});
+
+test('P1 #2 trackBestMultiplier always records the peak HUD multiplier including x2 score power-up', () => {
+  let best = 1.0;
+  best = trackBestMultiplier(best, 1.8);
+  assert.equal(best, 1.8);
+  best = trackBestMultiplier(best, 3.6);
+  assert.equal(best, 3.6);
+  // Multiplier dropping after power-up expires must NOT reduce bestMultiplier
+  best = trackBestMultiplier(best, 1.8);
+  assert.equal(best, 3.6);
+});
+
+test('P2 #4 revive quiz questions all have 3 plausible positive values and shuffleQuizQuestion preserves correctness', () => {
+  assert.ok(MORAL_QUIZ_QUESTIONS.length >= 8);
+  for (const q of MORAL_QUIZ_QUESTIONS) {
+    assert.equal(q.optionsAr.length, 3, `Question ${q.id} must have 3 AR options`);
+    assert.equal(q.optionsEn.length, 3, `Question ${q.id} must have 3 EN options`);
+    assert.ok(q.correctIndex >= 0 && q.correctIndex < 3);
+    // Ensure all 3 options are distinct
+    assert.equal(new Set(q.optionsAr).size, 3);
+    assert.equal(new Set(q.optionsEn).size, 3);
+  }
+
+  const base = MORAL_QUIZ_QUESTIONS[0];
+  const expectedCorrectAr = base.optionsAr[base.correctIndex];
+  const expectedCorrectEn = base.optionsEn[base.correctIndex];
+
+  const seenIndices = new Set<number>();
+  for (let seed = 0; seed < 30; seed++) {
+    let s = seed * 17 + 3;
+    const rng = () => {
+      s = (s * 9301 + 49297) % 233280;
+      return s / 233280;
+    };
+    const shuffled = shuffleQuizQuestion(base, rng);
+    assert.equal(shuffled.optionsAr[shuffled.correctIndex], expectedCorrectAr);
+    assert.equal(shuffled.optionsEn[shuffled.correctIndex], expectedCorrectEn);
+    seenIndices.add(shuffled.correctIndex);
+  }
+  assert.ok(seenIndices.size >= 2, 'Shuffling must vary the correct answer position');
+});
+
+test('P3 #9 selectLaneSweepCoins selects only player current lane, ahead within flight span, uncollected, sorted nearest-first', () => {
+  const coins = [
+    { id: 1, lane: 0 as const, z: -20, collected: false },
+    { id: 2, lane: 0 as const, z: -8, collected: false },
+    { id: 3, lane: 1 as const, z: -10, collected: false }, // wrong lane
+    { id: 4, lane: -1 as const, z: -12, collected: false }, // wrong lane
+    { id: 5, lane: 0 as const, z: -14, collected: true }, // already collected
+    { id: 6, lane: 0 as const, z: 5, collected: false }, // behind player
+    { id: 7, lane: 0 as const, z: -60, collected: false }, // beyond flight distance
+  ];
+  const picked = selectLaneSweepCoins(coins, 0, -30, 0);
+  assert.deepEqual(
+    picked.map((c) => c.id),
+    [2, 1]
+  );
+});
+
+test('P3 #10 real jump physics tuning (coyote 0.08s, buffer 0.12s, apex hang, longer Jump-Shoes airtime)', () => {
+  assert.equal(PLAYER_PHYSICS.coyoteTime, 0.08);
+  assert.equal(PLAYER_PHYSICS.inputBufferTime, 0.12);
+  assert.ok(
+    PLAYER_PHYSICS.apexHangTime >= 0.05 && PLAYER_PHYSICS.apexHangTime <= 0.1
+  );
+
+  const normalAir = predictJumpAirtime(
+    PLAYER_PHYSICS.jumpVelocity,
+    PLAYER_PHYSICS.gravity,
+    PLAYER_PHYSICS.gravityDown,
+    PLAYER_PHYSICS.apexHangTime
+  );
+  const superAir = predictJumpAirtime(
+    PLAYER_PHYSICS.highJumpVelocity,
+    PLAYER_PHYSICS.highJumpGravity,
+    PLAYER_PHYSICS.highJumpGravityDown,
+    PLAYER_PHYSICS.apexHangTime
+  );
+  assert.ok(normalAir > 0.55 && normalAir < 0.95);
+  assert.ok(superAir > normalAir * 1.3, 'Jump-Shoes super jump must have noticeably longer airtime');
+});
+
+test('smooth jump gravity transitions continuously across apex with zero binary switch', () => {
+  const gPos = evaluateSmoothJumpGravity({
+    vy: 0.05,
+    gravityUp: PLAYER_PHYSICS.gravity,
+    gravityDown: PLAYER_PHYSICS.gravityDown,
+  });
+  const gZero = evaluateSmoothJumpGravity({
+    vy: 0,
+    gravityUp: PLAYER_PHYSICS.gravity,
+    gravityDown: PLAYER_PHYSICS.gravityDown,
+  });
+  const gNeg = evaluateSmoothJumpGravity({
+    vy: -0.05,
+    gravityUp: PLAYER_PHYSICS.gravity,
+    gravityDown: PLAYER_PHYSICS.gravityDown,
+  });
+  // Continuous across vy = 0 (no abrupt 42 -> 58 snap)
+  assert.ok(Math.abs(gPos - gZero) < 0.5);
+  assert.ok(Math.abs(gNeg - gZero) < 0.5);
+  // Natural apex deceleration dip is lighter than full ascent & descent gravity
+  assert.ok(gZero < PLAYER_PHYSICS.gravity);
+  const gAscent = evaluateSmoothJumpGravity({
+    vy: 12,
+    gravityUp: PLAYER_PHYSICS.gravity,
+    gravityDown: PLAYER_PHYSICS.gravityDown,
+  });
+  const gDescent = evaluateSmoothJumpGravity({
+    vy: -12,
+    gravityUp: PLAYER_PHYSICS.gravity,
+    gravityDown: PLAYER_PHYSICS.gravityDown,
+  });
+  assert.equal(gAscent, PLAYER_PHYSICS.gravity);
+  assert.equal(gDescent, PLAYER_PHYSICS.gravityDown);
+});
+
+test('fixed-substep vertical jump physics produces identical peak height and airtime across 20, 30, 60, and 120 FPS', () => {
+  const simulateAtFps = (fps: number) => {
+    const dt = 1 / fps;
+    let y = 0;
+    let vy: number = PLAYER_PHYSICS.jumpVelocity;
+    let peakY = 0;
+    let t = 0;
+    while (t < 2.0) {
+      const res = stepVerticalJumpPhysics({ y, vy }, dt, {
+        floorY: 0,
+        gravityUp: PLAYER_PHYSICS.gravity,
+        gravityDown: PLAYER_PHYSICS.gravityDown,
+      });
+      y = res.y;
+      vy = res.vy;
+      peakY = Math.max(peakY, y);
+      t += dt;
+      if (res.landed) break;
+    }
+    return { peakY, airtime: t };
+  };
+
+  const r120 = simulateAtFps(120);
+  const r60 = simulateAtFps(60);
+  const r30 = simulateAtFps(30);
+  const r20 = simulateAtFps(20);
+
+  // Peak height virtually identical across all frame rates (< 0.015m spread)
+  assert.ok(Math.abs(r120.peakY - r60.peakY) < 0.015);
+  assert.ok(Math.abs(r120.peakY - r30.peakY) < 0.015);
+  assert.ok(Math.abs(r120.peakY - r20.peakY) < 0.015);
+
+  // Total airtime consistent within a single frame quantum
+  assert.ok(Math.abs(r120.airtime - r60.airtime) < 0.02);
+  assert.ok(Math.abs(r120.airtime - r30.airtime) < 0.035);
+});
+
+test('airtime-synchronized flip completes smoothly before touchdown and never unwinds 360° backwards', () => {
+  const dt = 1 / 60;
+  let y = 0;
+  let vy: number = PLAYER_PHYSICS.jumpVelocity;
+  let progress = 0;
+  let completedBeforeLanding = false;
+  let flipFinishedHeight = 0;
+
+  const nominalAir = predictJumpAirtime(
+    vy,
+    PLAYER_PHYSICS.gravity,
+    PLAYER_PHYSICS.gravityDown
+  );
+  const nominalDur = nominalAir * GAME_TUNING.flips.finishFraction;
+
+  for (let i = 0; i < 120; i++) {
+    const rem = computeRemainingAirtime(
+      y,
+      vy,
+      PLAYER_PHYSICS.gravity,
+      PLAYER_PHYSICS.gravityDown
+    );
+    const flip = advanceSynchronizedFlip({
+      progress,
+      dt,
+      nominalDuration: nominalDur,
+      remainingAirtime: rem,
+    });
+    progress = flip.progress;
+    if (flip.completed && !completedBeforeLanding) {
+      completedBeforeLanding = true;
+      flipFinishedHeight = y;
+    }
+
+    const step = stepVerticalJumpPhysics({ y, vy }, dt, {
+      floorY: 0,
+      gravityUp: PLAYER_PHYSICS.gravity,
+      gravityDown: PLAYER_PHYSICS.gravityDown,
+    });
+    y = step.y;
+    vy = step.vy;
+    if (step.landed) break;
+  }
+
+  assert.equal(completedBeforeLanding, true, 'Flip must complete before feet touch ground');
+  assert.ok(flipFinishedHeight > 0.15, 'Flip must finish with visible upright prep height before landing');
+  assert.equal(evaluateSmoothFlipProgress(0), 0);
+  assert.equal(evaluateSmoothFlipProgress(1), 1);
+
+  // Angle wrapping prevents 360° backward unwind when flip ends at -2*PI
+  const wrapped = wrapAngleNear(-0.12 - Math.PI * 2, -0.12);
+  assert.ok(Math.abs(shortestAngleDelta(wrapped, -0.12)) < 0.0001);
+});
+
+test('continuous jump pose phases sum to 1.0 without snaps and landing absorption compresses then rebounds smoothly', () => {
+  let prevAscent = evaluateJumpPosePhases(12).ascent;
+  for (let vy = 11.5; vy >= -12; vy -= 0.5) {
+    const p = evaluateJumpPosePhases(vy);
+    const sum = p.ascent + p.apex + p.descent;
+    assert.ok(Math.abs(sum - 1) < 1e-6);
+    assert.ok(Math.abs(p.ascent - prevAscent) < 0.15, 'No abrupt pose jumps across vy steps');
+    prevAscent = p.ascent;
+  }
+
+  assert.equal(evaluateLandingAbsorption(0), 0);
+  assert.ok(evaluateLandingAbsorption(0.3, 0.3) > 0.99);
+  assert.ok(evaluateLandingAbsorption(0.65, 0.3) > 0.2 && evaluateLandingAbsorption(0.65, 0.3) < 0.8);
+  assert.equal(evaluateLandingAbsorption(1), 0);
+});
+
+
+
 
 

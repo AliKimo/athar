@@ -432,6 +432,14 @@ export interface RunSummary {
   suggestedValueEn: string;
 }
 
+export interface FloatingNearMissPopup {
+  id: number;
+  amount: number;
+  screenX: number; // 0..1 normalized viewport X over player
+  screenY: number; // 0..1 normalized viewport Y over player
+  timestamp: number;
+}
+
 export interface HUDState {
   gameState: GameState;
   countdownValue: number;
@@ -455,11 +463,12 @@ export interface HUDState {
     current: number;
   } | null;
   recentFeedback: MoralFeedbackEvent | null;
+  nearMissPopups?: FloatingNearMissPopup[];
   streakCelebration: StreakCelebrationEvent | null;
   vehicleWarnings: VehicleWarning[];
   stumbleActive: boolean;
   chaserActive: boolean;
-  chaserStage?: number; // 0 = hidden, 1 = approaching, 2 = dangerously close, 3 = overtaken
+  chaserStage?: number; // 0 = hidden/intro, 1 = chasing close after stumble, 2 = overtaken
   chaserOutrunAlpha?: number; // 1 = full presence -> 0 = gradually outrun & faded away
   chaserPositivesRemaining: number;
   hoverboardReady: boolean;
@@ -487,4 +496,12 @@ export interface HUDState {
   } | null;
   /** Shown once on a player's first run to explain how the Values Multiplier grows. */
   showMultiplierIntroHint?: boolean;
+  /** One-time short label («المطارد») shown on the dark chaser's first appearance. */
+  showChaserLabel?: boolean;
+  /** Subtle cosmetic style indicator shown briefly on acrobatic jump flips. */
+  styleFlipToast?: {
+    id: number;
+    isBackflip: boolean;
+    timestamp: number;
+  } | null;
 }

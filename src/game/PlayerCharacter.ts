@@ -3,13 +3,20 @@ import { GAME_TUNING } from './config';
 import type { CharacterCustomization, PlayerActionState } from './types';
 import type { ProceduralTextures } from './ProceduralTextures';
 import {
+  advanceSynchronizedFlip,
   type AnimBlendState,
   type AnimWeights,
+  computeRemainingAirtime,
   createInitialAnimWeights,
   evaluateHoverboardStance,
   evaluateHumanSprintGait,
+  evaluateJumpPosePhases,
+  evaluateLandingAbsorption,
+  evaluateSmoothFlipProgress,
   HOVERBOARD_DECK_TOP_Y,
+  shortestAngleDelta,
   stepAnimationWeights,
+  wrapAngleNear,
 } from './rules';
 
 interface JointPose {
@@ -320,12 +327,23 @@ export class PlayerCharacter {
   private lastStepIndex = 0;
   private squashX = 1;
   private squashY = 1;
-  private jumpAnticipationTimer = 0;
+  private jumpTakeoffElapsed = 1;
   private landingDip = 0;
+  private landingAbsorbProgress = 1;
+  private landingAbsorbDuration: number = GAME_TUNING.animation.landingAbsorbDurationS;
+  private landingAbsorbIntensity = 0;
   private doubleJumpImpulse = 0;
   private jumpFlipActive = false;
   private jumpFlipProgress = 0;
-  private readonly jumpFlipDuration = 0.52;
+  private jumpFlipDuration = 0.52;
+  private jumpFlipDirection: 1 | -1 = 1;
+  private jumpFlipApexFired = false;
+  private rollProgress = 0;
+  private rollDuration: number = GAME_TUNING.physics.slideDuration;
+  private isDiveRoll = false;
+  private rollTrailActive = false;
+  private readonly spinTrailArc: THREE.Mesh;
+  private readonly spinTrailMat: THREE.MeshBasicMaterial;
   private sideBrushImpulse = 0;
   private hitFlashTimer = 0;
   private staggerTime = 0;
@@ -1047,6 +1065,21 @@ export class PlayerCharacter {
     this.airWaveInner.rotation.x = -Math.PI / 2;
     this.airWaveInner.visible = false;
     this.root.add(this.airWaveInner);
+
+    // Curved sagittal motion-blur / whoosh trail arc for 360° jump flips & PS1 forward rolls
+    this.spinTrailMat = new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const spinArcGeo = new THREE.TorusGeometry(0.56, 0.045, 8, 28, Math.PI * 1.18);
+    // Align torus into the YZ sagittal plane (so it wraps front-over-top-to-back along spin direction)
+    spinArcGeo.rotateY(Math.PI / 2);
+    this.spinTrailArc = new THREE.Mesh(spinArcGeo, this.spinTrailMat);
+    this.spinTrailArc.visible = false;
+    this.bodyPivot.add(this.spinTrailArc);
 
     // Subtle streamlined aerodynamic wind streaks flanking the runner
     const streakGeo = new THREE.PlaneGeometry(0.038, 1.05);
@@ -2161,13 +2194,23 @@ export class PlayerCharacter {
     this.airWaveInner.visible = true;
   }
 
-  public triggerJumpSquash(enableFlip = false, isHighJump = false): void {
-    // Brief anticipation crouch (~45ms) before springing cleanly into vertical takeoff stretch
-    this.jumpAnticipationTimer = GAME_TUNING.animation.jumpAnticipationS;
-    this.squashX = GAME_TUNING.animation.jumpAnticipationSquashX;
-    this.squashY = GAME_TUNING.animation.jumpAnticipationSquashY;
+  public triggerJumpSquash(
+    enableFlip = false,
+    isHighJump = false,
+    flipDirection: 1 | -1 = 1,
+    flipDuration = 0.52
+  ): void {
+    // Smooth continuous takeoff curve: brief anticipation crouch -> springy vertical stretch -> neutral
+    this.jumpTakeoffElapsed = 0;
+    this.landingAbsorbProgress = 1;
+    this.landingAbsorbIntensity = 0;
     this.jumpFlipActive = enableFlip;
     this.jumpFlipProgress = 0;
+    this.jumpFlipDirection = flipDirection;
+    this.jumpFlipDuration = Math.max(0.32, flipDuration);
+    this.jumpFlipApexFired = false;
+    this.rollProgress = 0;
+    this.rollTrailActive = false;
     if (isHighJump) {
       // Vivid shockwave ring on every «قفزات التواضع» super-jump
       this.triggerAirWave(0xa855f7, 0xfef08a, 0.08, 0.44);
@@ -2334,6 +2377,15 @@ export class PlayerCharacter {
     this.shadowSmokeGroup.visible = false;
     this.jumpFlipActive = false;
     this.jumpFlipProgress = 0;
+    this.jumpFlipApexFired = false;
+    this.jumpTakeoffElapsed = 1;
+    this.landingAbsorbProgress = 1;
+    this.landingAbsorbIntensity = 0;
+    this.landingDip = 0;
+    this.rollProgress = 0;
+    this.isDiveRoll = false;
+    this.rollTrailActive = false;
+    this.spinTrailArc.visible = false;
     this.launchBurstTimer = 0;
     this.powerSurgeTimer = 0;
     this.staggerTime = 0;
@@ -2350,14 +2402,49 @@ export class PlayerCharacter {
     this.triggerAirWave(0x34d399, 0xfcd34d, 0.04, 0.36);
   }
 
-  public triggerLandSquash(): void {
-    this.jumpAnticipationTimer = 0;
-    this.squashX = GAME_TUNING.animation.landSquashX;
-    this.squashY = GAME_TUNING.animation.landSquashY;
-    this.landingDip = 0.26;
+  public triggerLandSquash(impactSpeed = 16.5): void {
+    this.jumpTakeoffElapsed = 1;
+    // Start cushioned landing absorption curve scaled softly to landing impact speed
+    this.landingAbsorbProgress = 0;
+    this.landingAbsorbDuration = GAME_TUNING.animation.landingAbsorbDurationS;
+    this.landingAbsorbIntensity = THREE.MathUtils.clamp(impactSpeed / 17.5, 0.55, 1.25);
+    // Normalize hip pitch modulo 2*PI before ending flip so hips settle smoothly without unwinding 360°
+    if (this.jumpFlipActive) {
+      this.hips.rotation.x = wrapAngleNear(this.hips.rotation.x, -0.1);
+    }
     this.jumpFlipActive = false;
     this.jumpFlipProgress = 0;
+    this.jumpFlipApexFired = false;
     this.triggerAirWave(0xd6d1c4, 0xe5e0d5, 0.05, 0.26);
+  }
+
+  public triggerSlideSquash(isDiveRoll = false, duration: number = GAME_TUNING.physics.slideDuration): void {
+    this.jumpTakeoffElapsed = 1;
+    this.landingAbsorbProgress = 1;
+    this.landingAbsorbIntensity = 0;
+    this.squashX = isDiveRoll ? 1.24 : GAME_TUNING.animation.slideSquashX;
+    this.squashY = isDiveRoll ? 0.76 : GAME_TUNING.animation.slideSquashY;
+    this.landingDip = isDiveRoll ? 0.24 : 0.12;
+    if (this.jumpFlipActive) {
+      this.hips.rotation.x = wrapAngleNear(this.hips.rotation.x, -0.2);
+    }
+    this.jumpFlipActive = false;
+    this.jumpFlipProgress = 0;
+    this.jumpFlipApexFired = false;
+    this.rollProgress = 0;
+    this.rollDuration = Math.max(0.35, duration);
+    this.isDiveRoll = isDiveRoll;
+    this.rollTrailActive = true;
+    this.triggerAirWave(
+      isDiveRoll ? 0xf59e0b : 0xcbd5e1,
+      isDiveRoll ? 0xfef3c7 : 0xf8fafc,
+      0.06,
+      isDiveRoll ? 0.34 : 0.24
+    );
+  }
+
+  public pulseMultiplierBadge(): void {
+    this.multiplierPopScale = Math.max(this.multiplierPopScale, 1.24);
   }
 
   public triggerLaneCutVfx(direction: -1 | 1): void {
@@ -2395,6 +2482,8 @@ export class PlayerCharacter {
     playerY: number;
     floorY?: number;
     playerVy: number;
+    gravityUp?: number;
+    gravityDown?: number;
     lateralVelocity: number;
     hasShield: boolean;
     hasMagnet: boolean;
@@ -2407,6 +2496,7 @@ export class PlayerCharacter {
     activePowerHex?: number | null;
     isInvulnerable: boolean;
     onFootstep: () => void;
+    onFlipApex?: () => void;
   }): void {
     const {
       dt,
@@ -2418,6 +2508,8 @@ export class PlayerCharacter {
       playerY,
       floorY = 0,
       playerVy,
+      gravityUp,
+      gravityDown,
       lateralVelocity,
       hasFlight = false,
       jetpackThrust = hasFlight ? 1 : 0,
@@ -2425,21 +2517,91 @@ export class PlayerCharacter {
       hasHighJump = false,
       hasMultiplier = false,
       activePowerHex = null,
+      onFlipApex,
     } = params;
 
-    // Smooth exponential damping for jump anticipation->stretch, landing dip, and impulses
-    if (this.jumpAnticipationTimer > 0) {
-      this.jumpAnticipationTimer = Math.max(0, this.jumpAnticipationTimer - dt);
-      if (this.jumpAnticipationTimer <= 0) {
-        this.squashX = GAME_TUNING.animation.jumpStretchX;
-        this.squashY = GAME_TUNING.animation.jumpStretchY;
+    const heightAboveFloor = Math.max(0, playerY - floorY);
+    const effGravUp =
+      gravityUp ??
+      (hasHighJump
+        ? GAME_TUNING.physics.highJumpGravityUp
+        : GAME_TUNING.physics.gravityUp);
+    const effGravDown =
+      gravityDown ??
+      (hasHighJump
+        ? GAME_TUNING.physics.highJumpGravityDown
+        : GAME_TUNING.physics.gravityDown);
+
+    // Smooth FPS-independent squash/stretch for takeoff anticipation -> stretch AND cushioned landing absorption
+    let targetSquashX = 1;
+    let targetSquashY = 1;
+    if (this.jumpTakeoffElapsed < 0.26) {
+      this.jumpTakeoffElapsed = Math.min(0.26, this.jumpTakeoffElapsed + dt);
+      const antS = Math.max(0.03, GAME_TUNING.animation.jumpAnticipationS);
+      if (this.jumpTakeoffElapsed < antS) {
+        // Gentle anticipation squash peaking smoothly before spring launch
+        const u = Math.sin((this.jumpTakeoffElapsed / antS) * Math.PI);
+        targetSquashX = THREE.MathUtils.lerp(
+          1,
+          GAME_TUNING.animation.jumpAnticipationSquashX,
+          u * 0.72
+        );
+        targetSquashY = THREE.MathUtils.lerp(
+          1,
+          GAME_TUNING.animation.jumpAnticipationSquashY,
+          u * 0.72
+        );
+      } else {
+        // Smooth vertical stretch peaking just after takeoff and relaxing naturally
+        const v = THREE.MathUtils.clamp(
+          (this.jumpTakeoffElapsed - antS) / (0.26 - antS),
+          0,
+          1
+        );
+        const stretchEnv = Math.sin(v * Math.PI);
+        targetSquashX = THREE.MathUtils.lerp(
+          1,
+          GAME_TUNING.animation.jumpStretchX,
+          stretchEnv
+        );
+        targetSquashY = THREE.MathUtils.lerp(
+          1,
+          GAME_TUNING.animation.jumpStretchY,
+          stretchEnv
+        );
       }
-    } else {
-      const dampK = 1 - Math.exp(-12.5 * dt);
-      this.squashX += (1 - this.squashX) * dampK;
-      this.squashY += (1 - this.squashY) * dampK;
     }
-    this.landingDip += (0 - this.landingDip) * (1 - Math.exp(-10.5 * dt));
+
+    if (this.landingAbsorbProgress < 1) {
+      this.landingAbsorbProgress = Math.min(
+        1,
+        this.landingAbsorbProgress + dt / Math.max(0.12, this.landingAbsorbDuration)
+      );
+      const absorb =
+        evaluateLandingAbsorption(
+          this.landingAbsorbProgress,
+          GAME_TUNING.animation.landingAbsorbPeakFrac
+        ) * this.landingAbsorbIntensity;
+      this.landingDip = absorb * GAME_TUNING.animation.landingAbsorbDipM;
+      const squashAmt = Math.min(1.15, absorb);
+      targetSquashX = THREE.MathUtils.lerp(
+        targetSquashX,
+        GAME_TUNING.animation.landSquashX,
+        squashAmt * 0.85
+      );
+      targetSquashY = THREE.MathUtils.lerp(
+        targetSquashY,
+        GAME_TUNING.animation.landSquashY,
+        squashAmt * 0.85
+      );
+    } else {
+      this.landingDip += (0 - this.landingDip) * (1 - Math.exp(-12.0 * dt));
+    }
+
+    const squashDamp = 1 - Math.exp(-18.5 * dt);
+    this.squashX += (targetSquashX - this.squashX) * squashDamp;
+    this.squashY += (targetSquashY - this.squashY) * squashDamp;
+
     this.doubleJumpImpulse *= Math.exp(-5.6 * dt);
     this.laneCutPulse *= Math.exp(-7.5 * dt);
     this.sideBrushImpulse *= Math.exp(-9.5 * dt);
@@ -2451,25 +2613,80 @@ export class PlayerCharacter {
     }
     this.bodyPivot.scale.set(this.squashX, this.squashY, this.squashX);
 
-    // Advance occasional athletic mid-air front-tuck somersault flip (strictly visual)
+    // Advance 360° flip dynamically synced with remaining airtime so rotation completes smoothly BEFORE touchdown
     if (this.jumpFlipActive) {
-      if (
-        action !== 'jumping' &&
-        action !== 'falling'
-      ) {
+      if (action !== 'jumping' && action !== 'falling') {
+        this.hips.rotation.x = wrapAngleNear(this.hips.rotation.x, this.blendedPose.hipRotX);
         this.jumpFlipActive = false;
         this.jumpFlipProgress = 0;
+        this.jumpFlipApexFired = false;
       } else {
-        this.jumpFlipProgress += dt / this.jumpFlipDuration;
-        if (this.jumpFlipProgress >= 1) {
+        const remainingAir = computeRemainingAirtime(
+          heightAboveFloor,
+          playerVy,
+          effGravUp,
+          effGravDown
+        );
+        const flipStep = advanceSynchronizedFlip({
+          progress: this.jumpFlipProgress,
+          dt,
+          nominalDuration: this.jumpFlipDuration,
+          remainingAirtime: remainingAir,
+        });
+        this.jumpFlipProgress = flipStep.progress;
+        if (!this.jumpFlipApexFired && this.jumpFlipProgress >= 0.48) {
+          this.jumpFlipApexFired = true;
+          onFlipApex?.();
+        }
+        if (flipStep.completed) {
+          // Wrap hip pitch modulo 2*PI so transition into landing-prep has ZERO 360° backward unwind!
+          this.hips.rotation.x = wrapAngleNear(this.hips.rotation.x, this.blendedPose.hipRotX);
           this.jumpFlipActive = false;
           this.jumpFlipProgress = 0;
+          this.jumpFlipApexFired = false;
         }
       }
     }
 
+    // Advance PS1 Jackie Chan Stuntmaster forward somersault roll progress (0 -> 1 over rollDuration)
+    if (action === 'sliding' && !hasHoverboard) {
+      this.rollProgress = Math.min(1, this.rollProgress + dt / this.rollDuration);
+      this.rollTrailActive = this.rollProgress > 0.08 && this.rollProgress < 0.88;
+    } else {
+      if (this.rollProgress > 0.2) {
+        this.hips.rotation.x = wrapAngleNear(this.hips.rotation.x, this.blendedPose.hipRotX);
+      }
+      this.rollProgress = 0;
+      this.rollTrailActive = false;
+      this.isDiveRoll = false;
+    }
+
+    // Update curved whoosh / motion-blur trail arc during active flips or PS1 rolls
+    if (this.jumpFlipActive) {
+      const f = evaluateSmoothFlipProgress(this.jumpFlipProgress);
+      const env = Math.sin(f * Math.PI);
+      this.spinTrailArc.visible = env > 0.04;
+      this.spinTrailArc.position.set(0, GAME_TUNING.flips.centerOfMassY + 0.08, 0);
+      this.spinTrailArc.scale.setScalar(1.02 + env * 0.16);
+      this.spinTrailArc.rotation.x = -this.jumpFlipDirection * f * Math.PI * 2;
+      this.spinTrailMat.color.setHex(
+        hasHighJump ? 0xc084fc : this.jumpFlipDirection < 0 ? 0xfbbf24 : 0x38bdf8
+      );
+      this.spinTrailMat.opacity = env * 0.56;
+    } else if (this.rollTrailActive) {
+      const rT = THREE.MathUtils.clamp((this.rollProgress - 0.1) / 0.76, 0, 1);
+      const env = Math.sin(rT * Math.PI);
+      this.spinTrailArc.visible = env > 0.04;
+      this.spinTrailArc.position.set(0, GAME_TUNING.roll.comHeightY, 0);
+      this.spinTrailArc.scale.setScalar(0.84 + env * 0.12);
+      this.spinTrailArc.rotation.x = -rT * Math.PI * 2.1;
+      this.spinTrailMat.color.setHex(this.isDiveRoll ? 0xfde68a : 0xf1f5f9);
+      this.spinTrailMat.opacity = env * (this.isDiveRoll ? 0.58 : 0.44);
+    } else if (this.spinTrailArc.visible) {
+      this.spinTrailArc.visible = false;
+    }
+
     // Grounded contact shadow disc tracks active floorY and shrinks/fades smoothly with jump height
-    const heightAboveFloor = Math.max(0, playerY - floorY);
     this.contactShadow.position.y = Math.max(0.025, -heightAboveFloor / 1.02 + 0.025);
     const heightScale = Math.max(0.24, Math.exp(-heightAboveFloor * 0.28));
     const heightOpacity = Math.max(0.08, 0.62 * Math.exp(-heightAboveFloor * 0.36));
@@ -2494,7 +2711,7 @@ export class PlayerCharacter {
       }
     }
 
-    // Subtle high-speed motion trail / slipstream afterimage (ONLY appears at high speed or during active superpowers)
+    // Subtle high-speed motion trail behind player above 25 m/s (or during active superpowers)
     const isActiveMotion =
       action !== 'idle' && action !== 'gameover' && action !== 'collision';
     const speedNorm = THREE.MathUtils.clamp(
@@ -2504,15 +2721,14 @@ export class PlayerCharacter {
     );
     const surgeNorm = this.powerSurgeTimer / 0.72;
     const hasAnyPower = activePowerHex !== null;
-    const highSpeedTrail =
-      speedNorm >= GAME_TUNING.animation.highSpeedTrailMinRatio
-        ? ((speedNorm - GAME_TUNING.animation.highSpeedTrailMinRatio) /
-            (1 - GAME_TUNING.animation.highSpeedTrailMinRatio)) *
-          0.52
+    const minTrailSpeed = GAME_TUNING.animation.motionTrailMinSpeed; // 25 m/s
+    const speedAbove25 =
+      speed >= minTrailSpeed
+        ? THREE.MathUtils.clamp((speed - minTrailSpeed) / 5.5, 0, 1) * 0.58
         : 0;
     const streakIntensity = isActiveMotion
       ? THREE.MathUtils.clamp(
-          highSpeedTrail +
+          speedAbove25 +
             surgeNorm * 0.42 +
             (hasFlight ? 0.38 : 0) +
             (hasHoverboard ? 0.28 : 0) +
@@ -2859,8 +3075,16 @@ export class PlayerCharacter {
     const targetPivotX = hoverActive ? hoverStance.boardPivotX : 0;
     const targetPivotY = hoverActive ? hoverStance.boardHoverBobY : 0;
     const targetPitch = hoverActive ? hoverStance.boardOlliePitch : 0;
-    const maxRunBank = GAME_TUNING.animation.laneLeanMaxRad; // ~15 deg (0.26 rad)
+    const maxRunBank = GAME_TUNING.animation.laneLeanMaxRad; // ~20 deg (0.35 rad)
     const maxRunYaw = GAME_TUNING.animation.laneYawMaxRad;
+    // Dynamic 15-20 degree body tilt toward lane-change movement direction
+    const laneLeanScale = hasFlight ? 0.038 : 0.034;
+    const rawLaneBank = -lateralVelocity * laneLeanScale;
+    const minLean = GAME_TUNING.animation.laneLeanMinRad;
+    const boostedBank =
+      Math.abs(lateralVelocity) > 4.2
+        ? Math.sign(rawLaneBank) * Math.max(Math.abs(rawLaneBank), minLean)
+        : rawLaneBank;
     const targetBank = hoverActive
       ? THREE.MathUtils.clamp(
           hoverStance.boardCarveRoll + this.sideBrushImpulse * 0.18,
@@ -2868,9 +3092,9 @@ export class PlayerCharacter {
           0.38
         )
       : THREE.MathUtils.clamp(
-          -lateralVelocity * (hasFlight ? 0.036 : 0.024) + this.sideBrushImpulse * 0.18,
-          hasFlight ? -0.36 : -maxRunBank,
-          hasFlight ? 0.36 : maxRunBank
+          boostedBank + this.sideBrushImpulse * 0.18,
+          hasFlight ? -0.38 : -maxRunBank,
+          hasFlight ? 0.38 : maxRunBank
         );
     const targetYaw = hoverActive
       ? THREE.MathUtils.clamp(
@@ -2879,11 +3103,11 @@ export class PlayerCharacter {
           0.26
         )
       : THREE.MathUtils.clamp(
-          -lateralVelocity * 0.016 + this.sideBrushImpulse * 0.12,
+          -lateralVelocity * 0.018 + this.sideBrushImpulse * 0.12,
           -maxRunYaw,
           maxRunYaw
         );
-    const pivotLerp = 1 - Math.exp(-16 * dt);
+    const pivotLerp = 1 - Math.exp(-17 * dt);
     this.bodyPivot.position.x +=
       (targetPivotX - this.bodyPivot.position.x) * pivotLerp;
     this.bodyPivot.position.y +=
@@ -2917,13 +3141,18 @@ export class PlayerCharacter {
         : isDoubleJumping
         ? 'double_jump'
         : 'jump';
-      blendRate = isDoubleJumping ? 16.0 : 14.0;
+      blendRate = isDoubleJumping
+        ? 15.0
+        : GAME_TUNING.animation.jumpBlendInRate;
     } else if (hasHoverboard || action === 'hoverboard') {
       targetState = 'hoverboard';
-      blendRate = 13.0;
+      blendRate = 12.5;
     } else {
       targetState = 'run';
-      blendRate = 12.0;
+      blendRate =
+        action === 'landing' || this.landingAbsorbProgress < 0.85
+          ? GAME_TUNING.animation.landingBlendOutRate
+          : 12.0;
     }
 
     this.animWeights = stepAnimationWeights(
@@ -2972,49 +3201,56 @@ export class PlayerCharacter {
         this.staggerTime > 0 ? Math.sin(elapsed * 26) * 0.12 : 0;
       // Subtle natural look-ahead when cutting lanes
       const laneLookYaw = THREE.MathUtils.clamp(-lateralVelocity * 0.022, -0.18, 0.18);
+      // Smooth cushioned landing absorption subtly bends hips, knees, ankles, torso, and steadies arms
+      const absorbDip = this.landingDip;
+      const absorbNorm = THREE.MathUtils.clamp(
+        absorbDip / Math.max(0.05, GAME_TUNING.animation.landingAbsorbDipM),
+        0,
+        1.25
+      );
 
       const pr = this.poseRun;
       pr.hipX = gait.hipX;
-      pr.hipY = gait.hipY - this.landingDip;
-      pr.hipRotX = gait.hipRotX;
-      pr.hipRotY = gait.hipRotY;
-      pr.hipRotZ = gait.hipRotZ;
-      pr.torsoRotX = gait.lumbarRotX - this.landingDip * 0.2;
-      pr.torsoRotY = gait.lumbarRotY + this.sideBrushImpulse * 0.1;
+      pr.hipY = gait.hipY - absorbDip;
+      pr.hipRotX = gait.hipRotX - absorbNorm * 0.09;
+      pr.hipRotY = gait.hipRotY * (1 - absorbNorm * 0.35);
+      pr.hipRotZ = gait.hipRotZ * (1 - absorbNorm * 0.35);
+      pr.torsoRotX = gait.lumbarRotX - absorbNorm * 0.12;
+      pr.torsoRotY = gait.lumbarRotY * (1 - absorbNorm * 0.3) + this.sideBrushImpulse * 0.1;
       pr.torsoRotZ = gait.lumbarRotZ;
-      pr.chestRotX = gait.chestRotX - this.landingDip * 0.22;
+      pr.chestRotX = gait.chestRotX - absorbNorm * 0.13;
       pr.chestRotY =
-        gait.chestRotY + staggerTilt + this.sideBrushImpulse * 0.18;
+        gait.chestRotY * (1 - absorbNorm * 0.3) + staggerTilt + this.sideBrushImpulse * 0.18;
       pr.chestRotZ = gait.chestRotZ;
-      pr.headRotX = gait.headRotX;
+      pr.headRotX = gait.headRotX + absorbNorm * 0.24;
       pr.headRotY = gait.headRotY + laneLookYaw;
 
-      pr.lHipX = gait.leftLeg.hipX;
+      pr.lHipX = gait.leftLeg.hipX + absorbNorm * 0.24;
       pr.lHipY = 0;
       pr.lHipZ = gait.leftLeg.hipZ;
-      pr.lKneeX = gait.leftLeg.kneeX - this.landingDip * 1.35;
-      pr.lAnkleX = gait.leftLeg.ankleX;
+      pr.lKneeX = gait.leftLeg.kneeX - absorbNorm * 0.42;
+      pr.lAnkleX = gait.leftLeg.ankleX + absorbNorm * 0.18;
 
-      pr.rHipX = gait.rightLeg.hipX;
+      pr.rHipX = gait.rightLeg.hipX + absorbNorm * 0.24;
       pr.rHipY = 0;
       pr.rHipZ = gait.rightLeg.hipZ;
-      pr.rKneeX = gait.rightLeg.kneeX - this.landingDip * 1.35;
-      pr.rAnkleX = gait.rightLeg.ankleX;
+      pr.rKneeX = gait.rightLeg.kneeX - absorbNorm * 0.42;
+      pr.rAnkleX = gait.rightLeg.ankleX + absorbNorm * 0.18;
 
       pr.lShPosY = gait.leftArm.shPosY;
       pr.lShPosZ = gait.leftArm.shPosZ;
-      pr.lShX = gait.leftArm.shX;
+      pr.lShX = gait.leftArm.shX - absorbNorm * 0.14;
       pr.lShY = gait.leftArm.shY;
-      pr.lShZ = gait.leftArm.shZ;
-      pr.lElbX = gait.leftArm.elbX;
+      pr.lShZ = gait.leftArm.shZ - absorbNorm * 0.12;
+      pr.lElbX = gait.leftArm.elbX + absorbNorm * 0.18;
       pr.lElbZ = gait.leftArm.elbZ;
 
       pr.rShPosY = gait.rightArm.shPosY;
       pr.rShPosZ = gait.rightArm.shPosZ;
-      pr.rShX = gait.rightArm.shX;
+      pr.rShX = gait.rightArm.shX - absorbNorm * 0.14;
       pr.rShY = gait.rightArm.shY;
-      pr.rShZ = gait.rightArm.shZ;
-      pr.rElbX = gait.rightArm.elbX;
+      pr.rShZ = gait.rightArm.shZ + absorbNorm * 0.12;
+      pr.rElbX = gait.rightArm.elbX + absorbNorm * 0.18;
       pr.rElbZ = gait.rightArm.elbZ;
     }
 
@@ -3063,101 +3299,175 @@ export class PlayerCharacter {
     }
 
     if (wSlide > 0.001) {
-      // Iconic Pepsiman feet-first baseball power slide (low reclined torso, front leg straight, rear leg tucked)
+      // Stylish PS1 Jackie Chan Stuntmaster forward somersault roll:
+      // Phase 1 (0..0.14): ease-in forward dive tuck
+      // Phase 2 (0.14..0.84): full 360° forward tumble around curled body COM (y >= 0.50, zero ground clipping!)
+      // Phase 3 (0.84..1.00): energetic spring-up recovery hop back into sprint stride
+      const r = THREE.MathUtils.clamp(this.rollProgress, 0, 1);
+      const diveT = THREE.MathUtils.clamp(r / 0.14, 0, 1);
+      const diveEase = diveT * diveT * (3 - 2 * diveT);
+      const spinRaw = THREE.MathUtils.clamp((r - 0.14) / 0.7, 0, 1);
+      const spinEase =
+        spinRaw < 0.5
+          ? 2 * spinRaw * spinRaw
+          : 1 - Math.pow(-2 * spinRaw + 2, 2) / 2;
+      const exitT = THREE.MathUtils.clamp((r - 0.84) / 0.16, 0, 1);
+      const exitEase = 1 - Math.pow(1 - exitT, 2);
+      const tuckAmount =
+        r < 0.14 ? diveEase : r <= 0.84 ? 1 : Math.max(0, 1 - exitEase);
+      const rollHop =
+        r > 0.84
+          ? Math.sin(exitT * Math.PI) * GAME_TUNING.roll.exitHopHeight
+          : 0;
+      const comY = GAME_TUNING.roll.comHeightY; // 0.50m keeps curled body strictly above ground
+
       const ps = this.poseSlide;
       ps.hipX = 0;
-      ps.hipY = 0.24;
-      ps.hipRotX = 0.72;
-      ps.hipRotY = -0.24;
-      ps.hipRotZ = 0.06;
-      ps.torsoRotX = 0.16;
-      ps.torsoRotY = 0.08;
-      ps.torsoRotZ = -0.02;
-      ps.chestRotX = 0.18;
-      ps.chestRotY = 0.1;
-      ps.chestRotZ = -0.03;
-      ps.headRotX = -0.82;
-      ps.headRotY = 0.06;
-      ps.lHipX = 0.68;
+      ps.hipY =
+        r < 0.14
+          ? THREE.MathUtils.lerp(0.86, comY, diveEase)
+          : r <= 0.84
+          ? comY + Math.sin(spinEase * Math.PI) * 0.06
+          : THREE.MathUtils.lerp(comY, 0.94, exitEase) + rollHop;
+
+      // Full 360° forward somersault pitch applied smoothly around hips COM
+      const baseDivePitch = -0.34 * tuckAmount;
+      ps.hipRotX = baseDivePitch - spinEase * Math.PI * 2;
+      ps.hipRotY = 0;
+      ps.hipRotZ = 0.05 * Math.sin(spinEase * Math.PI);
+
+      // Curled spine & chin tucked neatly during tumble, snapping upright on exit
+      ps.torsoRotX = -0.52 * tuckAmount;
+      ps.torsoRotY = 0;
+      ps.torsoRotZ = 0;
+      ps.chestRotX = -0.58 * tuckAmount;
+      ps.chestRotY = 0;
+      ps.chestRotZ = 0;
+      ps.headRotX = -0.45 * tuckAmount + 0.14 * (1 - tuckAmount);
+      ps.headRotY = 0;
+
+      // Tightly tucked knees & shins during roll, springing open on energetic exit
+      ps.lHipX = THREE.MathUtils.lerp(0.45, 1.62, tuckAmount);
       ps.lHipY = 0;
-      ps.lHipZ = -0.06;
-      ps.lKneeX = -0.08;
-      ps.lAnkleX = 0.24;
-      ps.rHipX = 0.8;
-      ps.rHipY = 0.95;
-      ps.rHipZ = 0.38;
-      ps.rKneeX = -1.35;
-      ps.rAnkleX = -0.2;
+      ps.lHipZ = -0.08 * tuckAmount;
+      ps.lKneeX = THREE.MathUtils.lerp(-0.42, -2.14, tuckAmount);
+      ps.lAnkleX = -0.22 * tuckAmount;
+
+      ps.rHipX = THREE.MathUtils.lerp(-0.18, 1.54, tuckAmount);
+      ps.rHipY = 0;
+      ps.rHipZ = 0.08 * tuckAmount;
+      ps.rKneeX = THREE.MathUtils.lerp(-0.36, -2.08, tuckAmount);
+      ps.rAnkleX = -0.2 * tuckAmount;
+
+      // Arms tucked tightly around knees/shins during tumble, swinging back into stride on exit
       ps.lShPosY = 0.232;
-      ps.lShPosZ = 0;
-      ps.lShX = -0.45;
-      ps.lShY = 0.08;
-      ps.lShZ = -0.68;
-      ps.lElbX = 0.52;
-      ps.lElbZ = 0;
+      ps.lShPosZ = -0.02 * tuckAmount;
+      ps.lShX = THREE.MathUtils.lerp(0.48, 1.24, tuckAmount);
+      ps.lShY = -0.22 * tuckAmount;
+      ps.lShZ = THREE.MathUtils.lerp(-0.24, -0.18, tuckAmount);
+      ps.lElbX = THREE.MathUtils.lerp(1.1, 1.72, tuckAmount);
+      ps.lElbZ = 0.22 * tuckAmount;
+
       ps.rShPosY = 0.232;
-      ps.rShPosZ = 0;
-      ps.rShX = 0.38;
-      ps.rShY = -0.1;
-      ps.rShZ = 0.62;
-      ps.rElbX = 0.56;
-      ps.rElbZ = 0;
+      ps.rShPosZ = -0.02 * tuckAmount;
+      ps.rShX = THREE.MathUtils.lerp(-0.28, 1.24, tuckAmount);
+      ps.rShY = 0.22 * tuckAmount;
+      ps.rShZ = THREE.MathUtils.lerp(0.24, 0.18, tuckAmount);
+      ps.rElbX = THREE.MathUtils.lerp(1.05, 1.72, tuckAmount);
+      ps.rElbZ = -0.22 * tuckAmount;
     }
 
     if (wJump > 0.001) {
-      // Realistic Athletic Human Jump (per user's exact biomechanics description):
-      // - Powerful single-foot push-off extending knee & ankle upward and forward
-      // - Mid-air: torso rises slightly upright, arms lift slightly up & outward for balance,
-      //   knees flex lightly toward body ready for landing — ZERO acrobatic body rotation/flip!
-      // - Descent: both legs extend smoothly ready for forefoot/two-foot shock-absorbing landing
-      const airBlend = THREE.MathUtils.clamp(playerVy / 12, -1, 1);
-      const isTakeoff = playerVy > 4.5;
-      const isLandingPrep = playerVy < -4.2;
+      // Fluid, continuous jump body language — zero abrupt boolean switches!
+      // Smoothly blends Takeoff Drive (ascent) -> Compact Apex Tuck (apex) -> Landing Prep (descent)
+      // plus silky C2 flip tuck envelope that enters cleanly and opens upright before touchdown.
+      const refVy = hasHighJump ? 15.5 : 11.5;
+      const phases = evaluateJumpPosePhases(playerVy, refVy);
+      const airBlend = THREE.MathUtils.clamp(playerVy / refVy, -1, 1);
+      const smoothFlipT = this.jumpFlipActive
+        ? evaluateSmoothFlipProgress(this.jumpFlipProgress)
+        : 0;
+      const flipTuck = this.jumpFlipActive
+        ? Math.pow(Math.sin(smoothFlipT * Math.PI), 0.85)
+        : 0;
+
       const pj = this.poseJump;
       pj.hipX = 0;
-      pj.hipY = 1.0 + Math.max(0, airBlend) * 0.04;
-      // Torso rises slightly upright in mid-air, leans slightly forward preparing for landing
-      pj.hipRotX = isLandingPrep ? -0.14 : -0.07 + airBlend * 0.04;
-      pj.hipRotY = 0.04 * airBlend;
+      pj.hipY = 0.98 + phases.ascent * 0.05 + phases.apex * 0.04;
+      // Smooth slight forward lean transitioning naturally from takeoff into landing prep
+      pj.hipRotX =
+        (-0.09 * phases.ascent - 0.13 * phases.apex - 0.17 * phases.descent) -
+        flipTuck * 0.22;
+      pj.hipRotY = 0.04 * airBlend * (1 - flipTuck);
       pj.hipRotZ = 0;
-      pj.torsoRotX = isLandingPrep ? -0.1 : -0.05;
-      pj.torsoRotY = -0.02 * airBlend;
+      pj.torsoRotX =
+        (-0.06 * phases.ascent - 0.1 * phases.apex - 0.11 * phases.descent) -
+        flipTuck * 0.34;
+      pj.torsoRotY = -0.02 * airBlend * (1 - flipTuck);
       pj.torsoRotZ = 0;
-      pj.chestRotX = isLandingPrep ? -0.1 : -0.06;
-      pj.chestRotY = -0.02 * airBlend;
+      pj.chestRotX =
+        (-0.07 * phases.ascent - 0.11 * phases.apex - 0.11 * phases.descent) -
+        flipTuck * 0.36;
+      pj.chestRotY = -0.02 * airBlend * (1 - flipTuck);
       pj.chestRotZ = 0;
-      pj.headRotX = 0.14;
-      pj.headRotY = THREE.MathUtils.clamp(-lateralVelocity * 0.018, -0.14, 0.14);
+      pj.headRotX =
+        (0.18 * phases.ascent + 0.24 * phases.apex + 0.28 * phases.descent) -
+        flipTuck * 0.4;
+      pj.headRotY =
+        THREE.MathUtils.clamp(-lateralVelocity * 0.018, -0.14, 0.14) * (1 - flipTuck);
 
-      // Lead leg drives up on takeoff, both knees tuck lightly mid-air, then ready together for landing
-      pj.lHipX = isTakeoff ? 0.78 : isLandingPrep ? 0.32 : 0.56;
+      // Continuous leg kinematics across Ascent -> Apex -> Descent
+      const baseLHip =
+        0.84 * phases.ascent + 0.94 * phases.apex + 0.32 * phases.descent;
+      const baseLKnee =
+        -0.82 * phases.ascent - 1.28 * phases.apex - 0.34 * phases.descent;
+      const baseLAnkle =
+        0.16 * phases.ascent - 0.12 * phases.apex + 0.12 * phases.descent;
+
+      const baseRHip =
+        -0.28 * phases.ascent + 0.82 * phases.apex + 0.26 * phases.descent;
+      const baseRKnee =
+        -0.24 * phases.ascent - 1.18 * phases.apex - 0.3 * phases.descent;
+      const baseRAnkle =
+        -0.38 * phases.ascent - 0.14 * phases.apex + 0.1 * phases.descent;
+
+      pj.lHipX = THREE.MathUtils.lerp(baseLHip, 1.46, flipTuck);
       pj.lHipY = 0;
-      pj.lHipZ = -0.03;
-      pj.lKneeX = isTakeoff ? -0.78 : isLandingPrep ? -0.34 : -0.68;
-      pj.lAnkleX = isTakeoff ? 0.16 : isLandingPrep ? 0.1 : 0.08;
+      pj.lHipZ = -0.04;
+      pj.lKneeX = THREE.MathUtils.lerp(baseLKnee, -1.94, flipTuck);
+      pj.lAnkleX = THREE.MathUtils.lerp(baseLAnkle, -0.18, flipTuck);
 
-      pj.rHipX = isTakeoff ? -0.34 : isLandingPrep ? 0.28 : 0.42;
+      pj.rHipX = THREE.MathUtils.lerp(baseRHip, 1.4, flipTuck);
       pj.rHipY = 0;
-      pj.rHipZ = 0.03;
-      pj.rKneeX = isTakeoff ? -0.22 : isLandingPrep ? -0.3 : -0.58;
-      pj.rAnkleX = isTakeoff ? -0.44 : isLandingPrep ? 0.08 : 0.04;
+      pj.rHipZ = 0.04;
+      pj.rKneeX = THREE.MathUtils.lerp(baseRKnee, -1.9, flipTuck);
+      pj.rAnkleX = THREE.MathUtils.lerp(baseRAnkle, -0.18, flipTuck);
 
-      // Arms lift slightly upward and outward for clean mid-air balance
+      // Continuous arm kinematics: lift smoothly on takeoff, gather cleanly near apex/flip, lower for landing balance
+      const baseLShX =
+        1.14 * phases.ascent + 0.52 * phases.apex - 0.34 * phases.descent;
+      const baseRShX =
+        0.86 * phases.ascent + 0.44 * phases.apex - 0.38 * phases.descent;
+      const baseShZ =
+        0.31 * phases.ascent + 0.36 * phases.apex + 0.43 * phases.descent;
+      const baseElb =
+        0.96 * phases.ascent + 1.15 * phases.apex + 0.72 * phases.descent;
+
       pj.lShPosY = 0.244;
       pj.lShPosZ = -0.015;
-      pj.lShX = isTakeoff ? 0.65 : isLandingPrep ? 0.28 : 0.46;
-      pj.lShY = -0.1;
-      pj.lShZ = -0.34;
-      pj.lElbX = 1.05;
-      pj.lElbZ = 0;
+      pj.lShX = THREE.MathUtils.lerp(baseLShX, 1.14, flipTuck);
+      pj.lShY = -0.12;
+      pj.lShZ = THREE.MathUtils.lerp(-baseShZ, -0.18, flipTuck);
+      pj.lElbX = THREE.MathUtils.lerp(baseElb, 1.66, flipTuck);
+      pj.lElbZ = 0.14 * flipTuck;
 
       pj.rShPosY = 0.242;
       pj.rShPosZ = -0.01;
-      pj.rShX = isTakeoff ? 0.22 : isLandingPrep ? 0.24 : 0.42;
-      pj.rShY = 0.1;
-      pj.rShZ = 0.34;
-      pj.rElbX = 1.02;
-      pj.rElbZ = 0;
+      pj.rShX = THREE.MathUtils.lerp(baseRShX, 1.14, flipTuck);
+      pj.rShY = 0.12;
+      pj.rShZ = THREE.MathUtils.lerp(baseShZ, 0.18, flipTuck);
+      pj.rElbX = THREE.MathUtils.lerp(baseElb - 0.03, 1.66, flipTuck);
+      pj.rElbZ = -0.14 * flipTuck;
     }
 
     if (wDoubleJump > 0.001) {
@@ -3523,17 +3833,27 @@ export class PlayerCharacter {
       accumulatePose(this.blendedPose, this.poseGameOver, wGameOver);
     }
 
-    // 5. Apply blended pose with light high-frequency inertia smoothing (zero snapping)
+    // 5. Apply blended pose with light FPS-independent exponential inertia smoothing (zero snapping)
     const p = this.blendedPose;
-    const jointLerp = 1 - Math.exp(-26 * dt);
+    const jointLerp = 1 - Math.exp(-24 * dt);
     this.hips.position.x += (p.hipX - this.hips.position.x) * jointLerp;
-    this.hips.position.y += (p.hipY - this.hips.position.y) * jointLerp;
     if (this.jumpFlipActive) {
-      const f = this.jumpFlipProgress;
-      const smoothFlip = f < 0.5 ? 2 * f * f : 1 - Math.pow(-2 * f + 2, 2) / 2;
-      this.hips.rotation.x = p.hipRotX - smoothFlip * Math.PI * 2;
+      // Smooth C2 360° flip around body center of mass (never feet) synced to airtime
+      const smoothFlip = evaluateSmoothFlipProgress(this.jumpFlipProgress);
+      const comY =
+        Math.max(GAME_TUNING.flips.centerOfMassY, p.hipY) +
+        Math.sin(smoothFlip * Math.PI) * 0.12;
+      this.hips.position.y += (comY - this.hips.position.y) * jointLerp;
+      this.hips.rotation.x = p.hipRotX - this.jumpFlipDirection * smoothFlip * Math.PI * 2;
+    } else if (wSlide > 0.45 && !hasHoverboard) {
+      // Apply direct 360° forward tumble rotation during PS1 roll without Euler lerp wrapping lag
+      this.hips.position.y += (p.hipY - this.hips.position.y) * jointLerp;
+      this.hips.rotation.x = p.hipRotX;
     } else {
-      this.hips.rotation.x += (p.hipRotX - this.hips.rotation.x) * jointLerp;
+      this.hips.position.y += (p.hipY - this.hips.position.y) * jointLerp;
+      // Shortest angular path guarantees zero backward 360° unwind after flips or rolls!
+      this.hips.rotation.x +=
+        shortestAngleDelta(this.hips.rotation.x, p.hipRotX) * jointLerp;
     }
     this.hips.rotation.y += (p.hipRotY - this.hips.rotation.y) * jointLerp;
     this.hips.rotation.z += (p.hipRotZ - this.hips.rotation.z) * jointLerp;
@@ -3604,313 +3924,262 @@ export class PlayerCharacter {
 }
 
 /**
- * Living Ground Shadow Chaser «الغفلة» (Heedlessness):
- * A haunting, organic dark ink-smoke shadow hugging the road surface strictly BEHIND
- * the runner, with the Arabic word «الغفلة» artistically integrated into the shadow body.
- * Features undulating mist layers and creeping forward tendrils that advance on stumble
- * and recede cleanly after 3 consecutive positive moral choices — zero obstruction of
- * the road or obstacles ahead!
+ * Redesigned 3D Stalking Shadow Chaser «الغفلة» (Heedlessness):
+ * A dramatic, dark cloaked shadow entity sprinting behind the runner near the bottom
+ * of the viewport (Subway Surfers pursuit style — ZERO flat spiky text circle under feet!).
+ * - Visible at the start of every run before smoothly receding off-screen behind.
+ * - Surges menacingly close behind the runner on a side-swipe stumble for several seconds.
+ * - Climbs bus ramps and rooftops with the runner and uses a clean circular Blob Shadow.
  */
 export class ChaserCharacter {
   public readonly root = new THREE.Group();
-  private readonly shadowCanvas: HTMLCanvasElement;
-  private readonly wordTexture: THREE.CanvasTexture;
-  private readonly veilTexture: THREE.CanvasTexture;
-  private readonly tendrilTexture: THREE.CanvasTexture;
-
-  private readonly veilMat: THREE.MeshBasicMaterial;
-  private readonly wordMat: THREE.MeshBasicMaterial;
-  private readonly tendrilMat: THREE.MeshBasicMaterial;
-
-  private readonly veilMesh: THREE.Mesh;
-  private readonly wordMesh: THREE.Mesh;
-  private readonly tendrils: {
-    mesh: THREE.Mesh;
+  private readonly bodyGroup = new THREE.Group();
+  private readonly headGroup = new THREE.Group();
+  private readonly leftArm = new THREE.Group();
+  private readonly rightArm = new THREE.Group();
+  private readonly cloakTailGroup = new THREE.Group();
+  private readonly wisps: {
+    sprite: THREE.Sprite;
+    mat: THREE.SpriteMaterial;
     baseX: number;
+    baseY: number;
     baseZ: number;
-    baseYaw: number;
-    baseLen: number;
     phase: number;
   }[] = [];
 
+  private readonly wispTex: THREE.CanvasTexture;
+  private readonly blobShadowTex: THREE.CanvasTexture;
+  private readonly cloakMat: THREE.MeshStandardMaterial;
+  private readonly innerCowlMat: THREE.MeshStandardMaterial;
+  private readonly rimTrimMat: THREE.MeshStandardMaterial;
+  private readonly eyeMat: THREE.MeshStandardMaterial;
+  private readonly blobShadowMat: THREE.MeshBasicMaterial;
+  private readonly blobShadowMesh: THREE.Mesh;
   private readonly geometries: THREE.BufferGeometry[] = [];
+
   private visibilityAlpha = 0;
-  private disposed = false;
+  private sprintPhase = 0;
 
   constructor() {
-    this.shadowCanvas = document.createElement('canvas');
-    this.shadowCanvas.width = 512;
-    this.shadowCanvas.height = 512;
-    this.paintGhaflahShadowCanvas();
+    this.wispTex = this.createSoftSmokeTexture();
+    this.blobShadowTex = this.createBlobShadowTexture();
 
-    this.wordTexture = new THREE.CanvasTexture(this.shadowCanvas);
-    this.wordTexture.colorSpace = THREE.SRGBColorSpace;
-    this.wordTexture.anisotropy = 4;
+    this.cloakMat = new THREE.MeshStandardMaterial({
+      color: 0x0d0a18,
+      emissive: 0x1a0b2e,
+      emissiveIntensity: 0.35,
+      roughness: 0.86,
+      metalness: 0.08,
+      transparent: true,
+      opacity: 0,
+    });
 
-    this.veilTexture = this.createShadowVeilTexture();
-    this.tendrilTexture = this.createTendrilTexture();
+    this.innerCowlMat = new THREE.MeshStandardMaterial({
+      color: 0x05030a,
+      roughness: 0.95,
+      metalness: 0.02,
+      transparent: true,
+      opacity: 0,
+    });
 
-    // Redraw once Google Fonts ('Cairo') finishes loading so Arabic calligraphy renders at peak fidelity
-    if (typeof document !== 'undefined' && document.fonts?.ready) {
-      document.fonts.ready.then(() => {
-        if (!this.disposed) {
-          this.paintGhaflahShadowCanvas();
-          this.wordTexture.needsUpdate = true;
-        }
-      });
-    }
+    this.rimTrimMat = new THREE.MeshStandardMaterial({
+      color: 0x4c1d95,
+      emissive: 0x6d28d9,
+      emissiveIntensity: 0.55,
+      roughness: 0.45,
+      metalness: 0.2,
+      transparent: true,
+      opacity: 0,
+    });
 
-    this.veilMat = new THREE.MeshBasicMaterial({
-      map: this.veilTexture,
+    this.eyeMat = new THREE.MeshStandardMaterial({
+      color: 0xfb7185,
+      emissive: 0xf43f5e,
+      emissiveIntensity: 2.1,
+      roughness: 0.2,
+      metalness: 0.1,
+      transparent: true,
+      opacity: 0,
+    });
+
+    this.blobShadowMat = new THREE.MeshBasicMaterial({
+      map: this.blobShadowTex,
       transparent: true,
       opacity: 0,
       depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
     });
 
-    this.wordMat = new THREE.MeshBasicMaterial({
-      map: this.wordTexture,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -3,
-      polygonOffsetUnits: -3,
+    // Clean circular Blob Shadow grounded under the chaser (zero shadow-map overhead)
+    const shadowGeo = new THREE.CircleGeometry(0.74, 20);
+    shadowGeo.rotateX(-Math.PI / 2);
+    this.geometries.push(shadowGeo);
+    this.blobShadowMesh = new THREE.Mesh(shadowGeo, this.blobShadowMat);
+    this.blobShadowMesh.position.set(0, 0.018, 0);
+    this.root.add(this.blobShadowMesh);
+
+    // Main stalking 3D silhouette facing forward (-Z toward the runner)
+    this.bodyGroup.position.set(0, 0.14, 0);
+    this.root.add(this.bodyGroup);
+
+    // 1. Primary sculpted dark cloak torso (sleek athletic runner silhouette)
+    const torsoGeo = new THREE.CylinderGeometry(0.22, 0.34, 0.72, 12);
+    this.geometries.push(torsoGeo);
+    const torso = new THREE.Mesh(torsoGeo, this.cloakMat);
+    torso.position.set(0, 0.84, 0);
+    this.bodyGroup.add(torso);
+
+    // 2. Sculpted rounded shoulders (sleek, never boxy)
+    const mantleGeo = new THREE.SphereGeometry(0.28, 12, 10);
+    this.geometries.push(mantleGeo);
+    const mantle = new THREE.Mesh(mantleGeo, this.cloakMat);
+    mantle.position.set(0, 1.14, 0.01);
+    mantle.scale.set(1.22, 0.62, 0.78);
+    this.bodyGroup.add(mantle);
+
+    // 3. Subtle glowing violet-crimson collar rim separating shoulders from hood
+    const collarGeo = new THREE.TorusGeometry(0.19, 0.026, 8, 18);
+    collarGeo.rotateX(Math.PI / 2);
+    this.geometries.push(collarGeo);
+    const collar = new THREE.Mesh(collarGeo, this.rimTrimMat);
+    collar.position.set(0, 1.24, -0.02);
+    this.bodyGroup.add(collar);
+
+    // 4. Lower billowing shadow cloak & striding legs (sprinting cleanly behind the runner)
+    this.cloakTailGroup.position.set(0, 0.48, 0.04);
+    const tailCenterGeo = new THREE.ConeGeometry(0.32, 0.52, 10);
+    this.geometries.push(tailCenterGeo);
+    const tailCenter = new THREE.Mesh(tailCenterGeo, this.cloakMat);
+    tailCenter.rotation.x = Math.PI + 0.28;
+    tailCenter.position.set(0, -0.08, 0.12);
+    this.cloakTailGroup.add(tailCenter);
+
+    const legGeo = new THREE.CylinderGeometry(0.068, 0.048, 0.54, 8);
+    this.geometries.push(legGeo);
+    [-0.14, 0.14].forEach((lx) => {
+      const leg = new THREE.Mesh(legGeo, this.innerCowlMat);
+      leg.position.set(lx, -0.22, lx < 0 ? -0.06 : 0.08);
+      leg.rotation.x = lx < 0 ? 0.35 : -0.35;
+      this.cloakTailGroup.add(leg);
     });
+    this.bodyGroup.add(this.cloakTailGroup);
 
-    this.tendrilMat = new THREE.MeshBasicMaterial({
-      map: this.tendrilTexture,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+    // 5. Hooded shadow head with deep recessed cowl and glowing crimson eye slits
+    this.headGroup.position.set(0, 1.38, -0.04);
+    const hoodGeo = new THREE.SphereGeometry(0.22, 14, 12);
+    this.geometries.push(hoodGeo);
+    const hood = new THREE.Mesh(hoodGeo, this.cloakMat);
+    hood.scale.set(0.95, 1.04, 1.1);
+    this.headGroup.add(hood);
+
+    const hoodTipGeo = new THREE.ConeGeometry(0.15, 0.3, 10);
+    this.geometries.push(hoodTipGeo);
+    const hoodTip = new THREE.Mesh(hoodTipGeo, this.cloakMat);
+    hoodTip.rotation.x = Math.PI * 0.54;
+    hoodTip.position.set(0, 0.06, 0.2);
+    this.headGroup.add(hoodTip);
+
+    const cowlFaceGeo = new THREE.SphereGeometry(0.16, 10, 10);
+    this.geometries.push(cowlFaceGeo);
+    const cowlFace = new THREE.Mesh(cowlFaceGeo, this.innerCowlMat);
+    cowlFace.position.set(0, -0.02, -0.08);
+    this.headGroup.add(cowlFace);
+
+    const eyeGeo = new THREE.BoxGeometry(0.062, 0.022, 0.022);
+    this.geometries.push(eyeGeo);
+    [-0.062, 0.062].forEach((ex) => {
+      const eye = new THREE.Mesh(eyeGeo, this.eyeMat);
+      eye.position.set(ex, 0.01, -0.23);
+      eye.rotation.z = ex < 0 ? -0.18 : 0.18;
+      this.headGroup.add(eye);
     });
+    this.bodyGroup.add(this.headGroup);
 
-    // Layer 1: Wide amorphous dark mist pool hugging the asphalt behind the runner
-    const veilGeo = new THREE.PlaneGeometry(3.2, 3.1);
-    veilGeo.rotateX(-Math.PI / 2);
-    this.geometries.push(veilGeo);
-    this.veilMesh = new THREE.Mesh(veilGeo, this.veilMat);
-    this.veilMesh.position.set(0, 0.032, 0.12);
-    this.veilMesh.renderOrder = 3;
-    this.root.add(this.veilMesh);
+    // 6. Articulated stalking arms reaching toward the runner
+    const upperArmGeo = new THREE.CylinderGeometry(0.064, 0.052, 0.34, 8);
+    const forearmGeo = new THREE.CylinderGeometry(0.05, 0.036, 0.3, 8);
+    const handGeo = new THREE.ConeGeometry(0.05, 0.14, 6);
+    this.geometries.push(upperArmGeo, forearmGeo, handGeo);
 
-    // Layer 2: Creeping shadow tendrils stretching toward the runner's heels
-    const tendrilGeo = new THREE.PlaneGeometry(0.38, 1.45);
-    tendrilGeo.rotateX(-Math.PI / 2);
-    this.geometries.push(tendrilGeo);
+    const buildArm = (target: THREE.Group, side: -1 | 1) => {
+      target.position.set(side * 0.31, 1.12, -0.02);
+      const upper = new THREE.Mesh(upperArmGeo, this.cloakMat);
+      upper.position.set(0, -0.15, 0);
+      target.add(upper);
 
-    const tendrilConfigs = [
-      { x: -0.96, z: -0.58, yaw: 0.28, len: 0.88, phase: 0.0 },
-      { x: -0.52, z: -0.82, yaw: 0.14, len: 1.08, phase: 1.1 },
-      { x: -0.14, z: -0.96, yaw: 0.04, len: 1.16, phase: 2.3 },
-      { x: 0.2, z: -0.94, yaw: -0.05, len: 1.14, phase: 3.4 },
-      { x: 0.58, z: -0.8, yaw: -0.15, len: 1.04, phase: 4.5 },
-      { x: 0.98, z: -0.56, yaw: -0.28, len: 0.86, phase: 5.4 },
+      const lower = new THREE.Mesh(forearmGeo, this.innerCowlMat);
+      lower.position.set(0, -0.39, -0.12);
+      lower.rotation.x = -0.92;
+      target.add(lower);
+
+      const claw = new THREE.Mesh(handGeo, this.rimTrimMat);
+      claw.position.set(0, -0.46, -0.29);
+      claw.rotation.x = -Math.PI / 2;
+      target.add(claw);
+
+      this.bodyGroup.add(target);
+    };
+    buildArm(this.leftArm, -1);
+    buildArm(this.rightArm, 1);
+
+    // 7. Trailing dark smoke wisps drifting behind the stalking figure
+    const wispConfigs = [
+      { x: -0.28, y: 0.42, z: 0.36, phase: 0.0 },
+      { x: 0.28, y: 0.48, z: 0.42, phase: 1.7 },
+      { x: -0.1, y: 0.82, z: 0.5, phase: 3.1 },
+      { x: 0.15, y: 0.3, z: 0.56, phase: 4.6 },
     ];
-
-    for (const cfg of tendrilConfigs) {
-      const m = new THREE.Mesh(tendrilGeo, this.tendrilMat);
-      m.position.set(cfg.x, 0.042, cfg.z);
-      m.rotation.y = cfg.yaw;
-      m.renderOrder = 4;
-      this.root.add(m);
-      this.tendrils.push({
-        mesh: m,
-        baseX: cfg.x,
-        baseZ: cfg.z,
-        baseYaw: cfg.yaw,
-        baseLen: cfg.len,
-        phase: cfg.phase,
+    for (const wc of wispConfigs) {
+      const mat = new THREE.SpriteMaterial({
+        map: this.wispTex,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.position.set(wc.x, wc.y, wc.z);
+      sprite.scale.set(0.62, 0.62, 1);
+      this.root.add(sprite);
+      this.wisps.push({
+        sprite,
+        mat,
+        baseX: wc.x,
+        baseY: wc.y,
+        baseZ: wc.z,
+        phase: wc.phase,
       });
     }
-
-    // Layer 3: Living Abyssal Shadow Core with artistically carved «الغفلة» Arabic calligraphy
-    const wordGeo = new THREE.PlaneGeometry(2.55, 2.05);
-    wordGeo.rotateX(-Math.PI / 2);
-    this.geometries.push(wordGeo);
-    this.wordMesh = new THREE.Mesh(wordGeo, this.wordMat);
-    this.wordMesh.position.set(0, 0.056, -0.12);
-    this.wordMesh.renderOrder = 5;
-    this.root.add(this.wordMesh);
 
     this.root.visible = false;
   }
 
-  private paintGhaflahShadowCanvas(): void {
-    const ctx = this.shadowCanvas.getContext('2d');
-    if (!ctx) return;
-    const w = this.shadowCanvas.width;
-    const h = this.shadowCanvas.height;
-    const cx = w * 0.5;
-    const cy = h * 0.52;
-
-    ctx.clearRect(0, 0, w, h);
-
-    // 1. Eerie outer dark-crimson mist halo so the living shadow reads clearly on both bright & night roads
-    const haloGrad = ctx.createRadialGradient(cx, cy, 48, cx, cy, 240);
-    haloGrad.addColorStop(0, 'rgba(10, 6, 14, 0.96)');
-    haloGrad.addColorStop(0.54, 'rgba(18, 8, 20, 0.9)');
-    haloGrad.addColorStop(0.74, 'rgba(84, 14, 28, 0.44)');
-    haloGrad.addColorStop(0.88, 'rgba(32, 6, 16, 0.16)');
-    haloGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = haloGrad;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, 236, 198, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // 2. Irregular organic pitch-black ink-shadow lobes & ragged smoke silhouette
-    const lobes = [
-      { x: 0, y: 0, rx: 178, ry: 126, rot: 0 },
-      { x: -102, y: -22, rx: 102, ry: 74, rot: -0.24 },
-      { x: 106, y: -18, rx: 98, ry: 72, rot: 0.22 },
-      { x: -58, y: -74, rx: 72, ry: 58, rot: -0.35 },
-      { x: 56, y: -76, rx: 74, ry: 56, rot: 0.32 },
-      { x: -72, y: 66, rx: 86, ry: 54, rot: 0.2 },
-      { x: 76, y: 62, rx: 84, ry: 52, rot: -0.18 },
-      { x: 0, y: 88, rx: 112, ry: 52, rot: 0 },
-    ];
-
-    ctx.save();
-    ctx.filter = 'blur(10px)';
-    ctx.fillStyle = 'rgba(5, 3, 9, 0.95)';
-    for (const l of lobes) {
-      ctx.beginPath();
-      ctx.ellipse(cx + l.x, cy + l.y, l.rx, l.ry, l.rot, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-
-    // 3. Sharp creeping smoky claws radiating from the shadow perimeter
-    ctx.save();
-    ctx.filter = 'blur(4px)';
-    ctx.fillStyle = 'rgba(7, 4, 12, 0.88)';
-    const claws = 14;
-    for (let i = 0; i < claws; i++) {
-      const ang = (i / claws) * Math.PI * 2;
-      const rInner = 112 + (i % 3) * 14;
-      const rOuter = 198 + ((i * 37) % 44);
-      const spread = 0.14;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(ang - spread) * rInner, cy + Math.sin(ang - spread) * rInner * 0.8);
-      ctx.quadraticCurveTo(
-        cx + Math.cos(ang + 0.08) * ((rInner + rOuter) * 0.56),
-        cy + Math.sin(ang + 0.08) * ((rInner + rOuter) * 0.48),
-        cx + Math.cos(ang) * rOuter,
-        cy + Math.sin(ang) * rOuter * 0.84
-      );
-      ctx.quadraticCurveTo(
-        cx + Math.cos(ang - 0.06) * ((rInner + rOuter) * 0.54),
-        cy + Math.sin(ang - 0.06) * ((rInner + rOuter) * 0.46),
-        cx + Math.cos(ang + spread) * rInner,
-        cy + Math.sin(ang + spread) * rInner * 0.8
-      );
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
-
-    // 4. Subtle internal smoky crimson-ash rift beneath the calligraphy
-    const innerRift = ctx.createRadialGradient(cx, cy, 10, cx, cy, 152);
-    innerRift.addColorStop(0, 'rgba(136, 19, 55, 0.34)');
-    innerRift.addColorStop(0.55, 'rgba(58, 12, 28, 0.18)');
-    innerRift.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = innerRift;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, 165, 86, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // 5. Artistically integrated connected Arabic calligraphy: «الغفلة»
-    // Carved into the living shadow with smoky crimson-ember bleed & eerie pale-ash mist edges
-    ctx.save();
-    ctx.direction = 'rtl';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = '900 98px "Cairo", "Tajawal", "Amiri", "Segoe UI", Tahoma, sans-serif';
-    const word = 'الغفلة';
-
-    // Pass A: Deep ominous crimson-shadow bleed melting the letters into the ink body
-    ctx.shadowColor = 'rgba(220, 38, 38, 0.78)';
-    ctx.shadowBlur = 22;
-    ctx.lineWidth = 10;
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(42, 8, 20, 0.92)';
-    ctx.strokeText(word, cx, cy + 4);
-
-    // Pass B: Ghostly smoky mist contour so «الغفلة» is immediately legible from the chase camera
-    ctx.shadowColor = 'rgba(248, 113, 113, 0.55)';
-    ctx.shadowBlur = 10;
-    ctx.lineWidth = 4.2;
-    ctx.strokeStyle = 'rgba(241, 224, 228, 0.86)';
-    ctx.strokeText(word, cx, cy + 4);
-
-    // Pass C: Dark living-shadow interior gradient (looks carved out of shadow mist, not a flat sticker)
-    ctx.shadowBlur = 0;
-    const textGrad = ctx.createLinearGradient(cx, cy - 52, cx, cy + 56);
-    textGrad.addColorStop(0, 'rgba(254, 226, 226, 0.94)');
-    textGrad.addColorStop(0.32, 'rgba(190, 120, 134, 0.88)');
-    textGrad.addColorStop(0.68, 'rgba(72, 18, 34, 0.95)');
-    textGrad.addColorStop(1, 'rgba(18, 8, 18, 0.98)');
-    ctx.fillStyle = textGrad;
-    ctx.fillText(word, cx, cy + 4);
-
-    // Pass D: Subtle smoky tendrils curling slightly over the lower edge of the word to fuse it with the shadow
-    ctx.filter = 'blur(5px)';
-    ctx.fillStyle = 'rgba(6, 3, 10, 0.52)';
-    ctx.beginPath();
-    ctx.ellipse(cx - 52, cy + 42, 68, 14, -0.08, 0, Math.PI * 2);
-    ctx.ellipse(cx + 58, cy + 40, 62, 13, 0.09, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  private createShadowVeilTexture(): THREE.CanvasTexture {
+  private createSoftSmokeTexture(): THREE.CanvasTexture {
     const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 256;
+    c.width = 128;
+    c.height = 128;
     const ctx = c.getContext('2d')!;
-    const cx = 128;
-    const cy = 128;
-
-    const grad = ctx.createRadialGradient(cx, cy, 18, cx, cy, 122);
-    grad.addColorStop(0, 'rgba(4, 2, 8, 0.92)');
-    grad.addColorStop(0.5, 'rgba(10, 4, 15, 0.72)');
-    grad.addColorStop(0.78, 'rgba(54, 8, 22, 0.28)');
+    const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 58);
+    grad.addColorStop(0, 'rgba(14, 8, 28, 0.78)');
+    grad.addColorStop(0.5, 'rgba(34, 14, 58, 0.42)');
+    grad.addColorStop(0.82, 'rgba(88, 16, 48, 0.12)');
     grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 256, 256);
-
+    ctx.fillRect(0, 0, 128, 128);
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
   }
 
-  private createTendrilTexture(): THREE.CanvasTexture {
+  private createBlobShadowTexture(): THREE.CanvasTexture {
     const c = document.createElement('canvas');
     c.width = 64;
-    c.height = 256;
+    c.height = 64;
     const ctx = c.getContext('2d')!;
-    ctx.clearRect(0, 0, 64, 256);
-
-    // Tapering wispy dark shadow tendril reaching toward top of canvas (-Z toward player)
-    const grad = ctx.createLinearGradient(32, 248, 32, 8);
-    grad.addColorStop(0, 'rgba(6, 3, 10, 0.88)');
-    grad.addColorStop(0.55, 'rgba(18, 6, 18, 0.65)');
-    grad.addColorStop(0.84, 'rgba(88, 14, 28, 0.28)');
+    const grad = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+    grad.addColorStop(0, 'rgba(4, 2, 10, 0.72)');
+    grad.addColorStop(0.6, 'rgba(8, 4, 16, 0.35)');
     grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-
     ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.moveTo(10, 252);
-    ctx.bezierCurveTo(6, 165, 22, 95, 32, 6);
-    ctx.bezierCurveTo(42, 95, 58, 165, 54, 252);
-    ctx.closePath();
-    ctx.fill();
-
+    ctx.fillRect(0, 0, 64, 64);
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
@@ -3926,11 +4195,11 @@ export class ChaserCharacter {
     surfaceY?: number;
     surfacePitch?: number;
     speed: number;
-    closeness: number; // 0 (hidden) .. 0.44 (1st graze) .. 0.94 (2nd graze) .. 1.35 (3rd hit overtake)
-    intensity?: number; // 0 (hidden) .. 0.50 (1st graze) .. 0.88 (2nd graze) .. 1.0 (3rd hit full engulf)
-    outrunLagZ?: number; // Extra +Z drop-back as runner outruns Ghafla over 10s
-    outrunFade?: number; // 1 -> 0 smooth fade-out factor as runner outruns Ghafla
-    absorbProgress?: number; // 0 -> 1 inward funnel into the runner's feet on stage-3 overtake
+    closeness: number;
+    intensity?: number;
+    outrunLagZ?: number;
+    outrunFade?: number;
+    absorbProgress?: number;
     overtaking?: boolean;
   }): void {
     const {
@@ -3952,16 +4221,17 @@ export class ChaserCharacter {
 
     const fade = overtaking ? 1 : THREE.MathUtils.clamp(outrunFade, 0, 1);
     const absorbRemain = overtaking
-      ? Math.max(0, 1 - THREE.MathUtils.clamp(absorbProgress * 1.18, 0, 1))
+      ? Math.max(0, 1 - THREE.MathUtils.clamp(absorbProgress * 1.15, 0, 1))
       : 1;
     const clampedIntensity = overtaking ? 1.0 : THREE.MathUtils.clamp(intensity, 0, 1);
     const targetAlpha = active
       ? overtaking
         ? absorbRemain
-        : (0.44 + clampedIntensity * 0.54) * fade
+        : Math.min(1, (0.85 + clampedIntensity * 0.15) * fade)
       : 0;
+
     this.visibilityAlpha +=
-      (targetAlpha - this.visibilityAlpha) * (1 - Math.exp(-(overtaking ? 9.5 : 5.6) * dt));
+      (targetAlpha - this.visibilityAlpha) * (1 - Math.exp(-(overtaking ? 10 : 7.5) * dt));
 
     if (this.visibilityAlpha < 0.02) {
       this.root.visible = false;
@@ -3970,93 +4240,108 @@ export class ChaserCharacter {
 
     this.root.visible = true;
 
-    // Progressive shadow intensity across Stage 1 -> Stage 2 -> Stage 3 (shrinking inward as it enters the runner)
-    const pulseAmp = 0.05 + clampedIntensity * 0.06;
-    const shimmer =
-      0.92 + Math.sin(elapsed * (4.4 + clampedIntensity * 3.6)) * pulseAmp + Math.sin(elapsed * 11.4) * 0.03;
-    this.veilMat.opacity = Math.min(
-      1,
-      this.visibilityAlpha * (overtaking ? 0.96 : 0.64 + clampedIntensity * 0.34)
-    );
-    this.wordMat.opacity = Math.min(
-      1,
-      this.visibilityAlpha * (overtaking ? 0.92 : 0.72 + clampedIntensity * 0.28) * shimmer
-    );
-    this.tendrilMat.opacity = Math.min(
-      1,
-      this.visibilityAlpha * (overtaking ? 0.9 : 0.56 + clampedIntensity * 0.44)
-    );
+    // Keep silhouette solid & crisp (opaque when active, fading smoothly only while receding)
+    const isSolid = this.visibilityAlpha > 0.88;
+    this.cloakMat.transparent = !isSolid;
+    this.cloakMat.depthWrite = isSolid;
+    this.cloakMat.opacity = isSolid ? 1 : this.visibilityAlpha;
+    this.innerCowlMat.transparent = !isSolid;
+    this.innerCowlMat.depthWrite = isSolid;
+    this.innerCowlMat.opacity = isSolid ? 1 : this.visibilityAlpha;
+    this.rimTrimMat.transparent = !isSolid;
+    this.rimTrimMat.opacity = isSolid ? 1 : this.visibilityAlpha;
+    this.eyeMat.opacity = Math.min(1, this.visibilityAlpha);
+    this.eyeMat.emissiveIntensity = 1.8 + clampedIntensity * 1.2 + Math.sin(elapsed * 9) * 0.35;
+    this.blobShadowMat.opacity = Math.min(0.75, this.visibilityAlpha * 0.72);
 
-    // Distinct 3-stage ground proximity + outrun drop-back + vehicle ramp/rooftop climbing
+    // Keep chaser compact (<= bottom 15% of viewport) and flanked OUTSIDE the player's lane
+    // during pursuit so it NEVER covers the player's lane (only converges on final stage-2 overtake).
     const clampedClose = Math.max(0, Math.min(1, closeness));
+    const sideOffset = GAME_TUNING.chaser.sideLaneOffsetX;
+    const flankSign = playerX >= 0.4 ? -1 : playerX <= -0.4 ? 1 : -1;
+    const targetX = overtaking
+      ? playerX
+      : THREE.MathUtils.clamp(playerX + flankSign * sideOffset, -4.1, 4.1);
     const targetZ = overtaking
-      ? playerZ + 0.04
-      : playerZ + 0.88 + (1 - clampedClose) * 1.48 + outrunLagZ;
-    const xLerp = 1 - Math.exp(-(overtaking ? 11.5 : 7.2) * dt);
+      ? playerZ + 0.65
+      : playerZ +
+        GAME_TUNING.chaser.chaseZBehind +
+        (1 - clampedClose) * 1.45 +
+        outrunLagZ;
+
+    const xLerp = 1 - Math.exp(-(overtaking ? 11.0 : 6.2) * dt);
     const yLerp = 1 - Math.exp(-14.0 * dt);
-    const zLerp = 1 - Math.exp(-(overtaking ? 10.5 : 5.4) * dt);
+    const zLerp = 1 - Math.exp(-(overtaking ? 10.5 : 5.8) * dt);
     const pitchLerp = 1 - Math.exp(-12.0 * dt);
-    this.root.position.x += (playerX - this.root.position.x) * xLerp;
+
+    const prevX = this.root.position.x;
+    this.root.position.x += (targetX - this.root.position.x) * xLerp;
     this.root.position.y += (surfaceY - this.root.position.y) * yLerp;
     this.root.position.z += (targetZ - this.root.position.z) * zLerp;
     this.root.rotation.x += (surfacePitch - this.root.rotation.x) * pitchLerp;
 
-    // Living undulating ripple, gentle shrink while fading out, and tight inward funnel during stage-3 absorption
-    const pulseSpeed = Math.max(4.5, speed * 0.3) * (0.85 + clampedIntensity * 0.45);
-    const breath = Math.sin(elapsed * pulseSpeed);
-    const outrunScale = 0.58 + fade * 0.42;
-    const absorbScale = overtaking ? 0.08 + absorbRemain * 1.12 : 1;
-    const stretch = (overtaking ? 1.18 : 0.84 + clampedIntensity * 0.42) * outrunScale * absorbScale;
-
-    this.veilMesh.scale.set(
-      (1 + Math.sin(elapsed * 3.4) * 0.07) * stretch,
-      1,
-      (1 + Math.cos(elapsed * 4.1) * 0.09) * stretch
+    // Dynamic stalking sprint cadence & predatory forward lean
+    const strideRate = Math.max(8.5, speed * 0.58);
+    this.sprintPhase += dt * strideRate;
+    const strideSin = Math.sin(this.sprintPhase);
+    const strideBob = Math.abs(Math.cos(this.sprintPhase)) * 0.06;
+    const lateralBank = THREE.MathUtils.clamp(
+      -((this.root.position.x - prevX) / Math.max(dt, 0.008)) * 0.025,
+      -0.28,
+      0.28
     );
-    this.veilMesh.rotation.y = Math.sin(elapsed * 2.1) * 0.08;
 
-    // Subtle organic wave on «الغفلة» shadow plane while preserving crisp legibility
-    const wordScale = (overtaking ? 1.05 : 0.86 + clampedIntensity * 0.28) * outrunScale * absorbScale;
-    this.wordMesh.scale.set(
-      (1 + breath * 0.035) * wordScale,
-      1,
-      (1 - breath * 0.04) * wordScale
-    );
-    this.wordMesh.position.x = Math.sin(elapsed * 3.7) * 0.05 * absorbScale;
-    this.wordMesh.rotation.y = Math.sin(elapsed * 2.8) * 0.035;
+    const maxScale = GAME_TUNING.chaser.maxScale;
+    const lungeScale = overtaking
+      ? 0.82 + absorbRemain * 0.22
+      : maxScale * (0.9 + clampedIntensity * 0.1);
+    this.bodyGroup.scale.setScalar(lungeScale);
+    this.bodyGroup.position.y = 0.04 + strideBob;
+    this.bodyGroup.rotation.x = -0.22 - clampedIntensity * 0.12;
+    this.bodyGroup.rotation.z = lateralBank + strideSin * 0.055;
+    this.bodyGroup.rotation.y = -strideSin * 0.09;
 
-    // Creeping ground tendrils writhe & reach toward runner's heels (or pull inward as shadow enters body)
-    for (const t of this.tendrils) {
-      const wave = Math.sin(elapsed * (pulseSpeed * 1.15) + t.phase);
-      const reach =
-        t.baseLen *
-        (0.68 + clampedIntensity * 0.62 + (overtaking ? 0.22 : 0) + wave * 0.14) *
-        outrunScale *
-        absorbScale;
-      t.mesh.position.x = (t.baseX + wave * 0.07) * absorbScale;
-      t.mesh.position.z =
-        (t.baseZ -
-          clampedClose * 0.34 -
-          (overtaking ? 0.18 : 0) -
-          Math.max(0, wave) * 0.12) *
-        absorbScale;
-      t.mesh.rotation.y = t.baseYaw + Math.cos(elapsed * 4.6 + t.phase) * 0.16;
-      t.mesh.scale.set(
-        (0.85 + clampedIntensity * 0.25 + Math.abs(wave) * 0.18) * absorbScale,
-        1,
-        reach
+    // Head stays locked forward onto the runner
+    this.headGroup.rotation.x = 0.2 + Math.sin(elapsed * 4.5) * 0.04;
+    this.headGroup.rotation.y = strideSin * 0.07;
+
+    // Reaching stalking arms pump rhythmically toward the runner
+    this.leftArm.rotation.x = 0.45 + strideSin * 0.65;
+    this.leftArm.rotation.z = -0.14;
+    this.rightArm.rotation.x = 0.45 - strideSin * 0.65;
+    this.rightArm.rotation.z = 0.14;
+
+    // Lower cloak & striding legs pump in the slipstream
+    this.cloakTailGroup.rotation.x = 0.14 + Math.sin(this.sprintPhase * 2) * 0.1;
+    this.cloakTailGroup.rotation.z = strideSin * 0.09;
+
+    // Trailing dark mist wisps drift backward behind the chaser
+    for (let i = 0; i < this.wisps.length; i++) {
+      const w = this.wisps[i];
+      const cycle = (elapsed * 2.2 + w.phase) % 1;
+      const env = Math.sin(cycle * Math.PI);
+      w.sprite.position.set(
+        w.baseX + Math.sin(elapsed * 4.2 + w.phase) * 0.14,
+        w.baseY + cycle * 0.36,
+        w.baseZ + cycle * 0.82
       );
+      const ws = (0.48 + env * 0.42) * (0.8 + clampedIntensity * 0.25);
+      w.sprite.scale.set(ws, ws, 1);
+      w.mat.opacity = this.visibilityAlpha * env * 0.52;
     }
   }
 
   public dispose(): void {
-    this.disposed = true;
-    this.wordTexture.dispose();
-    this.veilTexture.dispose();
-    this.tendrilTexture.dispose();
-    this.veilMat.dispose();
-    this.wordMat.dispose();
-    this.tendrilMat.dispose();
+    this.wispTex.dispose();
+    this.blobShadowTex.dispose();
+    this.cloakMat.dispose();
+    this.innerCowlMat.dispose();
+    this.rimTrimMat.dispose();
+    this.eyeMat.dispose();
+    this.blobShadowMat.dispose();
+    for (const w of this.wisps) {
+      w.mat.dispose();
+    }
     for (const g of this.geometries) {
       g.dispose();
     }

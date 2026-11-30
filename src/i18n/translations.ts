@@ -146,7 +146,13 @@ export interface Translations {
   suggestedNextValue: string;
   chaserWarning: string;
   chaserWarningDanger: string;
+  chaserLabel: string;
   vehicleIncoming: string;
+  laneLeft: string;
+  laneCenter: string;
+  laneRight: string;
+  flipStyleFront: string;
+  flipStyleBack: string;
   streakMilestoneTitle: string;
   boardsCount: string;
   // Crash cause descriptions
@@ -311,7 +317,13 @@ const AR: Translations = {
   suggestedNextValue: 'قيمة مقترحة للجولة القادمة',
   chaserWarning: 'الغفلة تقترب منك! اجمع رموز القيم للابتعاد',
   chaserWarningDanger: 'تحذير! الغفلة ملاصقة لك — اصطدام آخر وستخسر!',
+  chaserLabel: 'المطارد',
   vehicleIncoming: 'مركبة قادمة!',
+  laneLeft: 'يسار',
+  laneCenter: 'الوسط',
+  laneRight: 'يمين',
+  flipStyleFront: '+أسلوب · شقلبة',
+  flipStyleBack: '+أسلوب · شقلبة خلفية',
   streakMilestoneTitle: 'سلسلة قيم رائعة!',
   boardsCount: 'ألواح',
   crashBarrier: 'اصطدام بحاجز على الطريق',
@@ -474,7 +486,13 @@ const EN: Translations = {
   suggestedNextValue: 'Suggested Value Next Run',
   chaserWarning: 'Heedlessness is approaching! Collect values to pull away',
   chaserWarningDanger: 'Danger! Heedlessness is right behind you — one more graze!',
+  chaserLabel: 'The Pursuer',
   vehicleIncoming: 'Vehicle Ahead!',
+  laneLeft: 'Left',
+  laneCenter: 'Center',
+  laneRight: 'Right',
+  flipStyleFront: '+Style · Front Flip',
+  flipStyleBack: '+Style · Back Flip',
   streakMilestoneTitle: 'Noble Values Streak!',
   boardsCount: 'Boards',
   crashBarrier: 'Hit a road barrier',

@@ -77,8 +77,10 @@ export function GameOverModal({
       data-ui-interactive="true"
       className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-5 bg-[#040912]/78"
     >
-      <div className="animate-modal-in w-full max-w-lg max-h-[92vh] overflow-y-auto athar-scroll rounded-3xl bg-[#08121e] border border-[#fbbf24]/45 p-5 sm:p-6 shadow-[0_26px_64px_rgba(0,0,0,0.86)] flex flex-col gap-4">
-        {/* Title & Crash Cause */}
+      <div className="animate-modal-in w-full max-w-lg max-h-[92vh] overflow-hidden rounded-3xl bg-[#08121e] border border-[#fbbf24]/45 shadow-[0_26px_64px_rgba(0,0,0,0.86)] flex flex-col">
+        {/* Scrollable Summary Content */}
+        <div className="flex-1 min-h-0 overflow-y-auto athar-scroll p-5 sm:p-6 pb-4 flex flex-col gap-4">
+          {/* Title & Crash Cause */}
         <div className="text-center flex flex-col items-center gap-1.5">
           <h2 className="text-2xl sm:text-3xl font-black text-[#f8fafc]">
             {t.gameOverTitle}
@@ -227,15 +229,20 @@ export function GameOverModal({
           </div>
         )}
 
-        <p className="text-[11px] text-[#94a3b8] text-center leading-relaxed">
-          {t.disclaimerNote}
-        </p>
+          <p className="text-[11px] text-[#94a3b8] text-center leading-relaxed">
+            {t.disclaimerNote}
+          </p>
+        </div>
 
-        {/* Actions */}
-        <div className="flex items-center gap-3 pt-1">
+        {/* Pinned Footer Actions — Always Visible Without Scrolling */}
+        <div
+          data-testid="gameover-pinned-actions"
+          className="shrink-0 px-5 sm:px-6 py-3.5 bg-[#060f19] border-t border-white/12 flex items-center gap-3"
+        >
           <button
             type="button"
             data-start="true"
+            data-testid="gameover-new-run-btn"
             onClick={onRestart}
             className="flex-1 py-3.5 px-4 rounded-2xl bg-gradient-to-b from-[#10b981] to-[#059669] hover:from-[#14c98e] hover:to-[#0d825d] active:scale-[0.98] text-[#f8fafc] font-extrabold text-base flex items-center justify-center gap-2 border border-[#6ee7b7]/65 shadow-[0_10px_24px_rgba(16,185,129,0.3)] transition-all cursor-pointer"
           >
@@ -244,6 +251,7 @@ export function GameOverModal({
           </button>
           <button
             type="button"
+            data-testid="gameover-main-menu-btn"
             onClick={onMainMenu}
             className="py-3.5 px-4 rounded-2xl bg-[#102033] hover:bg-[#172c45] active:scale-[0.98] text-[#f8fafc] font-bold text-sm flex items-center justify-center gap-2 border border-[#2dd4bf]/24 transition-all cursor-pointer"
           >

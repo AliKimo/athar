@@ -464,18 +464,46 @@ export class ProceduralTextures {
 
   public getContactShadowTexture(): THREE.CanvasTexture {
     if (this.contactShadowTex) return this.contactShadowTex;
+    const size = 256;
     const canvas = document.createElement('canvas');
-    canvas.width = 128;
-    canvas.height = 128;
+    canvas.width = size;
+    canvas.height = size;
     const ctx = canvas.getContext('2d')!;
-    const grad = ctx.createRadialGradient(64, 64, 8, 64, 64, 60);
-    grad.addColorStop(0, 'rgba(0,0,0,0.72)');
-    grad.addColorStop(0.55, 'rgba(0,0,0,0.34)');
-    grad.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 128, 128);
+    ctx.clearRect(0, 0, size, size);
+
+    // Wide velvety ambient occlusion penumbra
+    const penumbra = ctx.createRadialGradient(
+      size * 0.5,
+      size * 0.5,
+      size * 0.06,
+      size * 0.5,
+      size * 0.5,
+      size * 0.48
+    );
+    penumbra.addColorStop(0, 'rgba(6, 10, 18, 0.56)');
+    penumbra.addColorStop(0.42, 'rgba(6, 10, 18, 0.34)');
+    penumbra.addColorStop(0.74, 'rgba(6, 10, 18, 0.12)');
+    penumbra.addColorStop(1, 'rgba(6, 10, 18, 0)');
+    ctx.fillStyle = penumbra;
+    ctx.fillRect(0, 0, size, size);
+
+    // Tighter, crisp dark foot-contact umbra core
+    ctx.save();
+    ctx.translate(size * 0.5, size * 0.5);
+    ctx.scale(0.86, 1.0);
+    const umbra = ctx.createRadialGradient(0, 0, 2, 0, 0, size * 0.28);
+    umbra.addColorStop(0, 'rgba(2, 4, 10, 0.62)');
+    umbra.addColorStop(0.55, 'rgba(4, 7, 14, 0.28)');
+    umbra.addColorStop(1, 'rgba(4, 7, 14, 0)');
+    ctx.fillStyle = umbra;
+    ctx.beginPath();
+    ctx.arc(0, 0, size * 0.28, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
     tex.needsUpdate = true;
     this.contactShadowTex = tex;
     return tex;

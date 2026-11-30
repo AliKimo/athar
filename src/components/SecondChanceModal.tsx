@@ -13,7 +13,7 @@ import {
   SECOND_CHANCE_DURATION_S,
   SECOND_CHANCE_VALUES_COST,
 } from '../game/config';
-import { pickQuizQuestionForRun } from '../game/rules';
+import { pickQuizQuestionForRun, shuffleQuizQuestion } from '../game/rules';
 import type { CrashCauseKey, Language, MoralCategory } from '../game/types';
 import {
   getCrashCauseLabel,
@@ -57,9 +57,9 @@ export function SecondChanceModal({
     'none'
   );
 
-  // Pick a family-friendly Values Question linked to a value encountered in this run
+  // Pick a family-friendly Values Question with 3 plausible positive values & shuffled option order
   const question = useMemo(
-    () => pickQuizQuestionForRun(recentRunValues),
+    () => shuffleQuizQuestion(pickQuizQuestionForRun(recentRunValues)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     []
   );

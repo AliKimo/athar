@@ -80,9 +80,14 @@ export const GAME_TUNING = {
       second_chance: 18.0,
     },
   },
+  obstacles: {
+    /** Minimum reaction window (seconds) so two rows within speed * 1.6s never block all 3 lanes with non-jumpable vehicles. */
+    minReactionTimeS: 1.6,
+  },
   physics: {
     jumpVelocity: 14.4,
-    highJumpVelocity: 20.8,
+    /** Super-jump upward velocity while «قفزات التواضع» (high_jump) is active — noticeably higher & longer. */
+    highJumpVelocity: 21.6,
     hoverboardJumpVelocity: 15.6,
     doubleJumpVelocity: 13.0,
     maxJumps: 1,
@@ -90,79 +95,188 @@ export const GAME_TUNING = {
     gravityUp: 42.0,
     /** Stronger downward gravity on descent so jumps feel crisp and snappy, never floaty. */
     gravityDown: 58.0,
-    /** High-jump upward gravity (m/s^2). */
-    highJumpGravityUp: 34.0,
-    /** High-jump downward gravity (m/s^2). */
-    highJumpGravityDown: 46.0,
+    /** Brief apex hang window (seconds) of reduced gravity near peak of jump. */
+    apexHangTimeS: 0.065,
+    /** Vertical velocity band (|vy| m/s) where smooth ascent-to-descent gravity transition & apex hang apply. */
+    apexVyThreshold: 2.8,
+    /** Smooth transition half-band (m/s) across vy = 0 blending ascent gravity into descent gravity without snaps. */
+    apexTransitionBandVy: 3.8,
+    /** Gravity multiplier applied smoothly at the exact apex (vy = 0) for natural hang feel (0..1). */
+    apexGravityFactor: 0.42,
+    /** Fixed physics sub-step (s) ensuring identical jump arcs & timing across 20/30/60/120 FPS. */
+    fixedSubstepDt: 1 / 120,
+    /** Cap on physics sub-steps per rendered frame to prevent spiral-of-death during tab stalls. */
+    maxSubstepsPerFrame: 8,
+    /** Super-jump upward gravity (m/s^2) for longer, loftier Jump-Shoes arc. */
+    highJumpGravityUp: 31.0,
+    /** Super-jump downward gravity (m/s^2) — snappy descent after high arc. */
+    highJumpGravityDown: 45.0,
     /** Fast-fall gravity when swiping down mid-air. */
-    fastFallGravity: 105.0,
-    slideDuration: 0.68,
+    fastFallGravity: 108.0,
+    /** Immediate downward velocity applied on airborne Jump-Cancel / Fast-Drop. */
+    fastDropForce: -48.0,
+    /** Crisp forward roll / low-hitbox duration (seconds, 0.6-0.7s). */
+    slideDuration: 0.62,
+    /** Smooth exponential Lerp rate for rapid ground & mid-air lane switching. */
+    laneSwitchLerpRate: 17.5,
+    /** Slightly snappier exponential Lerp rate while riding «زلاجة بر الوالدين». */
+    hoverboardLerpRate: 21.5,
     /** Smooth critically-damped spring constants for eased lane changes (~0.14s). */
-    laneSwitchStiffness: 350,
-    laneSwitchDamping: 37,
+    laneSwitchStiffness: 380,
+    laneSwitchDamping: 39,
     hoverboardStiffness: 460,
     hoverboardDamping: 43,
-    coyoteTime: 0.09,
-    inputBufferTime: 0.15,
+    /** Coyote time grace window after leaving a ledge/roof (seconds). */
+    coyoteTime: 0.08,
+    /** Jump input buffer window before landing so early swipes trigger cleanly on touchdown (seconds). */
+    inputBufferTime: 0.12,
     /** Brief visible protection window after reviving (seconds). */
     recoveryInvulnDuration: 2.0,
     /** Revive modal countdown timer (seconds). */
     secondChanceDurationS: 9.0,
     hitstopDuration: 0.075,
-    flightAltitude: 7.8,
+    /** Safe sky altitude during «طيران الإخلاص» flight. */
+    flightAltitude: 6.5,
+    /** Distance ahead (units) cleared of all obstacles when «حماية التوكل» shield absorbs a hit. */
+    shieldClearRange: 25.0,
+  },
+  jumpShoes: {
+    /** Extra longitudinal ahead margin (m) beyond predicted landing Z swept during a super jump. */
+    sweepAheadMarginM: 4.5,
+    /** Maximum sweep reach ahead (m) on a single super jump. */
+    sweepMaxRangeM: 92.0,
+    /** Sequential pop delay (s) between consecutive coins during lane sweep so they cascade cleanly. */
+    sweepStaggerDelayS: 0.036,
+    /** Curved arc flight duration (s) for each swept coin flying toward the player. */
+    sweepFlyDurationS: 0.24,
+    /** Peak arc elevation (m) for elevated coin arcs spawned while «قفزات التواضع» is active. */
+    elevatedCoinArcHeight: 3.15,
+    /** Longitudinal spacing (m) between elevated coin arcs spawned while «قفزات التواضع» is active. */
+    elevatedCoinLineSpacingM: 18.0,
+  },
+  flips: {
+    /** Zero random flips on open road — jumps stay realistic & normal unless clearing an obstacle. */
+    randomChance: 0,
+    /** Occasional chance (~10%) for a stylish backflip when clearing an obstacle. */
+    backflipChance: 0.1,
+    /** Minimum predicted airtime (s) required to perform a clean flip before landing. */
+    minAirtimeS: 0.52,
+    /** Fraction of predicted airtime over which the 360° rotation completes (guarantees upright landing). */
+    finishFraction: 0.85,
+    /** Center-of-mass pivot height (m) for body rotation so feet/head never clip ground. */
+    centerOfMassY: 0.88,
+    /** Upright landing preparation lead window (s) so 360° flips finish smoothly before touchdown. */
+    landingPrepMarginS: 0.11,
+    /** Max smooth rate multiplier if landing occurs earlier than predicted (e.g., bus roof or fast-drop). */
+    maxCatchupSpeedScale: 2.35,
+    /** Distance ahead (m) checked in player's lane to detect an obstacle-clearing jump. */
+    obstacleClearLookaheadM: 11.5,
+  },
+  roll: {
+    /** Ground-hugging center-of-mass pivot height (m) during realistic parkour diagonal shoulder roll. */
+    comHeightY: 0.46,
+    /** Zero cartoon bounce hop on roll exit — runner drives smoothly forward into sprint stride. */
+    exitHopHeight: 0,
+    /** Natural diagonal shoulder-roll tilt (radians) protecting the head during forward parkour roll. */
+    diagonalShoulderTiltRad: 0.28,
+    /** Subtle torso yaw angle (radians) leading with the rolling shoulder into ground contact. */
+    diagonalShoulderYawRad: -0.22,
+    /** Subtle camera roll tilt (radians) following the forward shoulder roll. */
+    cameraTiltRad: 0.042,
+    /** Stronger camera landing dip (m) when executing an airborne fast-fall dive roll. */
+    diveRollLandDip: 0.26,
+  },
+  chaser: {
+    /** Duration (s) for the one-time «المطارد» label on first appearance. */
+    firstAppearanceLabelS: 2.6,
+    /** Ground shadow pool base radius (m) gliding along the asphalt/rooftop surface. */
+    groundPoolRadius: 1.24,
+    /** Legacy scale cap kept for tuning compatibility. */
+    maxScale: 0.64,
+    /** Zero side-lane offset — the ground shadow follows directly behind the player in their lane. */
+    sideLaneOffsetX: 0,
+    /** Longitudinal pursuit offset behind the player's heels on the ground (m). */
+    chaseZBehind: 2.15,
   },
   camera: {
-    /** Slightly raised camera height so horizon sits higher and lanes read clearly. */
-    baseHeight: 4.35,
-    flightHeight: 5.15,
+    /** Camera height tuned with downward lookY so sky stays <= 30% of screen height (including park zone). */
+    baseHeight: 4.55,
+    flightHeight: 4.95,
     baseDistanceDesktop: 6.35,
     baseDistancePortrait: 7.55,
-    /** Slightly lower look target to tilt camera down toward upcoming obstacles. */
-    lookY: 1.32,
-    lookZ: -16.5,
-    fovDesktop: 58,
-    fovPortrait: 68,
-    /** Speed-scaled FOV increase (+3 to +5.5 degrees from start to top speed). */
+    /** Lowered look target pitching camera slightly down so horizon sits high and sky <= 30%. */
+    lookY: 0.08,
+    /** Additional gentle downward look offset in green_park so open park horizon keeps sky <= 30%. */
+    parkLookYOffset: -0.58,
+    lookZ: -14.0,
+    fovDesktop: 57,
+    fovPortrait: 67,
+    /** Speed-scaled FOV increase (+3 to +6 degrees from start to top speed). */
     speedFovBoostMax: 5.5,
     /** Temporary FOV kick on power-up activation. */
-    powerUpFovKick: 4.0,
-    /** Lateral camera sway tracking player X. */
-    laneSwayFactor: 0.74,
+    powerUpFovKick: 4.5,
+    /** Lateral camera sway tracking player X at 40% via smooth Lerp. */
+    laneSwayFactor: 0.4,
+    /** Smooth vertical elevation factor when climbing ramps or running on vehicle rooftops. */
+    roofFollowFactorY: 0.55,
     /** Subtle banking roll during lane changes (radians). */
-    laneRollMaxRad: 0.032,
+    laneRollMaxRad: 0.045,
     /** Maximum camera dip on landing (meters). */
-    landingDipMax: 0.22,
+    landingDipMax: 0.24,
     /** Gentle, limited-intensity crash zoom framing. */
     crashZoomHeight: 2.65,
     crashZoomDistanceDesktop: 4.65,
     crashZoomDistancePortrait: 5.35,
   },
   animation: {
-    /** Lane-change body roll lean range (~12-15 degrees in radians). */
+    /** Lane-change body roll lean range (~12-15 degrees in radians: 0.21..0.26 rad). */
     laneLeanMinRad: 0.21,
     laneLeanMaxRad: 0.26,
     /** Subtle yaw into lane-change direction (radians). */
     laneYawMaxRad: 0.18,
-    /** Short anticipation crouch before jump stretch (seconds). */
-    jumpAnticipationS: 0.045,
-    jumpAnticipationSquashX: 1.12,
-    jumpAnticipationSquashY: 0.88,
-    jumpStretchX: 0.86,
-    jumpStretchY: 1.16,
-    landSquashX: 1.18,
-    landSquashY: 0.82,
-    /** Speed ratio above which subtle motion afterimage trails appear. */
-    highSpeedTrailMinRatio: 0.55,
+    /** Realistic subtle takeoff/landing scale factors (real weight comes from joint flexion, not rubber distortion). */
+    jumpAnticipationS: 0.075,
+    jumpAnticipationSquashX: 1.04,
+    jumpAnticipationSquashY: 0.96,
+    jumpStretchX: 0.96,
+    jumpStretchY: 1.05,
+    landSquashX: 1.06,
+    landSquashY: 0.94,
+    slideSquashX: 1.04,
+    slideSquashY: 0.96,
+    /** Total duration (s) of smooth cushioned landing absorption & spring-back into running stride. */
+    landingAbsorbDurationS: 0.24,
+    /** Normalized fraction of landing absorption spent compressing downward before smoothly rebounding. */
+    landingAbsorbPeakFrac: 0.3,
+    /** Peak pelvis dip (m) during cushioned landing absorption (scaled softly by landing velocity). */
+    landingAbsorbDipM: 0.2,
+    /** Exponential state blend rate entering jump from run (smooth, responsive takeoff). */
+    jumpBlendInRate: 13.5,
+    /** Exponential state blend rate returning from jump/landing into run stride (fluid transition). */
+    landingBlendOutRate: 10.5,
+    /** Minimum forward speed (m/s) above which subtle motion trails appear behind the runner. */
+    motionTrailMinSpeed: 25.0,
+    /** Speed ratio fallback threshold for high-speed motion trails. */
+    highSpeedTrailMinRatio: 0.62,
   },
   readability: {
-    /** Opacity for large vehicles overlapping central player sightline. */
+    /** Semi-transparent (~35% opacity) fade for large side vehicles overlapping center screen / player lane. */
     vehicleFadeOpacity: 0.35,
-    vehicleFadeStartZ: -7.5,
+    /** Longitudinal window (Z in world space) where side vehicles fade for player/lane readability. */
+    vehicleFadeStartZ: -20.0,
     vehicleFadeEndZ: 4.8,
+    /** Lateral overlap half-width (m) around the center / player's lane triggering side-vehicle transparency. */
+    vehicleFadeOverlapWidth: 3.55,
     /** Opacity for overhead bridges/arches as they pass near the camera. */
     bridgeFadeOpacity: 0.26,
     bridgeFadeStartZ: -16.0,
     bridgeFadeEndZ: 7.0,
+    /** Throttle cooldown (s) so «مركبة قادمة!» appears at most once every 4 seconds. */
+    vehicleWarningCooldownS: 4.0,
+    /** On-screen display duration (s) for each triggered «مركبة قادمة!» banner. */
+    vehicleWarningDurationS: 1.65,
+    /** Maximum simultaneous floating «×2» tokens allowed near the player. */
+    maxSimultaneousX2Tokens: 1,
     /** Smooth zone sky/fog/lighting blend duration (3-5 seconds). */
     zoneTransitionDurationS: 4.0,
   },
@@ -195,7 +309,8 @@ export const MAX_REVIVES_PER_RUN = 2; // 1st = Values Question, 2nd = 25 Values 
 export const STUMBLE_WINDOW_S = 5.0;
 export const CRASH_SEQUENCE_DURATION_S = 1.15;
 export const SHADOW_LOSS_SEQUENCE_DURATION_S = 2.75;
-export const GHAFLA_OUTRUN_DURATION_S = 10.0;
+export const GHAFLA_OUTRUN_DURATION_S = 8.0;
+export const SHIELD_CLEAR_RANGE = GAME_TUNING.physics.shieldClearRange;
 
 export const PLAYER_PHYSICS = {
   jumpVelocity: GAME_TUNING.physics.jumpVelocity,
@@ -205,13 +320,20 @@ export const PLAYER_PHYSICS = {
   maxJumps: GAME_TUNING.physics.maxJumps,
   gravity: GAME_TUNING.physics.gravityUp,
   gravityDown: GAME_TUNING.physics.gravityDown,
+  apexHangTime: GAME_TUNING.physics.apexHangTimeS,
+  apexVyThreshold: GAME_TUNING.physics.apexVyThreshold,
+  apexGravityFactor: GAME_TUNING.physics.apexGravityFactor,
   highJumpGravity: GAME_TUNING.physics.highJumpGravityUp,
   highJumpGravityDown: GAME_TUNING.physics.highJumpGravityDown,
   fastFallGravity: GAME_TUNING.physics.fastFallGravity,
+  fastDropForce: GAME_TUNING.physics.fastDropForce,
   slideDuration: GAME_TUNING.physics.slideDuration,
   laneSwitchSpeed: 20.0,
+  laneSwitchLerpRate: GAME_TUNING.physics.laneSwitchLerpRate,
+  hoverboardLerpRate: GAME_TUNING.physics.hoverboardLerpRate,
   standingHeight: 1.62,
-  slidingHeight: 0.70,
+  /** Shrunk by 55% during roll/slide (1.62 * 0.45 = 0.729 -> 0.73). */
+  slidingHeight: 0.73,
   playerHalfWidth: 0.34,
   playerHalfDepth: 0.32,
   coyoteTime: GAME_TUNING.physics.coyoteTime,
@@ -1006,16 +1128,17 @@ export const DAILY_REWARD_SCHEDULE = [
   { day: 7, values: 160 },
 ];
 
-// Short, family-friendly 3-choice Values Questions linked to in-run moral values,
-// each with a brief respectful explanation shown after answering!
+// Short, family-friendly 3-choice Values Questions linked to in-run moral values.
+// Every question presents 3 plausible positive Islamic values with exactly one matching answer;
+// option order is shuffled on display via shuffleQuizQuestion().
 export const MORAL_QUIZ_QUESTIONS: MoralQuizQuestion[] = [
   {
     id: 'q_speech',
     relatedValueId: 'speech',
     questionAr: 'تجنب ذكر أخيك بما يكره في غيابه يدل على:',
     questionEn: 'Avoiding speaking ill of someone in their absence shows:',
-    optionsAr: ['حفظ اللسان', 'الغضب', 'الكسل'],
-    optionsEn: ['Guarding Speech', 'Anger', 'Laziness'],
+    optionsAr: ['حفظ اللسان', 'الصبر', 'التعاون'],
+    optionsEn: ['Guarding Speech', 'Patience', 'Cooperation'],
     correctIndex: 0,
     explanationAr: 'حفظ اللسان يصون القلوب ويحفظ المودة والاحترام بين الناس.',
     explanationEn: 'Guarding one’s speech protects hearts and preserves mutual respect.',
@@ -1023,10 +1146,10 @@ export const MORAL_QUIZ_QUESTIONS: MoralQuizQuestion[] = [
   {
     id: 'q_trust',
     relatedValueId: 'trustworthiness',
-    questionAr: 'إعادة الشيء إلى صاحبه تدل على:',
-    questionEn: 'Returning something entrusted to you to its owner shows:',
-    optionsAr: ['الأمانة', 'الإسراف', 'التسرع'],
-    optionsEn: ['Trustworthiness', 'Wastefulness', 'Haste'],
+    questionAr: 'إعادة الشيء الذي اؤتمنت عليه إلى صاحبه كاملاً تدل على:',
+    questionEn: 'Returning something entrusted to you intact to its owner shows:',
+    optionsAr: ['الأمانة', 'التواضع', 'الصبر'],
+    optionsEn: ['Trustworthiness', 'Humility', 'Patience'],
     correctIndex: 0,
     explanationAr: 'الأمانة تبني الثقة وتُشعر الجميع بالطمأنينة في المجتمع.',
     explanationEn: 'Trustworthiness builds confidence and peace within a community.',
@@ -1034,10 +1157,10 @@ export const MORAL_QUIZ_QUESTIONS: MoralQuizQuestion[] = [
   {
     id: 'q_kindness',
     relatedValueId: 'kindness',
-    questionAr: 'مساعدة من يحتاج دون انتظار مقابل تدل على:',
-    questionEn: 'Helping someone in need without expecting return shows:',
-    optionsAr: ['الإحسان', 'الأنانية', 'الإهمال'],
-    optionsEn: ['Kindness (Ihsan)', 'Selfishness', 'Neglect'],
+    questionAr: 'إتقان العمل ومساعدة الآخرين بلطف دون انتظار مقابل يدل على:',
+    questionEn: 'Doing good with excellence and helping gently without expecting return shows:',
+    optionsAr: ['الإحسان', 'الشكر', 'الأمانة'],
+    optionsEn: ['Kindness (Ihsan)', 'Gratitude', 'Trustworthiness'],
     correctIndex: 0,
     explanationAr: 'الإحسان يترك أثراً طيباً يدوم في نفوس الآخرين.',
     explanationEn: 'Genuine kindness leaves a lasting positive impact on others.',
@@ -1045,10 +1168,10 @@ export const MORAL_QUIZ_QUESTIONS: MoralQuizQuestion[] = [
   {
     id: 'q_patience',
     relatedValueId: 'patience',
-    questionAr: 'الصبر عند مواجهة الصعوبة يدل على:',
-    questionEn: 'Staying calm and steady when facing difficulty shows:',
-    optionsAr: ['الصبر', 'التسرع', 'الإهمال'],
-    optionsEn: ['Patience', 'Haste', 'Carelessness'],
+    questionAr: 'الثبات وهدوء النفس عند مواجهة الصعوبات والاختبارات يدل على:',
+    questionEn: 'Staying calm and steady when facing hardship and tests shows:',
+    optionsAr: ['الصبر', 'الصدق', 'التعاون'],
+    optionsEn: ['Patience', 'Honesty', 'Cooperation'],
     correctIndex: 0,
     explanationAr: 'الصبر يمنح الإنسان هدوءاً وثباتاً لتجاوز العقبات بحكمة.',
     explanationEn: 'Patience brings calm and strength to overcome challenges wisely.',
@@ -1058,8 +1181,8 @@ export const MORAL_QUIZ_QUESTIONS: MoralQuizQuestion[] = [
     relatedValueId: 'parents',
     questionAr: 'الاستماع للوالدين وخفض الصوت لهما والاهتمام بهما يُعدّ من:',
     questionEn: 'Listening gently and caring warmly for one’s parents reflects:',
-    optionsAr: ['بر الوالدين', 'الإسراف', 'التجاهل'],
-    optionsEn: ['Honoring Parents', 'Wastefulness', 'Indifference'],
+    optionsAr: ['بر الوالدين', 'الأمانة', 'التواضع'],
+    optionsEn: ['Honoring Parents', 'Trustworthiness', 'Humility'],
     correctIndex: 0,
     explanationAr: 'بر الوالدين من أعظم القيم وأجمل صور الوفاء والرحمة.',
     explanationEn: 'Honoring parents is among the highest expressions of gratitude and care.',
@@ -1067,10 +1190,10 @@ export const MORAL_QUIZ_QUESTIONS: MoralQuizQuestion[] = [
   {
     id: 'q_respect',
     relatedValueId: 'respect',
-    questionAr: 'الإنصات للآخرين ومعاملتهم بلطف مهما اختلفت آراؤهم يدل على:',
-    questionEn: 'Listening politely and treating others gently shows:',
-    optionsAr: ['السخرية', 'احترام الآخرين', 'الكبر'],
-    optionsEn: ['Mockery', 'Respect', 'Arrogance'],
+    questionAr: 'الإنصات للآخرين وتقديرهم ومعاملتهم بأدب مهما اختلفت آراؤهم يدل على:',
+    questionEn: 'Listening politely and treating others with dignity despite differing views shows:',
+    optionsAr: ['الصبر', 'احترام الآخرين', 'الصدقة'],
+    optionsEn: ['Patience', 'Respect', 'Charity'],
     correctIndex: 1,
     explanationAr: 'احترام الآخرين ينشر الألفة ويجعل التعامل اليومي أكثر رقياً.',
     explanationEn: 'Respect nurtures harmony and dignity in everyday life.',
@@ -1080,8 +1203,8 @@ export const MORAL_QUIZ_QUESTIONS: MoralQuizQuestion[] = [
     relatedValueId: 'honesty',
     questionAr: 'قول الحقيقة بوضوح حتى عندما يكون الأمر صعباً يُعبّر عن:',
     questionEn: 'Speaking the truth clearly even when it is difficult embodies:',
-    optionsAr: ['الصدق', 'الغش', 'الكسل'],
-    optionsEn: ['Honesty', 'Cheating', 'Laziness'],
+    optionsAr: ['الصدق', 'الأمانة', 'الصبر'],
+    optionsEn: ['Honesty', 'Trustworthiness', 'Patience'],
     correctIndex: 0,
     explanationAr: 'الصدق يهدي إلى الطمأنينة ويكسب صاحبه محبة الناس وثقتهم.',
     explanationEn: 'Honesty brings peace of mind and earns lasting trust.',
@@ -1091,8 +1214,8 @@ export const MORAL_QUIZ_QUESTIONS: MoralQuizQuestion[] = [
     relatedValueId: 'helping',
     questionAr: 'مبادرة الإنسان إلى عون جاره أو زميله عند الحاجة تُجسّد:',
     questionEn: 'Stepping forward to help a neighbor or classmate in need shows:',
-    optionsAr: ['الأنانية', 'مساعدة المحتاج', 'التسرع'],
-    optionsEn: ['Selfishness', 'Helping Others', 'Haste'],
+    optionsAr: ['الصدق', 'مساعدة المحتاج', 'التواضع'],
+    optionsEn: ['Honesty', 'Helping Others', 'Humility'],
     correctIndex: 1,
     explanationAr: 'مساعدة المحتاج تُدخل السرور على القلوب وتقوّي الترابط بين الناس.',
     explanationEn: 'Helping others brings comfort to hearts and strengthens community bonds.',
@@ -1102,8 +1225,8 @@ export const MORAL_QUIZ_QUESTIONS: MoralQuizQuestion[] = [
     relatedValueId: 'forgiveness',
     questionAr: 'التسامح والصفح عن خطأ صديق اعتذر بصدق يدل على:',
     questionEn: 'Forgiving a friend who sincerely apologizes reflects:',
-    optionsAr: ['الحسد', 'الغضب', 'العفو'],
-    optionsEn: ['Envy', 'Anger', 'Forgiveness'],
+    optionsAr: ['الأمانة', 'الصدق', 'العفو'],
+    optionsEn: ['Trustworthiness', 'Honesty', 'Forgiveness'],
     correctIndex: 2,
     explanationAr: 'العفو يصفّي النفوس ويحوّل الخلاف إلى مودة وسلام.',
     explanationEn: 'Forgiveness clears the heart and turns tension into peace.',
@@ -1113,8 +1236,8 @@ export const MORAL_QUIZ_QUESTIONS: MoralQuizQuestion[] = [
     relatedValueId: 'cooperation',
     questionAr: 'العمل مع الزملاء بروح الفريق لإنجاز عمل نافع يدل على:',
     questionEn: 'Working together with teammates to complete a helpful task shows:',
-    optionsAr: ['التعاون', 'التسرع', 'الإهمال'],
-    optionsEn: ['Cooperation', 'Haste', 'Neglect'],
+    optionsAr: ['التعاون', 'التواضع', 'حفظ اللسان'],
+    optionsEn: ['Cooperation', 'Humility', 'Guarding Speech'],
     correctIndex: 0,
     explanationAr: 'التعاون يجمع الجهود ويجعل تحقيق الخير أسهل وأجمل.',
     explanationEn: 'Cooperation unites effort and makes achieving good easier together.',

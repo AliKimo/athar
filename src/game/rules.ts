@@ -277,16 +277,374 @@ export function overlapsSafeLandingZone(
 }
 
 /**
- * Natural athletic jump (NO unnecessary somersault flips or acrobatic body rotations):
- * explosive single-foot push-off -> balanced mid-air posture with light knee tuck -> shock-absorbing landing.
+ * Predicts total airtime (seconds) for a jump with asymmetric upward/downward gravity
+ * and brief apex hang time of reduced gravity near peak.
  */
-export function shouldTriggerJumpFlip(_params: {
+export function predictJumpAirtime(
+  vy: number,
+  gravityUp: number = PLAYER_PHYSICS.gravity,
+  gravityDown: number = PLAYER_PHYSICS.gravityDown,
+  apexHangTime: number = PLAYER_PHYSICS.apexHangTime
+): number {
+  if (vy <= 0 || gravityUp <= 0 || gravityDown <= 0) return 0;
+  const tUp = vy / gravityUp;
+  const peakHeight = (vy * vy) / (2 * gravityUp);
+  const tDown = Math.sqrt((2 * peakHeight) / gravityDown);
+  const effectiveHang = apexHangTime * (1 - PLAYER_PHYSICS.apexGravityFactor);
+  return Math.round((tUp + tDown + effectiveHang) * 1000) / 1000;
+}
+
+/** Smooth C1 Hermite interpolation clamped to [0, 1]. */
+export function smoothstep01(edge0: number, edge1: number, x: number): number {
+  if (edge0 === edge1) return x < edge0 ? 0 : 1;
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/** Shortest signed angular difference from `fromRad` to `toRad` in [-PI, PI]. */
+export function shortestAngleDelta(fromRad: number, toRad: number): number {
+  const twoPi = Math.PI * 2;
+  let diff = (toRad - fromRad) % twoPi;
+  if (diff > Math.PI) diff -= twoPi;
+  if (diff < -Math.PI) diff += twoPi;
+  return diff;
+}
+
+/** Wraps `angleRad` by integer multiples of 2*PI to sit closest to `referenceRad` (zero 360° unwind snaps). */
+export function wrapAngleNear(angleRad: number, referenceRad: number): number {
+  return referenceRad - shortestAngleDelta(angleRad, referenceRad);
+}
+
+/**
+ * Evaluates a continuous, natural gravity curve across the entire jump arc:
+ * - Smoothly decelerates into the apex (vy -> 0) with a soft cosine hang bell
+ * - Smoothly blends ascent gravity into stronger descent gravity across [-apexBand, +apexBand]
+ *   so there is NEVER a sharp binary switch at vy = 0.
+ */
+export function evaluateSmoothJumpGravity(params: {
+  vy: number;
+  gravityUp: number;
+  gravityDown: number;
+  apexTransitionBandVy?: number;
+  apexGravityFactor?: number;
+  isFastDrop?: boolean;
+  fastFallGravity?: number;
+}): number {
+  if (params.isFastDrop) {
+    return params.fastFallGravity ?? PLAYER_PHYSICS.fastFallGravity;
+  }
+  const band = Math.max(
+    0.5,
+    params.apexTransitionBandVy ?? GAME_TUNING.physics.apexTransitionBandVy
+  );
+  const apexFactor = Math.max(
+    0.15,
+    Math.min(1, params.apexGravityFactor ?? PLAYER_PHYSICS.apexGravityFactor)
+  );
+  // Smooth 0 -> 1 transition from ascent (vy = +band) through apex (0) to descent (vy = -band)
+  const descentBlend = smoothstep01(band, -band, params.vy);
+  const baseGrav =
+    params.gravityUp + (params.gravityDown - params.gravityUp) * descentBlend;
+
+  // Smooth bell-shaped apex hang reduction peaking softly at vy = 0
+  const absVy = Math.abs(params.vy);
+  const apexBell =
+    absVy < band ? Math.pow(Math.cos((absVy / band) * (Math.PI * 0.5)), 2) : 0;
+  return baseGrav * (1 - (1 - apexFactor) * apexBell);
+}
+
+export interface VerticalJumpState {
+  y: number;
+  vy: number;
+}
+
+export interface VerticalJumpStepResult {
+  y: number;
+  vy: number;
+  landed: boolean;
+  impactSpeed: number;
+}
+
+/**
+ * Frame-rate-independent fixed-substep midpoint (Velocity-Verlet) integrator for vertical jump physics.
+ * Guarantees virtually identical jump peak height, arc smoothness, and touchdown timing at 20, 30, 60, and 120 FPS.
+ */
+export function stepVerticalJumpPhysics(
+  state: VerticalJumpState,
+  dt: number,
+  params: {
+    floorY: number;
+    gravityUp: number;
+    gravityDown: number;
+    isFastDrop?: boolean;
+    fastFallGravity?: number;
+    apexTransitionBandVy?: number;
+    apexGravityFactor?: number;
+    fixedSubstepDt?: number;
+    maxSubsteps?: number;
+  }
+): VerticalJumpStepResult {
+  let y = state.y;
+  let vy = state.vy;
+  const safeDt = Math.max(0, dt);
+  if (safeDt <= 0) {
+    return { y, vy, landed: false, impactSpeed: 0 };
+  }
+
+  const fixedStep = Math.max(
+    1 / 240,
+    params.fixedSubstepDt ?? GAME_TUNING.physics.fixedSubstepDt
+  );
+  const maxSubsteps = Math.max(
+    1,
+    params.maxSubsteps ?? GAME_TUNING.physics.maxSubstepsPerFrame
+  );
+  const substeps = Math.min(maxSubsteps, Math.max(1, Math.ceil(safeDt / fixedStep)));
+  const subDt = safeDt / substeps;
+
+  let landed = false;
+  let impactSpeed = 0;
+
+  for (let i = 0; i < substeps; i++) {
+    const g0 = evaluateSmoothJumpGravity({
+      vy,
+      gravityUp: params.gravityUp,
+      gravityDown: params.gravityDown,
+      apexTransitionBandVy: params.apexTransitionBandVy,
+      apexGravityFactor: params.apexGravityFactor,
+      isFastDrop: params.isFastDrop,
+      fastFallGravity: params.fastFallGravity,
+    });
+    const midVy = vy - g0 * (subDt * 0.5);
+    const gMid = evaluateSmoothJumpGravity({
+      vy: midVy,
+      gravityUp: params.gravityUp,
+      gravityDown: params.gravityDown,
+      apexTransitionBandVy: params.apexTransitionBandVy,
+      apexGravityFactor: params.apexGravityFactor,
+      isFastDrop: params.isFastDrop,
+      fastFallGravity: params.fastFallGravity,
+    });
+    const nextVy = vy - gMid * subDt;
+    const nextY = y + 0.5 * (vy + nextVy) * subDt;
+
+    if (nextY <= params.floorY && nextVy <= 0) {
+      impactSpeed = Math.abs(vy);
+      y = params.floorY;
+      vy = 0;
+      landed = true;
+      break;
+    }
+
+    y = nextY;
+    vy = nextVy;
+  }
+
+  return { y, vy, landed, impactSpeed };
+}
+
+/**
+ * Estimates exact remaining airborne time (seconds) until touching `floorY` from current height & vertical velocity.
+ * Adapts automatically when landing on elevated surfaces (bus roofs / ramps) or falling off ledges.
+ */
+export function computeRemainingAirtime(
+  heightAboveFloor: number,
+  vy: number,
+  gravityUp: number = PLAYER_PHYSICS.gravity,
+  gravityDown: number = PLAYER_PHYSICS.gravityDown
+): number {
+  const h = Math.max(0, heightAboveFloor);
+  const gUp = Math.max(1, gravityUp);
+  const gDown = Math.max(1, gravityDown);
+
+  if (vy > 0) {
+    const tUp = vy / gUp;
+    const peakH = h + (vy * vy) / (2 * gUp);
+    const tDown = Math.sqrt((2 * Math.max(0, peakH)) / gDown);
+    const hangBonus =
+      GAME_TUNING.physics.apexHangTimeS * (1 - PLAYER_PHYSICS.apexGravityFactor) * 0.7;
+    return Math.max(0, tUp + tDown + hangBonus);
+  }
+
+  if (h <= 0.001) return 0;
+  const vDown = -vy;
+  const disc = vDown * vDown + 2 * gDown * h;
+  return Math.max(0, (-vDown + Math.sqrt(disc)) / gDown);
+}
+
+/**
+ * Advances flip progress [0..1] synchronized dynamically with remaining airtime so the 360° rotation
+ * always completes smoothly BEFORE touching down (with a clean upright landing-prep margin) and is never cut off.
+ */
+export function advanceSynchronizedFlip(params: {
+  progress: number;
+  dt: number;
+  nominalDuration: number;
+  remainingAirtime: number;
+  landingPrepMarginS?: number;
+  maxCatchupSpeedScale?: number;
+}): { progress: number; completed: boolean } {
+  if (params.progress >= 1) {
+    return { progress: 1, completed: true };
+  }
+  const safeDur = Math.max(0.28, params.nominalDuration);
+  const baseRate = 1 / safeDur;
+  const lead = params.landingPrepMarginS ?? GAME_TUNING.flips.landingPrepMarginS;
+  const maxScale =
+    params.maxCatchupSpeedScale ?? GAME_TUNING.flips.maxCatchupSpeedScale;
+
+  let effectiveRate = baseRate;
+  if (params.remainingAirtime > 0) {
+    const targetWindow = Math.max(0.035, params.remainingAirtime - lead);
+    const neededRate = (1 - params.progress) / targetWindow;
+    if (neededRate > baseRate) {
+      effectiveRate = Math.min(baseRate * maxScale, neededRate);
+    }
+  } else {
+    // Already at ground margin: finish smoothly at max catch-up rate
+    effectiveRate = baseRate * maxScale;
+  }
+
+  const next = Math.min(1, params.progress + Math.max(0, params.dt) * effectiveRate);
+  return { progress: next, completed: next >= 1 };
+}
+
+/**
+ * Smooth C2 ease-in-out curve for 360° flip angular progression:
+ * gentle spin-in from takeoff, brisk athletic mid-air tuck rotation, smooth deceleration into upright landing.
+ */
+export function evaluateSmoothFlipProgress(rawProgress: number): number {
+  const t = Math.max(0, Math.min(1, rawProgress));
+  // Blend of cubic and quintic smootherstep for silky entry/exit angular velocity
+  const smoother = t * t * t * (t * (t * 6 - 15) + 10);
+  const smooth = t * t * (3 - 2 * t);
+  return smooth * 0.35 + smoother * 0.65;
+}
+
+/**
+ * Continuous normalized jump pose weights across Takeoff Ascent, Apex Tuck, and Landing Prep Descent.
+ * Eliminates all abrupt boolean switches in jump limb poses (weights always sum to 1.0).
+ */
+export function evaluateJumpPosePhases(
+  playerVy: number,
+  refVy = 11.5
+): { ascent: number; apex: number; descent: number } {
+  const vNorm = Math.max(-1, Math.min(1, playerVy / Math.max(1, refVy)));
+  const ascent = smoothstep01(0.08, 0.82, vNorm);
+  const descent = smoothstep01(0.08, 0.82, -vNorm);
+  const apex = Math.max(0, 1 - ascent - descent);
+  const total = ascent + apex + descent;
+  if (total <= 0) return { ascent: 0, apex: 1, descent: 0 };
+  return {
+    ascent: ascent / total,
+    apex: apex / total,
+    descent: descent / total,
+  };
+}
+
+/**
+ * Smooth cushioned landing absorption envelope [0..1]:
+ * - Compresses smoothly down into knees over [0, peakFrac] (soft ease-out)
+ * - Springs smoothly back up into full running stride over [peakFrac, 1] (C1 ease-in-out)
+ */
+export function evaluateLandingAbsorption(
+  progress: number,
+  peakFrac: number = GAME_TUNING.animation.landingAbsorbPeakFrac
+): number {
+  const p = Math.max(0, Math.min(1, progress));
+  const peak = Math.max(0.1, Math.min(0.6, peakFrac));
+  if (p <= 0 || p >= 1) return 0;
+  if (p < peak) {
+    return Math.sin((p / peak) * (Math.PI * 0.5));
+  }
+  const u = (p - peak) / (1 - peak);
+  return 1 - u * u * (3 - 2 * u);
+}
+
+export interface JumpFlipDecision {
+  shouldFlip: boolean;
+  /** 1 = forward front flip (360°), -1 = occasional backflip (-360°). */
+  direction: 1 | -1;
+  /** Duration (s) scaled to predicted airtime so rotation finishes before touchdown. */
+  duration: number;
+}
+
+/**
+ * Decides whether a jump triggers a cosmetic 360° flip around body center of mass:
+ * - Never triggers on hoverboard (keeps sideways Ollie board stance intact).
+ * - Always triggers on super jumps («قفزات التواضع») or obstacle-clearing jumps with long airtime.
+ * - Otherwise triggers with configurable GAME_TUNING.flips.randomChance (~28%) when airtime suffices.
+ * - Occasional ~10% chance of a backflip; duration is scaled to finish cleanly before landing.
+ */
+export function decideJumpFlip(params: {
   hasHoverboard: boolean;
   isHighJump: boolean;
+  clearingObstacle?: boolean;
+  predictedAirtime: number;
+  previousWasFlip: boolean;
+  rng?: () => number;
+}): JumpFlipDecision {
+  if (params.hasHoverboard) {
+    return { shouldFlip: false, direction: 1, duration: 0 };
+  }
+  const minAir = GAME_TUNING.flips.minAirtimeS;
+  if (params.predictedAirtime < minAir) {
+    return { shouldFlip: false, direction: 1, duration: 0 };
+  }
+
+  const rand = params.rng ?? Math.random;
+  let shouldFlip = false;
+  if (params.isHighJump) {
+    shouldFlip = true;
+  } else if (params.clearingObstacle) {
+    shouldFlip = true;
+  } else if (!params.previousWasFlip) {
+    shouldFlip = rand() < GAME_TUNING.flips.randomChance;
+  }
+
+  if (!shouldFlip) {
+    return { shouldFlip: false, direction: 1, duration: 0 };
+  }
+
+  const isBackflip = rand() < GAME_TUNING.flips.backflipChance;
+  const duration = Math.max(
+    0.34,
+    Math.round(params.predictedAirtime * GAME_TUNING.flips.finishFraction * 1000) /
+      1000
+  );
+  return {
+    shouldFlip: true,
+    direction: isBackflip ? -1 : 1,
+    duration,
+  };
+}
+
+/**
+ * Convenience boolean wrapper around decideJumpFlip().
+ */
+export function shouldTriggerJumpFlip(params: {
+  hasHoverboard: boolean;
+  isHighJump: boolean;
+  clearingObstacle?: boolean;
+  predictedAirtime?: number;
   previousWasFlip: boolean;
   rng?: () => number;
 }): boolean {
-  return false;
+  const defaultAir = params.isHighJump
+    ? predictJumpAirtime(
+        PLAYER_PHYSICS.highJumpVelocity,
+        PLAYER_PHYSICS.highJumpGravity,
+        PLAYER_PHYSICS.highJumpGravityDown
+      )
+    : predictJumpAirtime(
+        PLAYER_PHYSICS.jumpVelocity,
+        PLAYER_PHYSICS.gravity,
+        PLAYER_PHYSICS.gravityDown
+      );
+  return decideJumpFlip({
+    ...params,
+    predictedAirtime: params.predictedAirtime ?? defaultAir,
+  }).shouldFlip;
 }
 
 /**
@@ -358,16 +716,19 @@ export function computeSupportFloorY(
       if (relZ >= rampEndZ && relZ <= rampStartZ + 0.35) {
         const t = Math.max(0, Math.min(1, (rampStartZ - relZ) / spec.rampLength));
         const rampY = t * spec.roofY;
-        if (player.y >= rampY - 0.85) {
+        // Smoothly elevate groundY from 0 to roofY when ascending the ramp without teleporting up sheer walls
+        if (player.y >= rampY - 0.35) {
           maxFloor = Math.max(maxFloor, rampY);
         }
       } else if (relZ < rampEndZ && relZ >= -oHalfD - 0.35) {
-        if (player.y >= spec.roofY - 0.72) {
+        // Strict rooftop support: ONLY stand on vehicle roof when player.y >= roofY - 0.25 (zero teleport!)
+        if (player.y >= spec.roofY - 0.25) {
           maxFloor = Math.max(maxFloor, spec.roofY);
         }
       }
     } else {
-      if (player.y >= spec.roofY - 0.68) {
+      // Strict rooftop support: ONLY stand on vehicle roof when player.y >= roofY - 0.25 (zero teleport!)
+      if (player.y >= spec.roofY - 0.25) {
         maxFloor = Math.max(maxFloor, spec.roofY);
       }
     }
@@ -377,8 +738,46 @@ export function computeSupportFloorY(
 }
 
 /**
- * Computes surface elevation Y and ramp pitch angle for the «الغفلة» ground shadow so it climbs
- * smoothly up vehicle ramps and glides across bus/car rooftops right behind the runner.
+ * Pure Jump-Cancel / Fast-Drop helper:
+ * Swiping down while airborne immediately cancels upward jump velocity, applies rapid downward
+ * pull (fastDropForce = -48), and sets queuedSlide = true so sliding starts on touchdown.
+ */
+export function applyAirborneFastDrop(params: {
+  playerY: number;
+  floorY: number;
+  playerVy: number;
+  fastDropForce?: number;
+}): { vy: number; fastDropped: boolean; queuedSlide: boolean } {
+  const dropForce = params.fastDropForce ?? PLAYER_PHYSICS.fastDropForce;
+  const isAirborne = params.playerY > params.floorY + 0.08;
+  if (!isAirborne) {
+    return {
+      vy: params.playerVy,
+      fastDropped: false,
+      queuedSlide: false,
+    };
+  }
+  return {
+    vy: Math.min(params.playerVy, dropForce),
+    fastDropped: true,
+    queuedSlide: true,
+  };
+}
+
+/**
+ * Pure Shield clearing range check:
+ * On shield collision («حماية التوكل»), destroys all obstacles within `range` (25) units ahead.
+ */
+export function isWithinShieldClearRange(
+  obstacleZ: number,
+  range = 25
+): boolean {
+  return obstacleZ <= 2.5 && obstacleZ >= -Math.abs(range);
+}
+
+/**
+ * Computes surface elevation Y and ramp pitch angle for the «الغفلة» chaser so it climbs
+ * smoothly up vehicle ramps and tracks bus/car rooftops behind the runner.
  */
 export function computeChaserSurface(
   chaser: { x: number; z: number },
@@ -423,8 +822,6 @@ export function computeChaserSurface(
     }
   }
 
-  // If runner is already elevated on a car/bus rooftop and shadow is trailing off the rear edge
-  // (not actively climbing a ramp slope), carry the shadow smoothly up with the runner so it never gets stuck below.
   if (bestPitch === 0 && playerFloorY > 0.25 && bestY < playerFloorY * 0.72) {
     bestY = playerFloorY;
     bestPitch = 0;
@@ -434,9 +831,11 @@ export function computeChaserSurface(
 }
 
 /**
- * Fair, real-geometry collision detection:
- * - Only collides when the player's actual collider touches the real hazardous body of the obstacle.
- * - Clean jump clearance and clean slide clearance NEVER trigger phantom hits.
+ * Strict, real-geometry collision detection:
+ * - Low barriers: ONLY passable by jumping over; sliding into them is a real collision.
+ * - High barriers: ONLY passable by sliding underneath.
+ * - Vehicles: Frontal/side collision whenever player.y < vehicle.roofY - 0.25;
+ *   rooftop running ONLY when player.y >= vehicle.roofY - 0.25 (zero roof teleport).
  */
 export function checkObstacleCollision(
   player: PlayerCollider,
@@ -453,7 +852,6 @@ export function checkObstacleCollision(
       ? PLAYER_PHYSICS.slidingHeight
       : PLAYER_PHYSICS.standingHeight);
 
-  // Tight bounds matching the solid hazardous obstacle geometry (excludes non-hazardous trim)
   const oHalfW = spec.width * 0.43;
   const oHalfD = spec.length * 0.45;
 
@@ -465,17 +863,22 @@ export function checkObstacleCollision(
     return false;
   }
 
-  // Bus ramp entry is always safe to ascend
+  // Bus ramp inclined front entry smoothly elevates player to roof
   if (obstacle.kind === 'bus_with_ramp' && spec.rampLength) {
     const relZ = player.z - obstacle.z;
-    const rampEndZ = spec.length * 0.5 - spec.rampLength;
-    if (relZ >= rampEndZ - 0.35) {
-      return false;
+    const rampStartZ = spec.length * 0.5;
+    const rampEndZ = rampStartZ - spec.rampLength;
+    if (relZ >= rampEndZ - 0.25 && relZ <= rampStartZ + 0.35) {
+      const t = Math.max(0, Math.min(1, (rampStartZ - relZ) / spec.rampLength));
+      const rampY = t * (spec.roofY ?? spec.height);
+      if (pBottom >= rampY - 0.35) {
+        return false;
+      }
     }
   }
 
-  // Running cleanly on a bus/truck rooftop never collides
-  if (spec.roofY && pBottom >= spec.roofY - 0.52) {
+  // Strict vehicle rooftop split: ONLY safe above roofY - 0.25; below that is a real collision!
+  if (spec.roofY && pBottom >= spec.roofY - 0.25) {
     return false;
   }
 
@@ -491,7 +894,7 @@ export function checkObstacleCollision(
     return false; // Jumped cleanly over
   }
   if (pTop <= oBottom + margin) {
-    return false; // Slid cleanly underneath
+    return false; // Slid cleanly underneath high barrier (fails for low barriers where oBottom === 0)
   }
 
   return true;
@@ -547,31 +950,28 @@ export function evaluateStumble(
 
 export interface SideCollisionEscalationResult {
   fatal: boolean;
-  nextStage: 1 | 2 | 3;
+  nextStage: 1 | 2;
   closeness: number;
 }
 
 /**
- * 3-stage Side-Collision «الغفلة» Escalation:
- * - 1st side hit (0 -> 1): «الغفلة» appears and approaches behind the runner (non-fatal)
- * - 2nd side hit (1 -> 2): «الغفلة» surges much closer to the runner's heels (non-fatal, urgent!)
- * - 3rd side hit (2 -> 3): «الغفلة» overtakes and engulfs the runner (fatal blackout fall!)
+ * Subway-Surfers 2-Stumble Side-Swipe «الغفلة» Escalation:
+ * - 1st side-swipe stumble (stage 0 -> 1): Non-fatal! Bounces player back to prevLane with light shake
+ *   and pulls «الغفلة» close behind the runner for several seconds.
+ * - 2nd stumble while «الغفلة» is close (stage >= 1 -> 2): Fatal defeat!
  */
 export function evaluateSideCollisionEscalation(
   currentStage: number
 ): SideCollisionEscalationResult {
-  const clamped = Math.max(0, Math.min(2, Math.floor(currentStage)));
+  const clamped = Math.max(0, Math.floor(currentStage));
   if (clamped === 0) {
-    return { fatal: false, nextStage: 1, closeness: 0.42 };
+    return { fatal: false, nextStage: 1, closeness: 0.85 };
   }
-  if (clamped === 1) {
-    return { fatal: false, nextStage: 2, closeness: 0.94 };
-  }
-  return { fatal: true, nextStage: 3, closeness: 1.35 };
+  return { fatal: true, nextStage: 2, closeness: 1.35 };
 }
 
 /**
- * Computes «الغفلة» ground shadow closeness (0..1.35) from current escalation stage
+ * Computes «الغفلة» chaser closeness (0..1.35) from current escalation stage
  * and positive moral values collected toward pushing it back.
  */
 export function computeChaserCloseness(
@@ -579,37 +979,29 @@ export function computeChaserCloseness(
   positivesTowardRecovery = 0
 ): number {
   if (sideHitStage <= 0) return 0;
-  if (sideHitStage >= 3) return 1.35;
+  if (sideHitStage >= 2) return 1.35;
   const recoveryPull = Math.max(0, Math.min(2, positivesTowardRecovery)) * 0.08;
-  if (sideHitStage === 1) {
-    return Math.max(0.24, Math.round((0.44 - recoveryPull) * 100) / 100);
-  }
-  return Math.max(0.76, Math.round((0.94 - recoveryPull) * 100) / 100);
+  return Math.max(0.55, Math.round((0.85 - recoveryPull) * 100) / 100);
 }
 
 /**
- * Computes progressive visual intensity (0..1) of the «الغفلة» shadow across the 3 side-collision stages:
- * - Stage 0: 0 (hidden)
- * - Stage 1 (1st side hit): ~0.48 (creeping dark presence)
- * - Stage 2 (2nd side hit): ~0.88 (intense looming shadow right at heels)
- * - Stage 3 (3rd side hit): 1.0 (full engulfing shadow consumption)
+ * Computes visual intensity (0..1) of the «الغفلة» pursuit:
+ * - Stage 0: 0 (hidden or receding intro)
+ * - Stage 1 (1st side stumble): ~0.82 (close pursuit behind runner)
+ * - Stage 2 (2nd stumble while close): 1.0 (overtaking defeat)
  */
 export function computeGhaflaShadowIntensity(
   sideHitStage: number,
   positivesTowardRecovery = 0
 ): number {
   if (sideHitStage <= 0) return 0;
-  if (sideHitStage >= 3) return 1.0;
-  const recoverySoften = Math.max(0, Math.min(2, positivesTowardRecovery)) * 0.06;
-  if (sideHitStage === 1) {
-    return Math.max(0.32, Math.round((0.5 - recoverySoften) * 100) / 100);
-  }
-  return Math.max(0.74, Math.round((0.88 - recoverySoften) * 100) / 100);
+  if (sideHitStage >= 2) return 1.0;
+  const recoverySoften = Math.max(0, Math.min(2, positivesTowardRecovery)) * 0.08;
+  return Math.max(0.52, Math.round((0.82 - recoverySoften) * 100) / 100);
 }
 
 /**
- * Collecting 3 consecutive positive moral values pushes «الغفلة» back by one stage
- * (Stage 2 -> Stage 1, Stage 1 -> Stage 0 clear).
+ * Collecting 3 consecutive positive moral values pushes «الغفلة» back and clears stage 1 -> 0.
  */
 export function applyChaserPositiveRecovery(
   sideHitStage: number,
@@ -707,6 +1099,18 @@ export function computeEffectiveMultiplier(
   }
   const combined = mult * Math.max(1.0, permanentMultiplier);
   return Math.round(combined * 10) / 10;
+}
+
+/**
+ * Monotonically tracks the true highest multiplier reached at any point during a run
+ * (including temporary 2× power-up boosts) so the round summary always matches HUD peaks.
+ */
+export function trackBestMultiplier(
+  currentBest: number,
+  activeMultiplier: number
+): number {
+  const rounded = Math.round(Math.max(1.0, activeMultiplier) * 10) / 10;
+  return Math.max(Math.round(Math.max(1.0, currentBest) * 10) / 10, rounded);
 }
 
 /**
@@ -1142,6 +1546,74 @@ const MOVING_OBSTACLES: ObstacleKind[] = [
   'moving_truck',
 ];
 
+/**
+ * Computes minimum safe longitudinal reaction distance (meters) at current speed:
+ * speed * GAME_TUNING.obstacles.minReactionTimeS (default speed * 1.6s).
+ */
+export function computeMinReactionDistance(currentSpeed: number): number {
+  const safeSpeed = Math.max(BASE_START_SPEED, currentSpeed);
+  return Math.round(safeSpeed * GAME_TUNING.obstacles.minReactionTimeS * 100) / 100;
+}
+
+/** Returns true for tall/non-jumpable vehicles that cannot be cleared by a normal ground jump or ramp. */
+export function isNonJumpableVehicle(kind: ObstacleKind): boolean {
+  return SOLID_BLOCKERS.includes(kind);
+}
+
+/**
+ * Checks whether two obstacle rows (e.g., trailing row of previous pattern + leading row of next pattern)
+ * remain fair when separated by `zSeparation` meters at `currentSpeed`:
+ * - If `zSeparation >= computeMinReactionDistance(currentSpeed)` (speed * 1.6s), always fair.
+ * - If closer than reaction distance, the combined non-jumpable vehicles across both rows must NOT
+ *   block all 3 lanes (at least one lane must remain open, have a bus_with_ramp, or a jumpable/slideable obstacle).
+ */
+export function areConsecutiveRowsFair(
+  rowA: Pick<SpawnedObstacleSpec, 'lane' | 'kind'>[],
+  rowB: Pick<SpawnedObstacleSpec, 'lane' | 'kind'>[],
+  zSeparation: number,
+  currentSpeed: number
+): boolean {
+  const isSingleRowFair = (row: Pick<SpawnedObstacleSpec, 'lane' | 'kind'>[]) => {
+    if (row.length === 0) return true;
+    const blocked = new Set<LaneIndex>();
+    const ramps = new Set<LaneIndex>();
+    for (const obs of row) {
+      if (obs.kind === 'bus_with_ramp') {
+        ramps.add(obs.lane);
+      } else if (isNonJumpableVehicle(obs.kind)) {
+        blocked.add(obs.lane);
+      }
+    }
+    return ALL_LANES.some((lane) => !blocked.has(lane) || ramps.has(lane));
+  };
+
+  if (!isSingleRowFair(rowA) || !isSingleRowFair(rowB)) return false;
+
+  const minDist = computeMinReactionDistance(currentSpeed);
+  if (zSeparation >= minDist) return true;
+
+  return isSingleRowFair([...rowA, ...rowB]);
+}
+
+/**
+ * Jump-Shoes («قفزات التواضع») Lane Coin Sweep selector:
+ * Picks ONLY uncollected coins in the player's current lane along the flight corridor [minZ, maxZ],
+ * ordered nearest-to-farthest (descending Z, since player runs toward -Z) so coins pop sequentially.
+ */
+export function selectLaneSweepCoins<
+  T extends { lane: LaneIndex; z: number; collected: boolean }
+>(coins: T[], playerLane: LaneIndex, minZ: number, maxZ: number): T[] {
+  return coins
+    .filter(
+      (c) =>
+        !c.collected &&
+        c.lane === playerLane &&
+        c.z <= maxZ &&
+        c.z >= minZ
+    )
+    .sort((a, b) => b.z - a.z);
+}
+
 export function isRowSolvable(obstacles: SpawnedObstacleSpec[]): boolean {
   if (obstacles.length === 0) return true;
   for (const lane of ALL_LANES) {
@@ -1326,6 +1798,40 @@ export function pickQuizQuestionForRun(
   );
   const pool = matched.length > 0 ? matched : MORAL_QUIZ_QUESTIONS;
   return pool[Math.min(pool.length - 1, Math.floor(rng() * pool.length))];
+}
+
+/**
+ * Returns a copy of a Values Quiz question with its 3 plausible options randomly shuffled
+ * and `correctIndex` remapped cleanly to the shuffled position of the true answer.
+ */
+export function shuffleQuizQuestion(
+  question: MoralQuizQuestion,
+  rng: () => number = Math.random
+): MoralQuizQuestion {
+  const indices: [number, number, number] = [0, 1, 2];
+  for (let i = indices.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.max(0, Math.min(0.9999, rng())) * (i + 1));
+    const tmp = indices[i];
+    indices[i] = indices[j];
+    indices[j] = tmp;
+  }
+  const optionsAr: [string, string, string] = [
+    question.optionsAr[indices[0]],
+    question.optionsAr[indices[1]],
+    question.optionsAr[indices[2]],
+  ];
+  const optionsEn: [string, string, string] = [
+    question.optionsEn[indices[0]],
+    question.optionsEn[indices[1]],
+    question.optionsEn[indices[2]],
+  ];
+  const newCorrect = indices.indexOf(question.correctIndex) as 0 | 1 | 2;
+  return {
+    ...question,
+    optionsAr,
+    optionsEn,
+    correctIndex: newCorrect,
+  };
 }
 
 export interface RunMissionMetrics {

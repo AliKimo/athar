@@ -6,7 +6,6 @@ import {
   ArrowRight,
   ArrowUp,
   Pause,
-  Sparkles,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -259,74 +258,6 @@ export function GameplayHUD({
                 )}
               </div>
             </div>
-
-            {/* Active Power-Up Timer Strip — Positioned HIGH below top scoreboard (well clear of bottom thumb zone) */}
-            {hud.activePowerUps.length > 0 && (
-              <div
-                data-testid="hud-active-powerups"
-                className="flex flex-wrap items-center gap-1.5"
-              >
-                {hud.activePowerUps.map((pu) => {
-                  const def = POWERUP_DEFS[pu.type];
-                  const pct = Math.max(
-                    0,
-                    Math.min(100, (pu.remaining / pu.duration) * 100)
-                  );
-                  const isExpiring = pu.remaining <= 2.0;
-                  return (
-                    <div
-                      key={pu.type}
-                      data-testid={`hud-powerup-${pu.type}`}
-                      data-expiring={isExpiring ? 'true' : 'false'}
-                      className={`animate-powerup-in flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-[#08121e]/94 border shadow-lg min-w-[148px] ${
-                        isExpiring ? 'animate-pulse' : ''
-                      }`}
-                      style={{
-                        borderColor: isExpiring ? '#fb7185' : `${def.color}e0`,
-                        boxShadow: isExpiring
-                          ? '0 4px 18px rgba(251, 113, 133, 0.45)'
-                          : `0 4px 18px ${def.color}42`,
-                      }}
-                    >
-                      <PowerUpIcon type={pu.type} size={20} />
-                      <div className="flex flex-col flex-1 min-w-0">
-                        <div className="flex items-center justify-between gap-2 text-xs sm:text-[13px] [text-shadow:0_1px_3px_rgba(0,0,0,0.9)]">
-                          <span className="font-extrabold text-[#f8fafc] truncate">
-                            {lang === 'ar' ? def.ar : def.en}
-                          </span>
-                          <span
-                            className={`font-mono-num font-black shrink-0 ${
-                              isExpiring ? 'text-[#fb7185]' : 'text-[#fde047]'
-                            }`}
-                          >
-                            {pu.remaining.toFixed(1)}s
-                          </span>
-                        </div>
-                        <div className="h-2 w-full bg-white/14 rounded-full overflow-hidden mt-1">
-                          <div
-                            className="h-full rounded-full transition-all duration-100"
-                            style={{
-                              width: `${pct}%`,
-                              backgroundColor: isExpiring ? '#f43f5e' : def.color,
-                            }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* One-Time First-Run Multiplier Explanation (hidden while active power-up cards are shown) */}
-            {hud.showMultiplierIntroHint && hud.activePowerUps.length === 0 && (
-              <div
-                data-testid="hud-multiplier-hint"
-                className="animate-modal-in px-3.5 py-1.5 rounded-xl bg-[#08121e]/92 border border-[#fbbf24]/55 text-[#fef08a] text-xs sm:text-sm font-bold shadow-md [text-shadow:0_1px_3px_rgba(0,0,0,0.88)] max-w-[300px]"
-              >
-                {t.multiplierFirstRunHint}
-              </div>
-            )}
           </div>
 
           {/* Utility Controls (Mute & Pause) + Incoming Vehicle / Chaser Warnings */}
@@ -365,115 +296,153 @@ export function GameplayHUD({
               </button>
             </div>
 
-            {/* Oncoming Moving Vehicle Warning (>=1.2s ahead) */}
-            {hud.vehicleWarnings.length > 0 && (
-              <div
-                data-testid="hud-vehicle-warning"
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#7c1d1d]/95 border border-[#f97316]/90 text-[#fef08a] text-xs sm:text-sm font-extrabold animate-pulse shadow-[0_6px_18px_rgba(249,115,22,0.35)] [text-shadow:0_1px_3px_rgba(0,0,0,0.85)]"
-              >
-                <AlertTriangle className="w-4 h-4 shrink-0 text-[#fbbf24]" />
-                <span>{t.vehicleIncoming}</span>
-              </div>
-            )}
-
-            {/* Chaser «الغفلة» Stage-Aware Status Cue */}
-            {hud.chaserActive && (
-              <div
-                data-testid="hud-chaser-warning"
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold shadow-md max-w-[330px] sm:max-w-[420px] [text-shadow:0_1px_3px_rgba(0,0,0,0.88)] ${
-                  (hud.chaserStage ?? 1) >= 2
-                    ? 'bg-[#4c0d17]/95 border border-[#fb7185]/85 text-[#ffe4e6] animate-pulse'
-                    : 'bg-[#2a121b]/92 border border-[#f59e0b]/60 text-[#fde68a]'
-                }`}
-              >
-                <span className="truncate">
-                  {(hud.chaserStage ?? 1) >= 2
-                    ? t.chaserWarningDanger
-                    : t.chaserWarning}
-                </span>
-                <span className="font-mono-num text-[#5eead4] shrink-0">
-                  ({hud.chaserPositivesRemaining})
-                </span>
-              </div>
-            )}
+            {/* Oncoming Moving Vehicle Warning (>=1.2s ahead, throttled to <=1 per 4s, with lane arrow) */}
+            {hud.vehicleWarnings.length > 0 && (() => {
+              const warningLane = hud.vehicleWarnings[0].lane;
+              const laneText =
+                warningLane === -1
+                  ? t.laneLeft
+                  : warningLane === 1
+                  ? t.laneRight
+                  : t.laneCenter;
+              return (
+                <div
+                  data-testid="hud-vehicle-warning"
+                  data-warning-lane={warningLane}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#7c1d1d]/95 border border-[#f97316]/90 text-[#fef08a] text-xs sm:text-sm font-extrabold animate-pulse shadow-[0_6px_18px_rgba(249,115,22,0.35)] [text-shadow:0_1px_3px_rgba(0,0,0,0.85)]"
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-[#fbbf24]" />
+                  <span>{t.vehicleIncoming}</span>
+                  <span
+                    data-testid="hud-vehicle-warning-lane"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-[#450a0a]/90 border border-[#fbbf24]/50 text-[#fde047] text-[11px] sm:text-xs font-black"
+                  >
+                    {warningLane === -1 ? (
+                      <ArrowLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    ) : warningLane === 1 ? (
+                      <ArrowRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ArrowUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>{laneText}</span>
+                  </span>
+                </div>
+              );
+            })()}
           </div>
         </div>
       </div>
 
-      {/* Brief Multiplier-Up Toast (e.g. "×2.0") */}
-      {hud.multiplierToast && (
-        <div className="fixed top-[88px] inset-x-0 flex justify-center pointer-events-none z-25">
-          <div
-            key={hud.multiplierToast.id}
-            data-testid="hud-multiplier-toast"
-            className="animate-float-hud flex items-center gap-2 px-4 py-1.5 rounded-2xl bg-[#08121e]/95 border border-[#fbbf24]/85 shadow-[0_8px_24px_rgba(0,0,0,0.6)]"
-          >
-            <Sparkles className="w-4 h-4 text-[#fde047]" />
-            <span className="text-sm sm:text-base font-black text-[#f8fafc] [text-shadow:0_1px_3px_rgba(0,0,0,0.9)]">
-              {t.multiplierUpLabel}{' '}
-              <strong className="font-mono-num text-[#fde047]">
-                ×{hud.multiplierToast.value.toFixed(1)}
-              </strong>
-            </span>
-          </div>
+      {/* Compact Circular Edge Power-Up Icons with SVG Circular Progress Ring & Readable >=14px Timer Inside Ring */}
+      {hud.activePowerUps.length > 0 && (
+        <div
+          data-testid="hud-active-powerups"
+          className="fixed top-[98px] sm:top-[106px] start-3 sm:start-4 flex flex-col items-center gap-2.5 pointer-events-none z-25"
+        >
+          {hud.activePowerUps.map((pu) => {
+            const def = POWERUP_DEFS[pu.type];
+            const ratio = Math.max(0, Math.min(1, pu.remaining / pu.duration));
+            const isExpiring = pu.remaining <= 2.0;
+            const ringRadius = 29;
+            const circumference = 2 * Math.PI * ringRadius;
+            const strokeDashoffset = circumference * (1 - ratio);
+            const ringColor = isExpiring ? '#fb7185' : def.color;
+            return (
+              <div
+                key={pu.type}
+                data-testid={`hud-powerup-${pu.type}`}
+                data-expiring={isExpiring ? 'true' : 'false'}
+                title={lang === 'ar' ? def.ar : def.en}
+                className={`animate-powerup-in relative w-[68px] h-[68px] flex flex-col items-center justify-center gap-0.5 rounded-full bg-[#08121e]/94 shadow-[0_6px_18px_rgba(0,0,0,0.62)] ${
+                  isExpiring ? 'animate-pulse' : ''
+                }`}
+              >
+                <svg
+                  width="68"
+                  height="68"
+                  viewBox="0 0 68 68"
+                  className="absolute inset-0 -rotate-90"
+                  aria-hidden="true"
+                >
+                  <circle
+                    cx="34"
+                    cy="34"
+                    r={ringRadius}
+                    fill="none"
+                    stroke="rgba(255,255,255,0.16)"
+                    strokeWidth="4"
+                  />
+                  <circle
+                    cx="34"
+                    cy="34"
+                    r={ringRadius}
+                    fill="none"
+                    stroke={ringColor}
+                    strokeWidth="4"
+                    strokeLinecap="round"
+                    strokeDasharray={circumference}
+                    strokeDashoffset={strokeDashoffset}
+                  />
+                </svg>
+                <PowerUpIcon type={pu.type} size={20} />
+                <span
+                  data-testid="hud-powerup-timer"
+                  className={`relative z-10 font-mono-num text-[15px] font-black leading-none tabular-nums [text-shadow:0_1px_3px_rgba(0,0,0,0.95)] ${
+                    isExpiring ? 'text-[#fb7185]' : 'text-[#fde047]'
+                  }`}
+                >
+                  {pu.remaining.toFixed(1)}
+                </span>
+              </div>
+            );
+          })}
         </div>
       )}
 
-      {/* Brief Streak Milestone Celebration Banner */}
-      {hud.streakCelebration && (
-        <div className="fixed top-[132px] inset-x-0 flex justify-center pointer-events-none z-25">
-          <div
-            key={hud.streakCelebration.id}
-            className="animate-modal-in flex items-center gap-2 px-4 py-1.5 rounded-2xl bg-[#064e3b]/95 border border-[#fcd34d]/85 shadow-[0_8px_24px_rgba(0,0,0,0.55)]"
-          >
-            <Sparkles className="w-4 h-4 text-[#fcd34d]" />
-            <span className="text-sm sm:text-base font-black text-[#fef3c7] [text-shadow:0_1px_3px_rgba(0,0,0,0.85)]">
-              {t.streakMilestoneTitle} ×{hud.streakCelebration.milestone}
-            </span>
-          </div>
+      {/* Subtle Style Flip Toast (non-blocking, auto-fades) */}
+      {hud.styleFlipToast && (
+        <div
+          key={hud.styleFlipToast.id}
+          data-testid="hud-flip-style-toast"
+          className="fixed top-[102px] left-1/2 -translate-x-1/2 z-25 pointer-events-none px-3 py-1 rounded-full bg-[#08121e]/88 border border-[#38bdf8]/55 text-[#bae6fd] text-xs font-extrabold tracking-wide shadow-[0_4px_14px_rgba(14,165,233,0.28)]"
+        >
+          {hud.styleFlipToast.isBackflip ? t.flipStyleBack : t.flipStyleFront}
         </div>
       )}
 
-      {/* Single Smooth Floating Value-Gate Notification (rises smoothly toward «رصيد القيم» & fades out — never stacks) */}
-      {hud.recentFeedback && (
-        <div className="fixed top-[28%] inset-x-0 flex justify-center pointer-events-none z-25 px-4">
-          <div
-            key={hud.recentFeedback.id}
-            data-testid="hud-moral-feedback"
-            className="animate-float-hud px-4 py-2 rounded-2xl border shadow-[0_10px_24px_rgba(0,0,0,0.58)] flex items-center gap-2"
-            style={{
-              backgroundColor: hud.recentFeedback.isPositive
-                ? 'rgba(6, 78, 59, 0.95)'
-                : 'rgba(110, 32, 24, 0.95)',
-              borderColor: hud.recentFeedback.isPositive
-                ? 'rgba(45, 212, 191, 0.85)'
-                : 'rgba(249, 115, 22, 0.85)',
-            }}
-          >
-            {hud.recentFeedback.isPositive ? (
-              <span className="text-sm sm:text-base font-extrabold text-[#f8fafc] [text-shadow:0_1px_3px_rgba(0,0,0,0.85)]">
-                <strong className="font-mono-num text-[#fde047]">
-                  +{hud.recentFeedback.delta}
-                </strong>{' '}
-                {t.valuesBalance} —{' '}
-                {lang === 'ar' ? hud.recentFeedback.ar : hud.recentFeedback.en}
-                {(hud.recentFeedback.powerAr || hud.recentFeedback.powerEn) && (
-                  <span className="text-[#fde047] font-black">
-                    {' '}
-                    · ⚡{' '}
-                    {lang === 'ar'
-                      ? hud.recentFeedback.powerAr
-                      : hud.recentFeedback.powerEn}
-                  </span>
-                )}
-              </span>
-            ) : (
-              <span className="text-xs sm:text-sm font-bold text-[#fde68a]">
-                {lang === 'ar' ? hud.recentFeedback.ar : hud.recentFeedback.en} ·{' '}
-                {t.streakBrokenNote}
-              </span>
-            )}
-          </div>
+      {/* One-time Chaser Identification Label on First Appearance (kept at bottom edge, off player lane) */}
+      {hud.showChaserLabel && (
+        <div
+          data-testid="hud-chaser-label"
+          className="fixed bottom-4 start-4 z-25 pointer-events-none flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1a0b14]/92 border border-[#f87171]/60 text-[#fecaca] text-xs sm:text-sm font-extrabold shadow-[0_6px_18px_rgba(0,0,0,0.65)]"
+        >
+          <span
+            aria-hidden="true"
+            className="w-2 h-2 rounded-full bg-[#ef4444] animate-pulse shrink-0"
+          />
+          <span>{t.chaserLabel}</span>
+        </div>
+      )}
+
+      {/* Minimal Floating Near-Miss "+3" Numbers Rising Directly Above the Player (0.5s fade-out) */}
+      {(hud.nearMissPopups?.length ?? 0) > 0 && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 pointer-events-none z-25 overflow-hidden"
+        >
+          {hud.nearMissPopups!.map((popup) => (
+            <span
+              key={popup.id}
+              data-testid="hud-near-miss-popup"
+              className="animate-near-miss fixed font-mono-num text-xl sm:text-2xl font-black text-[#fde047] hud-stroke drop-shadow-[0_3px_10px_rgba(0,0,0,0.85)]"
+              style={{
+                left: `${popup.screenX * 100}%`,
+                top: `${popup.screenY * 100}%`,
+              }}
+            >
+              +{popup.amount}
+            </span>
+          ))}
         </div>
       )}
 
