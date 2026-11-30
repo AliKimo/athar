@@ -93,40 +93,51 @@ export function SecondChanceModal({
       aria-modal="true"
       aria-label={t.secondChanceTitle}
       data-ui-interactive="true"
-      className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/74"
+      className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-[#040912]/76"
     >
-      <div className="w-full max-w-md max-h-[90vh] overflow-y-auto athar-scroll rounded-2xl bg-[#0c161e] border border-[#34d399]/50 p-5 sm:p-6 shadow-[0_24px_60px_rgba(0,0,0,0.85)] flex flex-col gap-4">
+      <div className="animate-modal-in w-full max-w-md max-h-[90vh] overflow-y-auto athar-scroll rounded-3xl bg-[#08121e] border border-[#2dd4bf]/50 p-5 sm:p-6 shadow-[0_26px_64px_rgba(0,0,0,0.86)] flex flex-col gap-4">
         {/* Header */}
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <ShieldCheck className="w-6 h-6 text-[#34d399] shrink-0" />
-            <h2 className="text-xl sm:text-2xl font-black text-[#f7f4ec]">
+            <ShieldCheck className="w-6 h-6 text-[#2dd4bf] shrink-0" />
+            <h2 className="text-xl sm:text-2xl font-black text-[#f8fafc]">
               {t.secondChanceTitle}
             </h2>
           </div>
           {!quizMode && (
-            <span className="font-mono-num text-lg font-black text-[#fcd34d]">
+            <span className="font-mono-num text-lg font-black text-[#fbbf24]">
               {Math.ceil(timeLeft)}s
             </span>
           )}
         </div>
 
-        {/* Clear Crash Cause & Earned Values Context */}
-        <div className="rounded-xl bg-[#1b1615] border border-[#f59e0b]/35 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs sm:text-sm">
-          <span className="flex items-center gap-2 text-[#fde68a] font-bold">
-            <AlertTriangle className="w-4 h-4 text-[#f59e0b] shrink-0" />
+        {/* Clear Crash Cause & Run Values Context («رصيد هذه الجولة») */}
+        <div className="rounded-2xl bg-[#18161c] border border-[#f97316]/45 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs sm:text-sm">
+          <span
+            data-testid="revive-crash-cause"
+            className="flex items-center gap-2 text-[#fde68a] font-extrabold"
+          >
+            <AlertTriangle className="w-4 h-4 text-[#f97316] shrink-0" />
             <span>{causeLabel}</span>
           </span>
-          <span className="font-mono-num font-bold text-[#6ee7b7] shrink-0">
-            +{runValuesEarned.toLocaleString()} {t.valuesBalance}
-          </span>
+          <div
+            data-testid="revive-run-values"
+            className="flex items-center gap-1.5 shrink-0"
+          >
+            <span className="text-[11px] sm:text-xs font-semibold text-[#cbd5e1]">
+              {t.thisRunBalance}:
+            </span>
+            <span className="font-mono-num font-black text-[#34d399]">
+              +{runValuesEarned.toLocaleString()} {t.valuesBalance}
+            </span>
+          </div>
         </div>
 
-        {/* Countdown Progress Bar (pauses while answering quiz) */}
+        {/* Countdown Progress Bar (9s timer; pauses while answering quiz) */}
         {!quizMode && (
-          <div className="h-2 w-full rounded-full bg-white/10 overflow-hidden">
+          <div className="h-2.5 w-full rounded-full bg-white/12 overflow-hidden">
             <div
-              className="h-full bg-[#34d399] transition-all duration-100"
+              className="h-full rounded-full bg-gradient-to-r from-[#14b8a6] to-[#34d399] transition-all duration-100"
               style={{ width: `${pct}%` }}
             />
           </div>
@@ -139,7 +150,7 @@ export function SecondChanceModal({
                 type="button"
                 data-testid="revive-quiz-btn"
                 onClick={handleOpenQuiz}
-                className="w-full py-3.5 px-4 rounded-xl bg-[#0d6e52] hover:bg-[#108664] text-white font-bold text-base flex items-center justify-center gap-2 border border-[#34d399]/60 transition-colors cursor-pointer"
+                className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-b from-[#10b981] to-[#059669] hover:from-[#14c98e] hover:to-[#0d825d] active:scale-[0.98] text-[#f8fafc] font-extrabold text-base flex items-center justify-center gap-2 border border-[#6ee7b7]/65 shadow-[0_10px_24px_rgba(16,185,129,0.3)] transition-all cursor-pointer"
               >
                 <BookOpenCheck className="w-5 h-5 shrink-0" />
                 <span>{t.answerQuizRevive}</span>
@@ -150,14 +161,14 @@ export function SecondChanceModal({
                 data-testid="revive-values-btn"
                 disabled={!canAffordValues}
                 onClick={onUseValues}
-                className={`w-full py-3.5 px-4 rounded-xl font-bold text-base flex items-center justify-between gap-2 border transition-colors ${
+                className={`w-full py-3.5 px-4 rounded-2xl font-extrabold text-base flex items-center justify-between gap-2 border transition-all ${
                   canAffordValues
-                    ? 'bg-[#0d6e52] hover:bg-[#108664] text-white border-[#34d399]/60 cursor-pointer'
+                    ? 'bg-gradient-to-b from-[#10b981] to-[#059669] hover:from-[#14c98e] hover:to-[#0d825d] active:scale-[0.98] text-[#f8fafc] border-[#6ee7b7]/65 shadow-[0_10px_24px_rgba(16,185,129,0.3)] cursor-pointer'
                     : 'bg-white/6 text-[#64748b] border-white/10 cursor-not-allowed'
                 }`}
               >
                 <span className="flex items-center gap-2">
-                  <Coins className="w-5 h-5 text-[#fcd34d] shrink-0" />
+                  <Coins className="w-5 h-5 text-[#fde047] shrink-0" />
                   <span>{t.use25ValuesRevive}</span>
                 </span>
                 <span className="font-mono-num text-xs sm:text-sm shrink-0">
@@ -174,7 +185,7 @@ export function SecondChanceModal({
               type="button"
               data-testid="revive-end-btn"
               onClick={onSkip}
-              className="w-full py-2.5 px-4 rounded-xl bg-white/6 hover:bg-white/12 text-[#cbd5e1] font-semibold text-sm flex items-center justify-center gap-2 border border-white/10 transition-colors cursor-pointer"
+              className="w-full py-2.5 px-4 rounded-2xl bg-[#102033] hover:bg-[#172c45] active:scale-[0.98] text-[#cbd5e1] font-semibold text-sm flex items-center justify-center gap-2 border border-white/12 transition-all cursor-pointer"
             >
               <SkipForward className="w-4 h-4 shrink-0" />
               <span>{t.endRun}</span>

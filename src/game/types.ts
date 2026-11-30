@@ -477,4 +477,14 @@ export interface HUDState {
   playerAction: PlayerActionState;
   hasShield: boolean;
   hasSecondChance: boolean;
+  /** Increments on each coin pickup so the HUD counter can trigger a crisp micro-pulse. */
+  coinPulseId?: number;
+  /** Brief toast shown whenever the run multiplier steps up (e.g., "×2.0"). */
+  multiplierToast?: {
+    id: number;
+    value: number;
+    timestamp: number;
+  } | null;
+  /** Shown once on a player's first run to explain how the Values Multiplier grows. */
+  showMultiplierIntroHint?: boolean;
 }

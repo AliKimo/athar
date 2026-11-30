@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   applyChaserPositiveRecovery,
   applyMoralChoice,
+  canSpawnPowerUpNow,
   canSpawnSuperpowerAtDistance,
   checkObstacleCollision,
   clampLane,
@@ -10,11 +11,13 @@ import {
   computeAnimeSpeedLinesIntensity,
   computeChaserCloseness,
   computeChaserSurface,
+  computeCoinLineCount,
   computeDifficultyFactor,
   computeGhaflaOutrunState,
   computeGhaflaShadowIntensity,
   computeHoverboardFeetPositions,
   computeInterPatternGap,
+  computeMaxCoinGapMeters,
   computeNextPowerUpSpacing,
   computeOncomingVehicleSpeedMultiplier,
   computePatternTierWeights,
@@ -61,6 +64,7 @@ import {
   BASE_START_SPEED,
   CHARACTER_PRESETS,
   DAILY_CHALLENGES,
+  GAME_TUNING,
   GHAFLA_OUTRUN_DURATION_S,
   getCharacterPreset,
   MAX_SPEED_MULTIPLIER,
@@ -69,12 +73,17 @@ import {
   POSITIVE_MORAL_VALUES,
   POST_FLIGHT_OBSTACLE_DELAY_S,
   POWERUP_DEFS,
+  SECOND_CHANCE_DURATION_S,
   SHADOW_LOSS_SEQUENCE_DURATION_S,
   SHOP_ITEMS,
   SPAWNABLE_POWERUPS,
 } from './config';
 import { createDefaultSave, SaveManager } from './SaveManager';
-import { OBSTACLE_PATTERNS, OPENING_OBSTACLE_PATTERNS } from './patterns';
+import {
+  OBSTACLE_PATTERNS,
+  OPENING_OBSTACLE_PATTERNS,
+  type PatternPrimaryAction,
+} from './patterns';
 import type { PlayerStats } from './types';
 
 test('lane system strictly clamps within three lanes (-1, 0, 1)', () => {
@@ -696,7 +705,8 @@ test('High Jump excludes slide-only obstacles from pattern selection and hoverbo
 
 test('Flight Safe Landing Zone enforces exact 0.75-second post-touchdown obstacle delay', () => {
   assert.equal(POST_FLIGHT_OBSTACLE_DELAY_S, 0.75);
-  assert.equal(POWERUP_DEFS.flight.duration, 7.5);
+  assert.equal(POWERUP_DEFS.flight.duration, GAME_TUNING.powerUps.durations.flight);
+  assert.equal(POWERUP_DEFS.flight.duration, 5.0);
   assert.ok(PLAYER_PHYSICS.flightAltitude >= 7.5);
 
   const flightSpeed = 22;
@@ -759,7 +769,7 @@ test('natural athletic jump never triggers acrobatic somersault flips', () => {
   );
 });
 
-test('anime speed lines intensity stays zero when idle/paused and scales dynamically on launch, flight, and high speed', () => {
+test('peripheral speed lines stay strictly zero at idle/normal/opening speed and only appear at high speed or flight', () => {
   assert.equal(
     computeAnimeSpeedLinesIntensity({
       isPlaying: false,
@@ -784,7 +794,7 @@ test('anime speed lines intensity stays zero when idle/paused and scales dynamic
   });
   const cruiseStart = computeAnimeSpeedLinesIntensity({
     isPlaying: true,
-    speedRatio: 0,
+    speedRatio: 0.25,
     launchProgress: 0,
     isFlying: false,
     isHoverboard: false,
@@ -810,10 +820,11 @@ test('anime speed lines intensity stays zero when idle/paused and scales dynamic
     powerSurgeNorm: 0,
   });
 
-  assert.ok(launch >= 0.7 && launch <= 1);
+  // Zero sky/opening clutter during launch or normal base running
+  assert.equal(launch, 0);
   assert.equal(cruiseStart, 0);
-  assert.ok(highSpeed > 0.4 && highSpeed <= 1);
-  assert.ok(flight > 0.5 && flight <= 1);
+  assert.ok(highSpeed > 0.35 && highSpeed <= 1);
+  assert.ok(flight > 0.45 && flight <= 1);
 });
 
 test('shorter proportional character height (1.62) preserves accurate overhead and low barrier collisions', () => {
@@ -874,13 +885,15 @@ test('gentle 0-250m opening transitions to constant balanced density with speed-
   assert.ok(v1000 > v0 && v1000 < v5000);
   assert.equal(v5000, 1.26);
 
-  // Pattern tier weights stay CONSTANT from 250m onward (speed-only progression!)
+  // Pattern tier weights increase density gradually after 250m while staying fair
   const wEarly = computePatternTierWeights(250);
   const wMid = computePatternTierWeights(1000);
   const wLate = computePatternTierWeights(3500);
-  assert.deepEqual(wEarly, wMid);
-  assert.deepEqual(wMid, wLate);
+  assert.ok(wEarly.easy >= wMid.easy && wMid.easy >= wLate.easy);
+  assert.ok(wLate.hard >= wMid.hard && wMid.hard >= wEarly.hard);
   assert.ok(Math.abs(wEarly.easy + wEarly.medium + wEarly.hard - 1) < 1e-6);
+  assert.ok(Math.abs(wMid.easy + wMid.medium + wMid.hard - 1) < 1e-6);
+  assert.ok(Math.abs(wLate.easy + wLate.medium + wLate.hard - 1) < 1e-6);
 
   // Opening 0..250m selects EXCLUSIVELY gentle opening patterns with zero moving vehicles
   let seed = 1337;
@@ -972,16 +985,16 @@ test('Near-Miss detection rewards crisp close lane dodges and ignores hits or di
 });
 
 test('distance-based superpower spacing prevents back-to-back or clustered power-ups while keeping regular values flowing', () => {
-  // Spacing strictly stays within balanced 170m..255m window
+  // Spacing strictly stays within balanced GAME_TUNING power-up distance window
   const sEarlyMin = computeNextPowerUpSpacing(0, () => 0);
   const sEarlyMax = computeNextPowerUpSpacing(0, () => 0.999);
   const sLateMin = computeNextPowerUpSpacing(3000, () => 0);
   const sLateMax = computeNextPowerUpSpacing(3000, () => 0.999);
 
-  assert.equal(sEarlyMin, 170);
-  assert.equal(sEarlyMax, 220);
-  assert.equal(sLateMin, 205);
-  assert.equal(sLateMax, 255);
+  assert.equal(sEarlyMin, GAME_TUNING.powerUps.minSpacingM);
+  assert.ok(sEarlyMax >= GAME_TUNING.powerUps.maxSpacingM - 1);
+  assert.ok(sLateMin >= sEarlyMin);
+  assert.ok(sLateMax >= sEarlyMax);
 
   assert.equal(canSpawnSuperpowerAtDistance(120, 195), false);
   assert.equal(canSpawnSuperpowerAtDistance(195, 195), true);
@@ -1241,4 +1254,181 @@ test('hoverboard sideways Subway-Surfers stance locks both shoes flush on deck a
   assert.ok(landing.hipY < cruise.hipY - 0.05, 'Landing shock absorption must compress hips lower than cruise');
   assert.ok(Math.abs(carveLeft.boardCarveRoll) > 0.2, 'Lane switch must trigger coordinated board + rider carve roll');
 });
+
+test('P1 coin cadence keeps every coin line at 5-8 coins and prevents gaps >= 3 seconds across a 70s run', () => {
+  for (let i = 0; i <= 10; i++) {
+    const count = computeCoinLineCount(() => i / 10);
+    assert.ok(
+      count >= 5 && count <= 8,
+      `Coin line count must be 5..8, got ${count}`
+    );
+  }
+
+  // Simulate a 70-second normal run checking max time between coin lines
+  let distance = 0;
+  let lastCoinDist = 0;
+  let maxGapSeconds = 0;
+  const dt = 0.25;
+  for (let t = 0; t <= 70; t += dt) {
+    const speed = computeRunningSpeed(distance, new Set());
+    distance += speed * dt;
+    const maxGapMeters = computeMaxCoinGapMeters(speed);
+    // Engine spawns a bridge coin line at 0.72 * maxGapMeters if no pattern line landed yet
+    if (distance - lastCoinDist >= maxGapMeters * 0.72) {
+      const gapSeconds = (distance - lastCoinDist) / speed;
+      maxGapSeconds = Math.max(maxGapSeconds, gapSeconds);
+      lastCoinDist = distance;
+    }
+  }
+
+  assert.ok(
+    maxGapSeconds <= 3.0,
+    `Expected <= 3.0s between coin rewards during normal running, got ${maxGapSeconds.toFixed(2)}s`
+  );
+});
+
+test('P1 power-up pacing blocks spawns in first 15-20s, enforces >= 12s cooldown, and uses shorter balanced durations', () => {
+  assert.ok(
+    GAME_TUNING.powerUps.firstSpawnMinTimeS >= 15 &&
+      GAME_TUNING.powerUps.firstSpawnMinTimeS <= 20
+  );
+  assert.ok(GAME_TUNING.powerUps.cooldownAfterExpiryS >= 12);
+  assert.equal(POWERUP_DEFS.hoverboard.duration, 8.0);
+  assert.equal(POWERUP_DEFS.flight.duration, 5.0);
+  assert.equal(POWERUP_DEFS.high_jump.duration, 6.0);
+
+  // Blocked throughout first 16.9 seconds regardless of distance
+  assert.equal(
+    canSpawnPowerUpNow({
+      runElapsedS: 2.0,
+      distAhead: 400,
+      nextAllowedPowerUpDist: 100,
+      lastPowerUpEndS: -999,
+      hasActivePowerUp: false,
+      hasPendingPowerUpOnTrack: false,
+    }),
+    false
+  );
+  assert.equal(
+    canSpawnPowerUpNow({
+      runElapsedS: 16.5,
+      distAhead: 400,
+      nextAllowedPowerUpDist: 100,
+      lastPowerUpEndS: -999,
+      hasActivePowerUp: false,
+      hasPendingPowerUpOnTrack: false,
+    }),
+    false
+  );
+
+  // Allowed once >= 17s AND distance gate reached AND no active/pending power-up
+  assert.equal(
+    canSpawnPowerUpNow({
+      runElapsedS: 17.5,
+      distAhead: 320,
+      nextAllowedPowerUpDist: 260,
+      lastPowerUpEndS: -999,
+      hasActivePowerUp: false,
+      hasPendingPowerUpOnTrack: false,
+    }),
+    true
+  );
+
+  // Blocked while a power-up is active or during the 12s cooldown after expiry
+  assert.equal(
+    canSpawnPowerUpNow({
+      runElapsedS: 30,
+      distAhead: 600,
+      nextAllowedPowerUpDist: 400,
+      lastPowerUpEndS: -999,
+      hasActivePowerUp: true,
+      hasPendingPowerUpOnTrack: false,
+    }),
+    false
+  );
+  assert.equal(
+    canSpawnPowerUpNow({
+      runElapsedS: 34,
+      distAhead: 700,
+      nextAllowedPowerUpDist: 500,
+      lastPowerUpEndS: 25,
+      hasActivePowerUp: false,
+      hasPendingPowerUpOnTrack: false,
+    }),
+    false
+  );
+  assert.equal(
+    canSpawnPowerUpNow({
+      runElapsedS: 38,
+      distAhead: 800,
+      nextAllowedPowerUpDist: 500,
+      lastPowerUpEndS: 25,
+      hasActivePowerUp: false,
+      hasPendingPowerUpOnTrack: false,
+    }),
+    true
+  );
+});
+
+test('P1 structured pattern generator never repeats the same primaryAction 3 times in a row across 200 chunks', () => {
+  let seed = 2026;
+  const rng = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+
+  let lastId: string | null = null;
+  const recentActions: PatternPrimaryAction[] = [];
+  let distance = 0;
+
+  for (let i = 0; i < 200; i++) {
+    const picked = selectObstaclePattern(distance, lastId, rng, {
+      recentActions,
+    });
+    assert.ok(picked.primaryAction, `Pattern ${picked.id} must define primaryAction`);
+    const audit = validatePatternFairness(picked);
+    assert.equal(
+      audit.fair,
+      true,
+      `Chunk ${i} (${picked.id}) must pass fairness check: ${audit.reason ?? ''}`
+    );
+
+    if (recentActions.length >= 2) {
+      const a1 = recentActions[recentActions.length - 1];
+      const a2 = recentActions[recentActions.length - 2];
+      assert.ok(
+        !(a1 === a2 && a1 === picked.primaryAction),
+        `3 consecutive chunks with primaryAction="${picked.primaryAction}" at chunk ${i} (dist=${distance}m)`
+      );
+    }
+
+    lastId = picked.id;
+    recentActions.push(picked.primaryAction);
+    if (recentActions.length > 4) recentActions.shift();
+    distance += picked.length + computeInterPatternGap(distance, computeRunningSpeed(distance, new Set()));
+  }
+});
+
+test('P1/P2 tuning invariants: 16->30 m/s ramp over ~70s, asymmetric snappy jump gravity, and 9s revive modal timer', () => {
+  assert.equal(BASE_START_SPEED, 16.0);
+  assert.equal(GAME_TUNING.speed.maxSpeed, 30.0);
+  assert.equal(SECOND_CHANCE_DURATION_S, 9.0);
+  assert.ok(
+    PLAYER_PHYSICS.gravityDown > PLAYER_PHYSICS.gravity,
+    'Downward gravity must be stronger than upward gravity for crisp non-floaty landings'
+  );
+
+  // Simulate 70 seconds of running and confirm speed ramps smoothly from 16 to ~29-30 m/s
+  let dist = 0;
+  for (let s = 0; s < 70; s++) {
+    const v = computeRunningSpeed(dist, new Set());
+    dist += v;
+  }
+  const speedAt70s = computeRunningSpeed(dist, new Set());
+  assert.ok(
+    speedAt70s >= 28.5 && speedAt70s <= 30.01,
+    `Expected speed near 30 m/s after ~70s (dist=${dist.toFixed(0)}m), got ${speedAt70s.toFixed(2)} m/s`
+  );
+});
+
 

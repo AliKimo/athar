@@ -170,34 +170,58 @@ export class ProceduralTextures {
       }
     }
 
-    // Fine mineral speckle
-    for (let i = 0; i < 4200; i++) {
+    // Clean stylized mineral grain (balanced contrast, zero harsh visual noise)
+    for (let i = 0; i < 3200; i++) {
       const px = rand() * w;
       const py = rand() * h;
-      const sz = 1 + rand() * 2.2;
+      const sz = 1 + rand() * 1.8;
       ctx.fillStyle = rand() > 0.5 ? pal.grain1 : pal.grain2;
       ctx.fillRect(px, py, sz, sz);
-      bctx.fillStyle = rand() > 0.5 ? '#9c9c9c' : '#646464';
+      bctx.fillStyle = rand() > 0.5 ? '#969696' : '#6b6b6b';
       bctx.fillRect(px, py, sz, sz);
     }
 
-    // Subtle longitudinal tire / runner wear paths down the 3 lane centers (1/6, 3/6, 5/6)
-    ctx.fillStyle = pal.wear;
+    // Subtle longitudinal runner-track depth shading down each lane center (1/6, 3/6, 5/6)
     [w * (1 / 6), w * 0.5, w * (5 / 6)].forEach((cx) => {
-      ctx.fillRect(cx - 28, 0, 56, h);
+      const wearGrad = ctx.createLinearGradient(cx - 38, 0, cx + 38, 0);
+      wearGrad.addColorStop(0, 'rgba(0,0,0,0)');
+      wearGrad.addColorStop(0.5, pal.wear);
+      wearGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = wearGrad;
+      ctx.fillRect(cx - 38, 0, 76, h);
     });
 
-    // Edge shoulder stripes
-    ctx.fillStyle = pal.edge;
-    ctx.fillRect(14, 0, 10, h);
-    ctx.fillRect(w - 24, 0, 10, h);
+    // Soft grounded ambient-occlusion curb shadow gradients along left & right edges
+    const curbAoL = ctx.createLinearGradient(0, 0, 34, 0);
+    curbAoL.addColorStop(0, 'rgba(6, 12, 20, 0.42)');
+    curbAoL.addColorStop(1, 'rgba(6, 12, 20, 0)');
+    ctx.fillStyle = curbAoL;
+    ctx.fillRect(0, 0, 34, h);
 
-    // Crisp dashed lane dividers at 1/3 and 2/3 width
+    const curbAoR = ctx.createLinearGradient(w, 0, w - 34, 0);
+    curbAoR.addColorStop(0, 'rgba(6, 12, 20, 0.42)');
+    curbAoR.addColorStop(1, 'rgba(6, 12, 20, 0)');
+    ctx.fillStyle = curbAoR;
+    ctx.fillRect(w - 34, 0, 34, h);
+
+    // Crisp uniform shoulder stripes with subtle inner hairline accent
+    ctx.fillStyle = pal.edge;
+    ctx.fillRect(14, 0, 9, h);
+    ctx.fillRect(w - 23, 0, 9, h);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.fillRect(25, 0, 2, h);
+    ctx.fillRect(w - 27, 0, 2, h);
+
+    // Uniform rounded-cap dashed lane dividers at exact 1/3 and 2/3 road width
     ctx.fillStyle = pal.lane;
     const laneXs = [Math.round(w / 3) - 4, Math.round((w * 2) / 3) - 4];
     for (const lx of laneXs) {
-      for (let y = 24; y < h; y += 128) {
-        ctx.fillRect(lx, y, 8, 72);
+      for (let y = 26; y < h; y += 128) {
+        // Subtle shadow backing for road contrast
+        ctx.fillStyle = 'rgba(6, 12, 20, 0.28)';
+        ctx.fillRect(lx - 1, y + 2, 10, 68);
+        ctx.fillStyle = pal.lane;
+        ctx.fillRect(lx, y, 8, 68);
       }
     }
 
@@ -237,43 +261,64 @@ export class ProceduralTextures {
     const ctx = canvas.getContext('2d')!;
 
     if (style === 'glass_modern') {
-      ctx.fillStyle = variant % 2 === 0 ? '#3a4958' : '#2d3b49';
+      ctx.fillStyle = variant % 2 === 0 ? '#2b4257' : '#21364a';
       ctx.fillRect(0, 0, w, h);
-      // Architectural floor slabs & mullion grid
+      // Clean stylized curtain-wall slabs with turquoise-sky window reflections
       const floors = 10;
       const cols = 6;
       const fh = h / floors;
       const cw = w / cols;
       for (let f = 0; f < floors; f++) {
-        // Horizontal spandrel concrete band
-        ctx.fillStyle = '#c8c3b8';
+        // Horizontal architectural concrete spandrel + warm accent trim
+        ctx.fillStyle = '#ddd6c7';
         ctx.fillRect(0, f * fh, w, 9);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+        ctx.fillRect(0, f * fh + 9, w, 2);
         for (let c = 0; c < cols; c++) {
           const lit = ((f * 7 + c * 13 + variant * 5) % 11) > 7;
-          ctx.fillStyle = lit ? '#8fb2c9' : '#4d6578';
-          ctx.fillRect(c * cw + 4, f * fh + 11, cw - 8, fh - 14);
-          // Sky highlight strip
-          ctx.fillStyle = 'rgba(225,240,255,0.16)';
-          ctx.fillRect(c * cw + 4, f * fh + 11, cw - 8, 6);
+          const wx = c * cw + 4;
+          const wy = f * fh + 12;
+          const ww = cw - 8;
+          const wh = fh - 15;
+          ctx.fillStyle = lit ? '#7dd3fc' : '#3d637d';
+          ctx.fillRect(wx, wy, ww, wh);
+          // Stylized diagonal sky reflection sheen
+          ctx.fillStyle = 'rgba(240, 249, 255, 0.24)';
+          ctx.beginPath();
+          ctx.moveTo(wx, wy);
+          ctx.lineTo(wx + ww * 0.72, wy);
+          ctx.lineTo(wx, wy + wh * 0.65);
+          ctx.closePath();
+          ctx.fill();
         }
       }
     } else if (style === 'limestone_modern') {
-      ctx.fillStyle = variant % 2 === 0 ? '#d8cfc0' : '#cabfae';
+      ctx.fillStyle = variant % 2 === 0 ? '#e6dccb' : '#d8cab6';
       ctx.fillRect(0, 0, w, h);
-      // Recessed contemporary windows with limestone piers
+      // Warm sandstone stylized facade with crisp navy-teal recessed windows & sills
       const floors = 8;
       const cols = 4;
       const fh = h / floors;
       const cw = w / cols;
       for (let f = 0; f < floors; f++) {
-        ctx.fillStyle = 'rgba(70,60,48,0.14)';
+        ctx.fillStyle = 'rgba(70, 56, 42, 0.14)';
         ctx.fillRect(0, f * fh, w, 4);
         for (let c = 0; c < cols; c++) {
-          ctx.fillStyle = '#2d3944';
-          ctx.fillRect(c * cw + 12, f * fh + 14, cw - 24, fh - 26);
-          ctx.strokeStyle = '#9c8f7e';
+          const wx = c * cw + 12;
+          const wy = f * fh + 14;
+          const ww = cw - 24;
+          const wh = fh - 26;
+          ctx.fillStyle = '#25394a';
+          ctx.fillRect(wx, wy, ww, wh);
+          // Subtle sunlit upper glass reflection
+          ctx.fillStyle = 'rgba(125, 211, 252, 0.26)';
+          ctx.fillRect(wx + 2, wy + 2, ww - 4, wh * 0.32);
+          ctx.strokeStyle = '#a89680';
           ctx.lineWidth = 3;
-          ctx.strokeRect(c * cw + 12, f * fh + 14, cw - 24, fh - 26);
+          ctx.strokeRect(wx, wy, ww, wh);
+          // Clean window sill highlight
+          ctx.fillStyle = '#f5eee0';
+          ctx.fillRect(wx - 3, wy + wh, ww + 6, 4);
         }
       }
     } else if (style === 'heritage_stone') {
@@ -347,9 +392,9 @@ export class ProceduralTextures {
     canvas.width = 256;
     canvas.height = 64;
     const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = '#ea580c';
+    ctx.fillStyle = '#f97316';
     ctx.fillRect(0, 0, 256, 64);
-    ctx.fillStyle = '#f3f0e8';
+    ctx.fillStyle = '#f8fafc';
     for (let x = -64; x < 320; x += 48) {
       ctx.beginPath();
       ctx.moveTo(x, 0);
@@ -359,6 +404,9 @@ export class ProceduralTextures {
       ctx.closePath();
       ctx.fill();
     }
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
+    ctx.fillRect(0, 0, 256, 4);
+    ctx.fillRect(0, 60, 256, 4);
     this.hazardStripeTex = this.configureColorTex(new THREE.CanvasTexture(canvas), 2, 1);
     return this.hazardStripeTex;
   }

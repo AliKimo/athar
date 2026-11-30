@@ -18,6 +18,162 @@ import type {
   StageDef,
 } from './types';
 
+/**
+ * Consolidated Gameplay & Feel Tuning Constants for ATHAR (أثر).
+ * All speeds, durations, cooldowns, spawn cadences, FOV, lean angles,
+ * camera offsets, readability fades, and VFX budgets live here.
+ */
+export const GAME_TUNING = {
+  speed: {
+    /** Opening running speed in m/s (~16 m/s). */
+    baseStartSpeed: 16.0,
+    /** Top controllable running speed in m/s (~30 m/s). */
+    maxSpeed: 30.0,
+    /** Distance (m) over which speed ramps smoothly from 16 -> 30 m/s (~70s run). */
+    rampDistanceM: 1580,
+    /** Target ramp duration reference in seconds. */
+    rampTargetSeconds: 70,
+    /** Accessibility slower training pace multiplier. */
+    trainingFactor: 0.78,
+    /** Forward speed boost during «طيران الإخلاص» flight. */
+    flightMultiplier: 1.24,
+    /** Forward speed boost during speed_boost surge. */
+    boostMultiplier: 1.25,
+    /** Calmer pace multiplier during focus_mode. */
+    focusMultiplier: 0.84,
+    /** Temporary slowdown factor after a side graze stumble. */
+    stumbleFactor: 0.72,
+  },
+  coins: {
+    /** Minimum coins in a rhythmic lane line or jump arc. */
+    minLineCount: 5,
+    /** Maximum coins in a rhythmic lane line or jump arc. */
+    maxLineCount: 8,
+    /** Longitudinal spacing (m) between consecutive coins in a line. */
+    spacingM: 2.5,
+    /** Maximum target time gap (seconds) between coin lines during normal running. */
+    maxGapSeconds: 2.6,
+    /** Fixed value per coin without 2x power-up. */
+    baseValue: 1,
+    /** Fixed value per coin with «مضاعفة الصدقة ×2» active. */
+    multiplierValue: 2,
+  },
+  powerUps: {
+    /** Minimum elapsed run time (s) before the first power-up can spawn (15-20s window). */
+    firstSpawnMinTimeS: 17.0,
+    /** Minimum cooldown (s) after a power-up ends before spawning another (~25-30% uptime). */
+    cooldownAfterExpiryS: 12.0,
+    /** Minimum track spacing (m) between superpower pickups. */
+    minSpacingM: 215,
+    /** Maximum track spacing (m) between superpower pickups. */
+    maxSpacingM: 280,
+    /** Rebalanced shorter durations (seconds) keeping base running as the core experience. */
+    durations: {
+      hoverboard: 8.0,
+      flight: 5.0,
+      high_jump: 6.0,
+      shield: 8.0,
+      magnet: 7.0,
+      score_multiplier: 8.0,
+      focus_mode: 7.0,
+      speed_boost: 5.0,
+      second_chance: 18.0,
+    },
+  },
+  physics: {
+    jumpVelocity: 14.4,
+    highJumpVelocity: 20.8,
+    hoverboardJumpVelocity: 15.6,
+    doubleJumpVelocity: 13.0,
+    maxJumps: 1,
+    /** Upward gravity during jump ascent (m/s^2). */
+    gravityUp: 42.0,
+    /** Stronger downward gravity on descent so jumps feel crisp and snappy, never floaty. */
+    gravityDown: 58.0,
+    /** High-jump upward gravity (m/s^2). */
+    highJumpGravityUp: 34.0,
+    /** High-jump downward gravity (m/s^2). */
+    highJumpGravityDown: 46.0,
+    /** Fast-fall gravity when swiping down mid-air. */
+    fastFallGravity: 105.0,
+    slideDuration: 0.68,
+    /** Smooth critically-damped spring constants for eased lane changes (~0.14s). */
+    laneSwitchStiffness: 350,
+    laneSwitchDamping: 37,
+    hoverboardStiffness: 460,
+    hoverboardDamping: 43,
+    coyoteTime: 0.09,
+    inputBufferTime: 0.15,
+    /** Brief visible protection window after reviving (seconds). */
+    recoveryInvulnDuration: 2.0,
+    /** Revive modal countdown timer (seconds). */
+    secondChanceDurationS: 9.0,
+    hitstopDuration: 0.075,
+    flightAltitude: 7.8,
+  },
+  camera: {
+    /** Slightly raised camera height so horizon sits higher and lanes read clearly. */
+    baseHeight: 4.35,
+    flightHeight: 5.15,
+    baseDistanceDesktop: 6.35,
+    baseDistancePortrait: 7.55,
+    /** Slightly lower look target to tilt camera down toward upcoming obstacles. */
+    lookY: 1.32,
+    lookZ: -16.5,
+    fovDesktop: 58,
+    fovPortrait: 68,
+    /** Speed-scaled FOV increase (+3 to +5.5 degrees from start to top speed). */
+    speedFovBoostMax: 5.5,
+    /** Temporary FOV kick on power-up activation. */
+    powerUpFovKick: 4.0,
+    /** Lateral camera sway tracking player X. */
+    laneSwayFactor: 0.74,
+    /** Subtle banking roll during lane changes (radians). */
+    laneRollMaxRad: 0.032,
+    /** Maximum camera dip on landing (meters). */
+    landingDipMax: 0.22,
+    /** Gentle, limited-intensity crash zoom framing. */
+    crashZoomHeight: 2.65,
+    crashZoomDistanceDesktop: 4.65,
+    crashZoomDistancePortrait: 5.35,
+  },
+  animation: {
+    /** Lane-change body roll lean range (~12-15 degrees in radians). */
+    laneLeanMinRad: 0.21,
+    laneLeanMaxRad: 0.26,
+    /** Subtle yaw into lane-change direction (radians). */
+    laneYawMaxRad: 0.18,
+    /** Short anticipation crouch before jump stretch (seconds). */
+    jumpAnticipationS: 0.045,
+    jumpAnticipationSquashX: 1.12,
+    jumpAnticipationSquashY: 0.88,
+    jumpStretchX: 0.86,
+    jumpStretchY: 1.16,
+    landSquashX: 1.18,
+    landSquashY: 0.82,
+    /** Speed ratio above which subtle motion afterimage trails appear. */
+    highSpeedTrailMinRatio: 0.55,
+  },
+  readability: {
+    /** Opacity for large vehicles overlapping central player sightline. */
+    vehicleFadeOpacity: 0.35,
+    vehicleFadeStartZ: -7.5,
+    vehicleFadeEndZ: 4.8,
+    /** Opacity for overhead bridges/arches as they pass near the camera. */
+    bridgeFadeOpacity: 0.26,
+    bridgeFadeStartZ: -16.0,
+    bridgeFadeEndZ: 7.0,
+    /** Smooth zone sky/fog/lighting blend duration (3-5 seconds). */
+    zoneTransitionDurationS: 4.0,
+  },
+  vfx: {
+    desktopParticleCap: 150,
+    mobileParticleCap: 72,
+    /** Minimum speedRatio before peripheral edge speed lines fade in (zero sky lines at normal speed). */
+    speedLinesMinSpeedRatio: 0.55,
+  },
+} as const;
+
 export const LANE_WIDTH = 3.0;
 export const LANE_POSITIONS: Record<-1 | 0 | 1, number> = {
   [-1]: -LANE_WIDTH,
@@ -25,41 +181,44 @@ export const LANE_POSITIONS: Record<-1 | 0 | 1, number> = {
   [1]: LANE_WIDTH,
 };
 
-export const BASE_START_SPEED = 15.6; // Energetic, controllable opening pace
-export const MAX_SPEED_MULTIPLIER = 1.92; // Smooth progressive cap (~30 m/s controllable top speed)
-export const SPEED_GROWTH_PER_100M = 0.055; // Smooth progressive escalation driven purely by speed
+export const BASE_START_SPEED = GAME_TUNING.speed.baseStartSpeed;
+export const MAX_SPEED_MULTIPLIER =
+  GAME_TUNING.speed.maxSpeed / GAME_TUNING.speed.baseStartSpeed;
+export const SPEED_GROWTH_PER_100M = 0.055;
 export const POST_FLIGHT_OBSTACLE_DELAY_S = 0.75; // Exact 0.75s obstacle delay after actual flight touchdown
 export const NEAR_MISS_BONUS_VALUES = 3; // Reward for skilled close dodge
-export const TRAINING_SPEED_FACTOR = 0.78; // Accessibility slower training speed
+export const TRAINING_SPEED_FACTOR = GAME_TUNING.speed.trainingFactor;
 export const ZONE_TRANSITION_INTERVAL_M = 500;
 export const SECOND_CHANCE_VALUES_COST = 25; // Unified «رصيد القيم» cost for 2nd revive
-export const SECOND_CHANCE_DURATION_S = 10.0;
+export const SECOND_CHANCE_DURATION_S = GAME_TUNING.physics.secondChanceDurationS;
 export const MAX_REVIVES_PER_RUN = 2; // 1st = Values Question, 2nd = 25 Values Balance
 export const STUMBLE_WINDOW_S = 5.0;
 export const CRASH_SEQUENCE_DURATION_S = 1.15;
-export const SHADOW_LOSS_SEQUENCE_DURATION_S = 2.75; // Rising smoke absorption + slow dramatic fall + pause before final summary
-export const GHAFLA_OUTRUN_DURATION_S = 10.0; // Clean-run duration before player gradually outruns «الغفلة»
+export const SHADOW_LOSS_SEQUENCE_DURATION_S = 2.75;
+export const GHAFLA_OUTRUN_DURATION_S = 10.0;
 
 export const PLAYER_PHYSICS = {
-  jumpVelocity: 14.8,
-  highJumpVelocity: 21.8, // Activated by «التواضع» — clears tall buses & barriers effortlessly
-  hoverboardJumpVelocity: 16.0, // Agile spring lift when riding «بر الوالدين» hoverboard
-  doubleJumpVelocity: 13.0,
-  maxJumps: 1, // Single crisp jump — prevents floating/repeated mid-air jumps
-  gravity: 44.0, // Snappier gravity so jumps feel grounded, never floaty
-  highJumpGravity: 35.5, // Smooth hang-arc during «التواضع» high jumps
-  fastFallGravity: 92.0,
-  slideDuration: 0.65,
+  jumpVelocity: GAME_TUNING.physics.jumpVelocity,
+  highJumpVelocity: GAME_TUNING.physics.highJumpVelocity,
+  hoverboardJumpVelocity: GAME_TUNING.physics.hoverboardJumpVelocity,
+  doubleJumpVelocity: GAME_TUNING.physics.doubleJumpVelocity,
+  maxJumps: GAME_TUNING.physics.maxJumps,
+  gravity: GAME_TUNING.physics.gravityUp,
+  gravityDown: GAME_TUNING.physics.gravityDown,
+  highJumpGravity: GAME_TUNING.physics.highJumpGravityUp,
+  highJumpGravityDown: GAME_TUNING.physics.highJumpGravityDown,
+  fastFallGravity: GAME_TUNING.physics.fastFallGravity,
+  slideDuration: GAME_TUNING.physics.slideDuration,
   laneSwitchSpeed: 20.0,
   standingHeight: 1.62,
   slidingHeight: 0.70,
   playerHalfWidth: 0.34,
   playerHalfDepth: 0.32,
-  coyoteTime: 0.08,
-  inputBufferTime: 0.15,
-  recoveryInvulnDuration: 2.0, // ~2s visible protection after revive
-  hitstopDuration: 0.08, // Brief impact freeze before fall/recoil
-  flightAltitude: 7.8, // Elevated high-sky flight altitude above vehicles & rooftops
+  coyoteTime: GAME_TUNING.physics.coyoteTime,
+  inputBufferTime: GAME_TUNING.physics.inputBufferTime,
+  recoveryInvulnDuration: GAME_TUNING.physics.recoveryInvulnDuration,
+  hitstopDuration: GAME_TUNING.physics.hitstopDuration,
+  flightAltitude: GAME_TUNING.physics.flightAltitude,
 };
 
 export const POSITIVE_MORAL_VALUES: MoralValueDef[] = [
@@ -302,7 +461,7 @@ export const POWERUP_DEFS: Record<PowerUpType, PowerUpDef> = {
     en: 'Humility High Jump',
     descAr: 'التواضع يرفعك بقفزات عالية لتجاوز الحافلات والعقبات',
     descEn: 'Humility unlocks super-high jumps over buses and barriers',
-    duration: 10,
+    duration: GAME_TUNING.powerUps.durations.high_jump,
     color: '#a855f7',
     hex: 0xa855f7,
   },
@@ -312,7 +471,7 @@ export const POWERUP_DEFS: Record<PowerUpType, PowerUpDef> = {
     en: 'Tawakkul Shield',
     descAr: 'التوكل يفعّل درع الحماية لامتصاص اصطدام واحد',
     descEn: 'Trust in God activates a protective shield against one crash',
-    duration: 12,
+    duration: GAME_TUNING.powerUps.durations.shield,
     color: '#38bdf8',
     hex: 0x38bdf8,
   },
@@ -322,7 +481,7 @@ export const POWERUP_DEFS: Record<PowerUpType, PowerUpDef> = {
     en: 'Good Companion Magnet',
     descAr: 'الصاحب الصالح يجذب كل النقاط الرباعية وبوابات الخير إليك',
     descEn: 'Good Companion pulls all quad points & positive gates to you',
-    duration: 11,
+    duration: GAME_TUNING.powerUps.durations.magnet,
     color: '#10b981',
     hex: 0x10b981,
   },
@@ -332,7 +491,7 @@ export const POWERUP_DEFS: Record<PowerUpType, PowerUpDef> = {
     en: 'Sincerity Flight',
     descAr: 'الإخلاص يجعلك تطير عالياً فوق العقبات وتجمع النقاط السماوية',
     descEn: 'Sincerity lifts you into safe sky flight with bonus quad trails',
-    duration: 7.5,
+    duration: GAME_TUNING.powerUps.durations.flight,
     color: '#fbbf24',
     hex: 0xfbbf24,
   },
@@ -342,7 +501,7 @@ export const POWERUP_DEFS: Record<PowerUpType, PowerUpDef> = {
     en: 'Parents Agile Board',
     descAr: 'بر الوالدين يمنحك زلاجة بتحكم أسرع وحماية تصادم فورية',
     descEn: 'Honoring Parents mounts an agile hoverboard with crash guard',
-    duration: 12,
+    duration: GAME_TUNING.powerUps.durations.hoverboard,
     color: '#2dd4bf',
     hex: 0x2dd4bf,
   },
@@ -352,7 +511,7 @@ export const POWERUP_DEFS: Record<PowerUpType, PowerUpDef> = {
     en: 'Momentum Surge',
     descAr: 'انطلاقة متزنة مع حماية مؤقتة',
     descEn: 'Steady surge with temporary guard',
-    duration: 6,
+    duration: GAME_TUNING.powerUps.durations.speed_boost,
     color: '#f59e0b',
     hex: 0xf59e0b,
   },
@@ -362,7 +521,7 @@ export const POWERUP_DEFS: Record<PowerUpType, PowerUpDef> = {
     en: 'Charity 2× Points',
     descAr: 'الصدقة تضاعف كل النقاط الرباعية وبوابات القيم مرتين',
     descEn: 'Charity doubles every quad point and value gate earned',
-    duration: 12,
+    duration: GAME_TUNING.powerUps.durations.score_multiplier,
     color: '#d4af37',
     hex: 0xd4af37,
   },
@@ -372,7 +531,7 @@ export const POWERUP_DEFS: Record<PowerUpType, PowerUpDef> = {
     en: 'Second Chance',
     descAr: 'حماية تلقائية من تعثر واحد',
     descEn: 'Automatic recovery from one stumble',
-    duration: 20,
+    duration: GAME_TUNING.powerUps.durations.second_chance,
     color: '#ec4899',
     hex: 0xec4899,
   },
@@ -382,7 +541,7 @@ export const POWERUP_DEFS: Record<PowerUpType, PowerUpDef> = {
     en: 'Calm Focus',
     descAr: 'سرعة هادئة ونطاق التقاط أوسع لبوابات القيم',
     descEn: 'Calmer pace and wider positive gate capture',
-    duration: 9,
+    duration: GAME_TUNING.powerUps.durations.focus_mode,
     color: '#818cf8',
     hex: 0x818cf8,
   },

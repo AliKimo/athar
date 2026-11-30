@@ -45,17 +45,61 @@ export function GameplayHUD({
   onSlide,
 }: GameplayHUDProps) {
   const [coinPop, setCoinPop] = useState(false);
+  const [multPop, setMultPop] = useState(false);
+  const [displayValuesScore, setDisplayValuesScore] = useState(hud.valuesScore);
+  const displayScoreRef = useRef(hud.valuesScore);
   const prevScoreRef = useRef(hud.valuesScore);
+  const prevCoinPulseRef = useRef(hud.coinPulseId ?? 0);
+  const prevMultRef = useRef(hud.multiplier);
 
   useEffect(() => {
-    if (hud.valuesScore > prevScoreRef.current) {
+    const pulseChanged = (hud.coinPulseId ?? 0) !== prevCoinPulseRef.current;
+    const scoreIncreased = hud.valuesScore > prevScoreRef.current;
+    prevScoreRef.current = hud.valuesScore;
+    prevCoinPulseRef.current = hud.coinPulseId ?? 0;
+
+    if (pulseChanged || scoreIncreased) {
       setCoinPop(true);
-      const timer = window.setTimeout(() => setCoinPop(false), 120);
-      prevScoreRef.current = hud.valuesScore;
+      const timer = window.setTimeout(() => setCoinPop(false), 180);
       return () => window.clearTimeout(timer);
     }
-    prevScoreRef.current = hud.valuesScore;
+  }, [hud.valuesScore, hud.coinPulseId]);
+
+  useEffect(() => {
+    const target = hud.valuesScore;
+    const start = displayScoreRef.current;
+    if (start === target) return;
+    if (target < start || Math.abs(target - start) <= 1) {
+      displayScoreRef.current = target;
+      setDisplayValuesScore(target);
+      return;
+    }
+    const durationMs = 150;
+    const startTime = performance.now();
+    let rafId = 0;
+    const tick = (now: number) => {
+      const tNorm = Math.min(1, (now - startTime) / durationMs);
+      const eased = 1 - Math.pow(1 - tNorm, 3);
+      const val = Math.round(start + (target - start) * eased);
+      displayScoreRef.current = val;
+      setDisplayValuesScore(val);
+      if (tNorm < 1) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
   }, [hud.valuesScore]);
+
+  useEffect(() => {
+    if (hud.multiplier > prevMultRef.current) {
+      setMultPop(true);
+      const timer = window.setTimeout(() => setMultPop(false), 260);
+      prevMultRef.current = hud.multiplier;
+      return () => window.clearTimeout(timer);
+    }
+    prevMultRef.current = hud.multiplier;
+  }, [hud.multiplier]);
 
   const primaryPowerColor =
     hud.activePowerUps.length > 0
@@ -66,7 +110,7 @@ export function GameplayHUD({
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-3 sm:p-4">
-      {/* Peripheral Anime Action Speed Lines (strictly outer edges; center 70% completely unobstructed) */}
+      {/* Peripheral High-Speed Edge Lines (strictly outer left/right edges only; ZERO top-sky lines) */}
       {speedLinesAlpha > 0.04 && (
         <svg
           aria-hidden="true"
@@ -74,28 +118,19 @@ export function GameplayHUD({
           viewBox="0 0 1000 600"
           preserveAspectRatio="none"
           className="fixed inset-0 w-full h-full pointer-events-none transition-opacity duration-150"
-          style={{ opacity: speedLinesAlpha * 0.58 }}
+          style={{ opacity: speedLinesAlpha * 0.46 }}
         >
           <g stroke="#f8fafc" strokeLinecap="round" fill="none">
-            {/* Left edge radial anime streaks */}
-            <line x1="-20" y1="65" x2="175" y2="140" strokeWidth="2.4" opacity="0.65" />
-            <line x1="-20" y1="150" x2="140" y2="195" strokeWidth="1.6" opacity="0.52" />
-            <line x1="-20" y1="245" x2="128" y2="262" strokeWidth="2.8" opacity="0.72" />
-            <line x1="-20" y1="345" x2="132" y2="332" strokeWidth="1.8" opacity="0.58" />
-            <line x1="-20" y1="445" x2="152" y2="395" strokeWidth="2.6" opacity="0.68" />
-            <line x1="-20" y1="538" x2="188" y2="455" strokeWidth="2.0" opacity="0.6" />
-            {/* Right edge radial anime streaks */}
-            <line x1="1020" y1="65" x2="825" y2="140" strokeWidth="2.4" opacity="0.65" />
-            <line x1="1020" y1="150" x2="860" y2="195" strokeWidth="1.6" opacity="0.52" />
-            <line x1="1020" y1="245" x2="872" y2="262" strokeWidth="2.8" opacity="0.72" />
-            <line x1="1020" y1="345" x2="868" y2="332" strokeWidth="1.8" opacity="0.58" />
-            <line x1="1020" y1="445" x2="848" y2="395" strokeWidth="2.6" opacity="0.68" />
-            <line x1="1020" y1="538" x2="812" y2="455" strokeWidth="2.0" opacity="0.6" />
-            {/* Top & bottom corner accents */}
-            <line x1="185" y1="-15" x2="270" y2="85" strokeWidth="1.8" opacity="0.46" />
-            <line x1="815" y1="-15" x2="730" y2="85" strokeWidth="1.8" opacity="0.46" />
-            <line x1="210" y1="615" x2="290" y2="510" strokeWidth="2.0" opacity="0.5" />
-            <line x1="790" y1="615" x2="710" y2="510" strokeWidth="2.0" opacity="0.5" />
+            {/* Outer-left peripheral streaks (middle/lower sides only, sky kept 100% clean) */}
+            <line x1="-10" y1="215" x2="72" y2="232" strokeWidth="2.0" opacity="0.58" />
+            <line x1="-10" y1="295" x2="64" y2="298" strokeWidth="2.4" opacity="0.68" />
+            <line x1="-10" y1="378" x2="74" y2="364" strokeWidth="1.8" opacity="0.54" />
+            <line x1="-10" y1="462" x2="88" y2="428" strokeWidth="2.2" opacity="0.62" />
+            {/* Outer-right peripheral streaks (middle/lower sides only, sky kept 100% clean) */}
+            <line x1="1010" y1="215" x2="928" y2="232" strokeWidth="2.0" opacity="0.58" />
+            <line x1="1010" y1="295" x2="936" y2="298" strokeWidth="2.4" opacity="0.68" />
+            <line x1="1010" y1="378" x2="926" y2="364" strokeWidth="1.8" opacity="0.54" />
+            <line x1="1010" y1="462" x2="912" y2="428" strokeWidth="2.2" opacity="0.62" />
           </g>
         </svg>
       )}
@@ -133,167 +168,266 @@ export function GameplayHUD({
         />
       )}
 
-      {/* Clean Mobile-First Top Bar: ONE primary counter («رصيد القيم»), Distance, Multiplier, and Pause/Mute */}
-      <div className="flex items-start justify-between gap-2">
-        <div
-          data-hud-panel="true"
-          data-testid="hud-scoreboard"
-          className={`flex flex-col gap-1 px-3.5 py-2 rounded-xl bg-[#071018]/88 border transition-all duration-150 ${
-            coinPop
-              ? 'border-[#fef08a]/65 shadow-[0_6px_18px_rgba(250,204,21,0.18)]'
-              : 'border-[#2dd4bf]/40 shadow-[0_6px_18px_rgba(0,0,0,0.48)]'
-          }`}
-        >
-          {/* Row 1: Single Primary Counter — «رصيد القيم» with vibrant sunny-yellow coin emblem */}
-          <div className="flex items-center gap-2">
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              aria-hidden="true"
-              className={`shrink-0 transition-transform duration-150 ${
+      {/* Top HUD Region: Scoreboard + Active Power-Up Timers (elevated away from bottom thumb zone) + Controls */}
+      <div className="flex flex-col gap-2">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex flex-col gap-2 max-w-[74%]">
+            <div
+              data-hud-panel="true"
+              data-testid="hud-scoreboard"
+              className={`flex flex-col gap-1 px-3.5 py-2 rounded-2xl bg-[#08121e]/92 border transition-all duration-150 ${
                 coinPop
-                  ? 'scale-108 drop-shadow-[0_0_5px_rgba(254,240,138,0.65)]'
-                  : 'scale-100 drop-shadow-[0_0_3px_rgba(250,204,21,0.45)]'
+                  ? 'border-[#fde047]/85 shadow-[0_6px_22px_rgba(250,204,21,0.3)] scale-[1.03]'
+                  : 'border-[#2dd4bf]/45 shadow-[0_8px_20px_rgba(4,9,18,0.58)] scale-100'
               }`}
             >
-              <circle
-                cx="12"
-                cy="12"
-                r="9.5"
-                fill="#eab308"
-                stroke="#fef9c3"
-                strokeWidth="1.8"
-              />
-              <circle cx="12" cy="12" r="6.8" fill="#fde047" />
-              <polygon
-                points="12,6.5 13.6,10.4 17.5,12 13.6,13.6 12,17.5 10.4,13.6 6.5,12 10.4,10.4"
-                fill="#fffde7"
-              />
-            </svg>
-            <span className="text-[11px] sm:text-xs font-bold text-[#99f6e4]">
-              {t.valuesBalance}
-            </span>
-            <span
-              data-testid="hud-values-score"
-              className={`font-mono-num text-xl sm:text-2xl font-black leading-none hud-stroke transition-all duration-150 origin-center ${
-                coinPop ? 'scale-105 text-[#fef08a]' : 'scale-100 text-white'
-              }`}
-            >
-              {hud.valuesScore.toLocaleString()}
-            </span>
-          </div>
+              {/* Row 1: Single Primary Counter — «رصيد القيم» with vibrant sunny-yellow coin emblem */}
+              <div className="flex items-center gap-2">
+                <svg
+                  width="21"
+                  height="21"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  aria-hidden="true"
+                  className={`shrink-0 transition-transform duration-150 ${
+                    coinPop
+                      ? 'scale-115 drop-shadow-[0_0_7px_rgba(254,240,138,0.85)]'
+                      : 'scale-100 drop-shadow-[0_0_3px_rgba(250,204,21,0.55)]'
+                  }`}
+                >
+                  <circle
+                    cx="12"
+                    cy="12"
+                    r="9.5"
+                    fill="#f59e0b"
+                    stroke="#fef9c3"
+                    strokeWidth="1.8"
+                  />
+                  <circle cx="12" cy="12" r="6.8" fill="#fde047" />
+                  <polygon
+                    points="12,6.5 13.6,10.4 17.5,12 13.6,13.6 12,17.5 10.4,13.6 6.5,12 10.4,10.4"
+                    fill="#fffde7"
+                  />
+                </svg>
+                <span className="text-xs sm:text-sm font-extrabold text-[#5eead4] [text-shadow:0_1px_3px_rgba(0,0,0,0.9)]">
+                  {t.valuesBalance}
+                </span>
+                <span
+                  data-testid="hud-values-score"
+                  className={`font-mono-num text-xl sm:text-2xl font-black leading-none hud-stroke transition-transform duration-150 origin-center ${
+                    coinPop ? 'animate-counter-pop text-[#fde047]' : 'text-[#f8fafc]'
+                  }`}
+                >
+                  {displayValuesScore.toLocaleString()}
+                </span>
+              </div>
 
-          {/* Row 2: Stats ONLY — Distance & Multiplier (plus streak when active) */}
-          <div className="flex items-center gap-2 text-[11px] sm:text-xs text-[#e2e8f0] border-t border-white/10 pt-1">
-            <span className="tabular-nums">
-              <strong
-                data-testid="hud-distance"
-                className="font-mono-num text-white"
-              >
-                {hud.distance}
-                {t.metersUnit}
-              </strong>
-            </span>
-            <span aria-hidden="true" className="text-white/25">
-              ·
-            </span>
-            <span
-              data-testid="hud-multiplier"
-              className="font-mono-num font-extrabold text-[#fde047]"
-            >
-              ×{hud.multiplier.toFixed(1)}
-            </span>
-            {hud.streak >= 2 && (
-              <>
-                <span aria-hidden="true" className="text-white/25">
+              {/* Row 2: Crisp High-Contrast Secondary Stats — Distance, Multiplier, and Streak */}
+              <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-bold text-[#e2e8f0] border-t border-[#2dd4bf]/18 pt-1 [text-shadow:0_2px_4px_rgba(0,0,0,0.92)]">
+                <span className="tabular-nums">
+                  <strong
+                    data-testid="hud-distance"
+                    className="font-mono-num font-black text-[#f8fafc] hud-stroke"
+                  >
+                    {hud.distance}
+                    {t.metersUnit}
+                  </strong>
+                </span>
+                <span aria-hidden="true" className="text-white/35">
                   ·
                 </span>
-                <span className="text-[#5eead4] font-mono-num font-bold">
-                  {t.streak} {hud.streak}
+                <span
+                  data-testid="hud-multiplier"
+                  className={`font-mono-num font-black text-[#fbbf24] hud-stroke inline-block ${
+                    multPop ? 'animate-counter-pop' : ''
+                  }`}
+                >
+                  ×{hud.multiplier.toFixed(1)}
                 </span>
-              </>
+                {hud.streak >= 2 && (
+                  <>
+                    <span aria-hidden="true" className="text-white/35">
+                      ·
+                    </span>
+                    <span
+                      data-testid="hud-streak"
+                      className="text-[#34d399] font-mono-num font-extrabold hud-stroke"
+                    >
+                      {t.streak} {hud.streak}
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Active Power-Up Timer Strip — Positioned HIGH below top scoreboard (well clear of bottom thumb zone) */}
+            {hud.activePowerUps.length > 0 && (
+              <div
+                data-testid="hud-active-powerups"
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                {hud.activePowerUps.map((pu) => {
+                  const def = POWERUP_DEFS[pu.type];
+                  const pct = Math.max(
+                    0,
+                    Math.min(100, (pu.remaining / pu.duration) * 100)
+                  );
+                  const isExpiring = pu.remaining <= 2.0;
+                  return (
+                    <div
+                      key={pu.type}
+                      data-testid={`hud-powerup-${pu.type}`}
+                      data-expiring={isExpiring ? 'true' : 'false'}
+                      className={`animate-powerup-in flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-[#08121e]/94 border shadow-lg min-w-[148px] ${
+                        isExpiring ? 'animate-pulse' : ''
+                      }`}
+                      style={{
+                        borderColor: isExpiring ? '#fb7185' : `${def.color}e0`,
+                        boxShadow: isExpiring
+                          ? '0 4px 18px rgba(251, 113, 133, 0.45)'
+                          : `0 4px 18px ${def.color}42`,
+                      }}
+                    >
+                      <PowerUpIcon type={pu.type} size={20} />
+                      <div className="flex flex-col flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2 text-xs sm:text-[13px] [text-shadow:0_1px_3px_rgba(0,0,0,0.9)]">
+                          <span className="font-extrabold text-[#f8fafc] truncate">
+                            {lang === 'ar' ? def.ar : def.en}
+                          </span>
+                          <span
+                            className={`font-mono-num font-black shrink-0 ${
+                              isExpiring ? 'text-[#fb7185]' : 'text-[#fde047]'
+                            }`}
+                          >
+                            {pu.remaining.toFixed(1)}s
+                          </span>
+                        </div>
+                        <div className="h-2 w-full bg-white/14 rounded-full overflow-hidden mt-1">
+                          <div
+                            className="h-full rounded-full transition-all duration-100"
+                            style={{
+                              width: `${pct}%`,
+                              backgroundColor: isExpiring ? '#f43f5e' : def.color,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* One-Time First-Run Multiplier Explanation (hidden while active power-up cards are shown) */}
+            {hud.showMultiplierIntroHint && hud.activePowerUps.length === 0 && (
+              <div
+                data-testid="hud-multiplier-hint"
+                className="animate-modal-in px-3.5 py-1.5 rounded-xl bg-[#08121e]/92 border border-[#fbbf24]/55 text-[#fef08a] text-xs sm:text-sm font-bold shadow-md [text-shadow:0_1px_3px_rgba(0,0,0,0.88)] max-w-[300px]"
+              >
+                {t.multiplierFirstRunHint}
+              </div>
+            )}
+          </div>
+
+          {/* Utility Controls (Mute & Pause) + Incoming Vehicle / Chaser Warnings */}
+          <div className="flex flex-col items-end gap-1.5">
+            <div className="flex items-center gap-1.5 pointer-events-auto">
+              <button
+                type="button"
+                tabIndex={-1}
+                data-ui-interactive="true"
+                aria-label={t.muteAll}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleMute();
+                }}
+                className="w-10 h-10 flex items-center justify-center rounded-xl bg-[#08121e]/92 hover:bg-[#112338] active:scale-95 border border-[#2dd4bf]/30 text-[#f8fafc] shadow-[0_6px_16px_rgba(0,0,0,0.45)] transition-all cursor-pointer"
+              >
+                {muted ? (
+                  <VolumeX className="w-4 h-4 text-[#fb7185]" />
+                ) : (
+                  <Volume2 className="w-4 h-4 text-[#fbbf24]" />
+                )}
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                data-ui-interactive="true"
+                data-testid="hud-pause-btn"
+                aria-label={t.pause}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onPause();
+                }}
+                className="w-10 h-10 flex items-center justify-center rounded-xl bg-[#08121e]/92 hover:bg-[#112338] active:scale-95 border border-[#fbbf24]/50 text-[#f8fafc] shadow-[0_6px_16px_rgba(0,0,0,0.45)] transition-all cursor-pointer"
+              >
+                <Pause className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Oncoming Moving Vehicle Warning (>=1.2s ahead) */}
+            {hud.vehicleWarnings.length > 0 && (
+              <div
+                data-testid="hud-vehicle-warning"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#7c1d1d]/95 border border-[#f97316]/90 text-[#fef08a] text-xs sm:text-sm font-extrabold animate-pulse shadow-[0_6px_18px_rgba(249,115,22,0.35)] [text-shadow:0_1px_3px_rgba(0,0,0,0.85)]"
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0 text-[#fbbf24]" />
+                <span>{t.vehicleIncoming}</span>
+              </div>
+            )}
+
+            {/* Chaser «الغفلة» Stage-Aware Status Cue */}
+            {hud.chaserActive && (
+              <div
+                data-testid="hud-chaser-warning"
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold shadow-md max-w-[330px] sm:max-w-[420px] [text-shadow:0_1px_3px_rgba(0,0,0,0.88)] ${
+                  (hud.chaserStage ?? 1) >= 2
+                    ? 'bg-[#4c0d17]/95 border border-[#fb7185]/85 text-[#ffe4e6] animate-pulse'
+                    : 'bg-[#2a121b]/92 border border-[#f59e0b]/60 text-[#fde68a]'
+                }`}
+              >
+                <span className="truncate">
+                  {(hud.chaserStage ?? 1) >= 2
+                    ? t.chaserWarningDanger
+                    : t.chaserWarning}
+                </span>
+                <span className="font-mono-num text-[#5eead4] shrink-0">
+                  ({hud.chaserPositivesRemaining})
+                </span>
+              </div>
             )}
           </div>
         </div>
-
-        {/* Utility Controls (Mute & Pause) */}
-        <div className="flex flex-col items-end gap-1.5">
-          <div className="flex items-center gap-1.5 pointer-events-auto">
-            <button
-              type="button"
-              tabIndex={-1}
-              data-ui-interactive="true"
-              aria-label={t.muteAll}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onToggleMute();
-              }}
-              className="w-10 h-10 flex items-center justify-center rounded-xl bg-[#071018]/88 hover:bg-[#13222d] border border-white/15 text-[#f4f1ea] transition-colors cursor-pointer"
-            >
-              {muted ? (
-                <VolumeX className="w-4 h-4 text-[#f87171]" />
-              ) : (
-                <Volume2 className="w-4 h-4 text-[#e5c976]" />
-              )}
-            </button>
-            <button
-              type="button"
-              tabIndex={-1}
-              data-ui-interactive="true"
-              data-testid="hud-pause-btn"
-              aria-label={t.pause}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onPause();
-              }}
-              className="w-10 h-10 flex items-center justify-center rounded-xl bg-[#071018]/88 hover:bg-[#13222d] border border-[#d4af37]/40 text-[#f4f1ea] transition-colors cursor-pointer"
-            >
-              <Pause className="w-4 h-4" />
-            </button>
-          </div>
-
-          {/* Oncoming Moving Vehicle Warning (>=1.2s ahead) */}
-          {hud.vehicleWarnings.length > 0 && (
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#7f1d1d]/92 border border-[#f59e0b]/80 text-[#fef08a] text-[11px] font-bold animate-pulse shadow-md">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-              <span>{t.vehicleIncoming}</span>
-            </div>
-          )}
-
-          {/* Chaser «الغفلة» Stage-Aware Status Cue */}
-          {hud.chaserActive && (
-            <div
-              data-testid="hud-chaser-warning"
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] sm:text-[11px] font-bold shadow-sm max-w-[330px] sm:max-w-[420px] ${
-                (hud.chaserStage ?? 1) >= 2
-                  ? 'bg-[#450a0a]/95 border border-[#ef4444]/85 text-[#fecaca] animate-pulse'
-                  : 'bg-[#2a0c16]/90 border border-[#f59e0b]/50 text-[#fde68a]'
-              }`}
-            >
-              <span className="truncate">
-                {(hud.chaserStage ?? 1) >= 2
-                  ? t.chaserWarningDanger
-                  : t.chaserWarning}
-              </span>
-              <span className="font-mono-num text-[#5eead4] shrink-0">
-                ({hud.chaserPositivesRemaining})
-              </span>
-            </div>
-          )}
-        </div>
       </div>
+
+      {/* Brief Multiplier-Up Toast (e.g. "×2.0") */}
+      {hud.multiplierToast && (
+        <div className="fixed top-[88px] inset-x-0 flex justify-center pointer-events-none z-25">
+          <div
+            key={hud.multiplierToast.id}
+            data-testid="hud-multiplier-toast"
+            className="animate-float-hud flex items-center gap-2 px-4 py-1.5 rounded-2xl bg-[#08121e]/95 border border-[#fbbf24]/85 shadow-[0_8px_24px_rgba(0,0,0,0.6)]"
+          >
+            <Sparkles className="w-4 h-4 text-[#fde047]" />
+            <span className="text-sm sm:text-base font-black text-[#f8fafc] [text-shadow:0_1px_3px_rgba(0,0,0,0.9)]">
+              {t.multiplierUpLabel}{' '}
+              <strong className="font-mono-num text-[#fde047]">
+                ×{hud.multiplierToast.value.toFixed(1)}
+              </strong>
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Brief Streak Milestone Celebration Banner */}
       {hud.streakCelebration && (
-        <div className="fixed top-20 inset-x-0 flex justify-center pointer-events-none z-25">
+        <div className="fixed top-[132px] inset-x-0 flex justify-center pointer-events-none z-25">
           <div
             key={hud.streakCelebration.id}
-            className="flex items-center gap-2 px-4 py-1.5 rounded-xl bg-[#064e3b]/95 border border-[#fcd34d]/80 shadow-[0_8px_24px_rgba(0,0,0,0.55)]"
+            className="animate-modal-in flex items-center gap-2 px-4 py-1.5 rounded-2xl bg-[#064e3b]/95 border border-[#fcd34d]/85 shadow-[0_8px_24px_rgba(0,0,0,0.55)]"
           >
             <Sparkles className="w-4 h-4 text-[#fcd34d]" />
-            <span className="text-sm sm:text-base font-black text-[#fef3c7]">
+            <span className="text-sm sm:text-base font-black text-[#fef3c7] [text-shadow:0_1px_3px_rgba(0,0,0,0.85)]">
               {t.streakMilestoneTitle} ×{hud.streakCelebration.milestone}
             </span>
           </div>
@@ -306,18 +440,18 @@ export function GameplayHUD({
           <div
             key={hud.recentFeedback.id}
             data-testid="hud-moral-feedback"
-            className="animate-float-hud px-4 py-2 rounded-xl border shadow-[0_8px_22px_rgba(0,0,0,0.55)] flex items-center gap-2"
+            className="animate-float-hud px-4 py-2 rounded-2xl border shadow-[0_10px_24px_rgba(0,0,0,0.58)] flex items-center gap-2"
             style={{
               backgroundColor: hud.recentFeedback.isPositive
-                ? 'rgba(6, 78, 59, 0.94)'
-                : 'rgba(90, 35, 21, 0.94)',
+                ? 'rgba(6, 78, 59, 0.95)'
+                : 'rgba(110, 32, 24, 0.95)',
               borderColor: hud.recentFeedback.isPositive
-                ? 'rgba(45, 212, 191, 0.82)'
-                : 'rgba(245, 158, 11, 0.8)',
+                ? 'rgba(45, 212, 191, 0.85)'
+                : 'rgba(249, 115, 22, 0.85)',
             }}
           >
             {hud.recentFeedback.isPositive ? (
-              <span className="text-sm sm:text-base font-extrabold text-white">
+              <span className="text-sm sm:text-base font-extrabold text-[#f8fafc] [text-shadow:0_1px_3px_rgba(0,0,0,0.85)]">
                 <strong className="font-mono-num text-[#fde047]">
                   +{hud.recentFeedback.delta}
                 </strong>{' '}
@@ -343,59 +477,9 @@ export function GameplayHUD({
         </div>
       )}
 
-      {/* Bottom Area: Active Power-Ups + Hoverboard Quick-Trigger + Optional Touch Pad */}
+      {/* Bottom Area: Optional Hoverboard Quick-Trigger + Optional Touch Pad (kept clear of timers!) */}
       <div className="flex flex-col gap-2.5">
-        <div className="flex items-end justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5 flex-1">
-            {hud.activePowerUps.map((pu) => {
-              const def = POWERUP_DEFS[pu.type];
-              const pct = Math.max(
-                0,
-                Math.min(100, (pu.remaining / pu.duration) * 100)
-              );
-              const isExpiring = pu.remaining <= 2.0;
-              return (
-                <div
-                  key={pu.type}
-                  className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#071018]/92 border shadow-md min-w-[122px] ${
-                    isExpiring ? 'animate-pulse' : ''
-                  }`}
-                  style={{
-                    borderColor: isExpiring ? '#f87171' : `${def.color}cc`,
-                    boxShadow: isExpiring
-                      ? '0 4px 16px rgba(248, 113, 113, 0.35)'
-                      : `0 4px 18px ${def.color}44`,
-                  }}
-                >
-                  <PowerUpIcon type={pu.type} size={18} />
-                  <div className="flex flex-col flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-1.5 text-[11px]">
-                      <span className="font-bold text-white truncate">
-                        {lang === 'ar' ? def.ar : def.en}
-                      </span>
-                      <span
-                        className={`font-mono-num font-bold ${
-                          isExpiring ? 'text-[#f87171]' : 'text-[#e5c976]'
-                        }`}
-                      >
-                        {pu.remaining.toFixed(1)}s
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full bg-white/15 rounded-full overflow-hidden mt-0.5">
-                      <div
-                        className="h-full"
-                        style={{
-                          width: `${pct}%`,
-                          backgroundColor: isExpiring ? '#ef4444' : def.color,
-                        }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
+        <div className="flex items-end justify-end gap-2">
           {hud.hoverboardCharges > 0 && !hud.hoverboardActive && (
             <button
               type="button"
@@ -405,14 +489,14 @@ export function GameplayHUD({
                 e.currentTarget.blur();
                 onActivateHoverboard();
               }}
-              className="pointer-events-auto flex items-center gap-2 px-3 py-2 rounded-xl bg-[#0d3b38]/92 hover:bg-[#115e59] border border-[#2dd4bf]/65 text-white shadow-lg transition-colors cursor-pointer shrink-0"
+              className="pointer-events-auto flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-[#0a3638]/94 hover:bg-[#0f4f52] active:scale-95 border border-[#2dd4bf]/70 text-[#f8fafc] shadow-[0_8px_22px_rgba(0,0,0,0.5)] transition-all cursor-pointer shrink-0"
             >
               <PowerUpIcon type="hoverboard" size={18} />
               <div className="flex flex-col items-start leading-tight">
-                <span className="text-[11px] font-bold">
+                <span className="text-xs font-extrabold">
                   {t.hoverboard} ({hud.hoverboardCharges})
                 </span>
-                <span className="text-[9px] text-[#99f6e4]">
+                <span className="text-[11px] text-[#99f6e4] font-semibold">
                   {t.hoverboardHint}
                 </span>
               </div>

@@ -259,18 +259,18 @@ export function SettingsModal({
       aria-modal="true"
       aria-label={t.settings}
       data-ui-interactive="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/74"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#040912]/76"
     >
-      <div className="w-full max-w-md max-h-[88vh] overflow-y-auto athar-scroll rounded-2xl bg-[#0c161e] border border-[#d4af37]/40 p-5 sm:p-6 shadow-[0_24px_60px_rgba(0,0,0,0.85)] flex flex-col gap-5">
-        <div className="flex items-center justify-between border-b border-white/10 pb-3">
-          <h2 className="text-xl sm:text-2xl font-extrabold text-[#f7f4ec]">
+      <div className="animate-modal-in w-full max-w-md max-h-[88vh] overflow-y-auto athar-scroll rounded-3xl bg-[#08121e] border border-[#2dd4bf]/40 p-5 sm:p-6 shadow-[0_26px_64px_rgba(0,0,0,0.86)] flex flex-col gap-5">
+        <div className="flex items-center justify-between border-b border-[#2dd4bf]/16 pb-3">
+          <h2 className="text-xl sm:text-2xl font-black text-[#f8fafc]">
             {t.settings}
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label={t.close}
-            className="w-9 h-9 rounded-lg bg-white/8 hover:bg-white/15 flex items-center justify-center text-white cursor-pointer"
+            className="w-9 h-9 rounded-xl bg-[#102033] hover:bg-[#172c45] active:scale-95 flex items-center justify-center text-[#f8fafc] border border-white/12 cursor-pointer transition-all"
           >
             <X className="w-4 h-4" />
           </button>

@@ -3,6 +3,7 @@ import {
   BASE_START_SPEED,
   DAILY_CHALLENGES,
   ENVIRONMENTS,
+  GAME_TUNING,
   GHAFLA_OUTRUN_DURATION_S,
   LANE_POSITIONS,
   MAX_SPEED_MULTIPLIER,
@@ -13,7 +14,6 @@ import {
   POSITIVE_MORAL_VALUES,
   POST_FLIGHT_OBSTACLE_DELAY_S,
   RUN_ZONE_SEQUENCE,
-  SPEED_GROWTH_PER_100M,
   STAGES,
   SUPERPOWER_MORAL_VALUES,
   TRAINING_SPEED_FACTOR,
@@ -24,6 +24,7 @@ import {
   OBSTACLE_PATTERNS,
   OPENING_OBSTACLE_PATTERNS,
   type ObstaclePattern,
+  type PatternPrimaryAction,
 } from './patterns';
 import type {
   AchievementDef,
@@ -216,7 +217,9 @@ export function getPowerUpForMoralValue(
  * (or 2 units when «الصدقة» score multiplier is active).
  */
 export function computeQuadPointValue(hasScoreMultiplier: boolean): number {
-  return hasScoreMultiplier ? 2 : 1;
+  return hasScoreMultiplier
+    ? GAME_TUNING.coins.multiplierValue
+    : GAME_TUNING.coins.baseValue;
 }
 
 export interface SafeLandingZone {
@@ -287,8 +290,9 @@ export function shouldTriggerJumpFlip(_params: {
 }
 
 /**
- * Computes normalized (0..1) intensity for peripheral anime speed lines
- * based on launch dash, flight, hoverboard carving, high running speed, and lane cuts.
+ * Computes normalized (0..1) intensity for subtle outer-edge peripheral speed lines.
+ * Strictly stays at 0 during normal opening/mid-low running so no diagonal white lines
+ * ever clutter the sky; only activates at genuinely high speed or during flight/surge.
  */
 export function computeAnimeSpeedLinesIntensity(params: {
   isPlaying: boolean;
@@ -300,16 +304,14 @@ export function computeAnimeSpeedLinesIntensity(params: {
   powerSurgeNorm: number;
 }): number {
   if (!params.isPlaying) return 0;
-  const speedPart = Math.max(0, (params.speedRatio - 0.25) / 0.75) * 0.48;
-  const launchPart = params.launchProgress * 0.78;
-  const flightPart = params.isFlying ? 0.56 : 0;
-  const hoverPart = params.isHoverboard ? 0.24 : 0;
-  const cutPart = params.laneCutPulse * 0.3;
-  const surgePart = params.powerSurgeNorm * 0.42;
-  return Math.max(
-    0,
-    Math.min(1, speedPart + launchPart + flightPart + hoverPart + cutPart + surgePart)
-  );
+  const minRatio = GAME_TUNING.vfx.speedLinesMinSpeedRatio;
+  const highSpeedPart =
+    params.speedRatio >= minRatio
+      ? ((params.speedRatio - minRatio) / Math.max(0.01, 1 - minRatio)) * 0.55
+      : 0;
+  const flightPart = params.isFlying ? 0.52 : 0;
+  const surgePart = params.powerSurgeNorm > 0.25 ? params.powerSurgeNorm * 0.34 : 0;
+  return Math.max(0, Math.min(1, highSpeedPart + flightPart + surgePart));
 }
 
 export interface PlayerCollider {
@@ -773,9 +775,9 @@ export function getStageForDistance(distanceMeters: number): StageDef {
 
 export function computeSpeedRatio(distanceMeters: number): number {
   const dist = Math.max(0, distanceMeters);
-  // Smooth ease-out progressive speed ramp across 0m -> 2600m (zero sudden jumps, fair top cap)
-  const linearT = Math.min(1, (dist / 100) * (SPEED_GROWTH_PER_100M / (MAX_SPEED_MULTIPLIER - 1)));
-  const smoothRatio = 1 - Math.pow(1 - linearT, 1.35);
+  // Smooth gradual speed ramp from ~16 m/s to ~30 m/s over ~70s (~1580m)
+  const linearT = Math.min(1, dist / GAME_TUNING.speed.rampDistanceM);
+  const smoothRatio = 1 - Math.pow(1 - linearT, 1.25);
   return Math.max(0, Math.min(1, smoothRatio));
 }
 
@@ -794,15 +796,15 @@ export function computeRunningSpeed(
   }
 
   if (activePowerUps.has('flight')) {
-    speed *= 1.26;
+    speed *= GAME_TUNING.speed.flightMultiplier;
   } else if (activePowerUps.has('speed_boost')) {
-    speed *= 1.28;
+    speed *= GAME_TUNING.speed.boostMultiplier;
   } else if (activePowerUps.has('focus_mode')) {
-    speed *= 0.84;
+    speed *= GAME_TUNING.speed.focusMultiplier;
   }
 
   if (isStumbleSlowed) {
-    speed *= 0.72;
+    speed *= GAME_TUNING.speed.stumbleFactor;
   }
 
   return speed;
@@ -897,16 +899,20 @@ export function computeOncomingVehicleSpeedMultiplier(distanceMeters: number): n
 }
 
 /**
- * Constant balanced main-pool pattern tier weights (from 250m onward).
- * Pattern difficulty & mix stay CONSTANT after the 250m opening warmup —
- * progressive speed alone escalates challenge smoothly!
+ * Slowly increasing pattern density with distance after the 250m opening warmup,
+ * while always preserving approachable easy/breather beats so runs keep a strong rhythm.
  */
-export function computePatternTierWeights(_distanceMeters: number): {
+export function computePatternTierWeights(distanceMeters: number): {
   easy: number;
   medium: number;
   hard: number;
 } {
-  return { easy: 0.42, medium: 0.36, hard: 0.22 };
+  const afterWarmup = Math.max(0, distanceMeters - OPENING_WARMUP_DISTANCE_M);
+  const prog = Math.min(1, afterWarmup / 1400);
+  const easy = Math.round((0.52 - prog * 0.22) * 100) / 100; // 0.52 -> 0.30
+  const medium = Math.round((0.34 + prog * 0.06) * 100) / 100; // 0.34 -> 0.40
+  const hard = Math.round((1 - easy - medium) * 100) / 100; // 0.14 -> 0.30
+  return { easy, medium, hard };
 }
 
 /**
@@ -938,19 +944,21 @@ export function isNearMissPass(params: {
 }
 
 /**
- * Selects a fair obstacle pattern without repeating the immediately preceding pattern:
- * - 0m..250m: draws EXCLUSIVELY from the gentle OPENING_OBSTACLE_PATTERNS warmup pool.
- * - 250m+: draws from the constant balanced OBSTACLE_PATTERNS pool (speed-only progression).
- * When `excludeSlideOnly` is true (e.g. during «التواضع» High Jump),
- * strictly excludes patterns containing slide-only barriers so soaring jumps stay fluid!
+ * Selects a fair obstacle pattern chunk without repeating the immediately preceding pattern
+ * AND strictly forbidding >2 consecutive chunks solved by the same primaryAction
+ * (alternating jump, lane-change/dodge, slide, ramp, and breather chunks).
  */
 export function selectObstaclePattern(
   distanceMeters: number,
   lastPatternId: string | null,
   rng: () => number = Math.random,
-  options?: { excludeSlideOnly?: boolean }
+  options?: {
+    excludeSlideOnly?: boolean;
+    recentActions?: PatternPrimaryAction[];
+  }
 ): ObstaclePattern {
   const isOpening = Math.max(0, distanceMeters) < OPENING_WARMUP_DISTANCE_M;
+  const basePool = isOpening ? OPENING_OBSTACLE_PATTERNS : OBSTACLE_PATTERNS;
 
   let pool: ObstaclePattern[];
   if (isOpening) {
@@ -972,7 +980,6 @@ export function selectObstaclePattern(
   }
 
   if (options?.excludeSlideOnly) {
-    const basePool = isOpening ? OPENING_OBSTACLE_PATTERNS : OBSTACLE_PATTERNS;
     const noSlideInPool = pool.filter(
       (p) => !p.obstacles.some((o) => isSlideOnlyObstacle(o.kind))
     );
@@ -984,6 +991,32 @@ export function selectObstaclePattern(
           );
   }
 
+  // Enforce anti-repeat rule: never allow 3 consecutive chunks with the same primaryAction
+  const recent = options?.recentActions;
+  const forbiddenAction: PatternPrimaryAction | null =
+    recent &&
+    recent.length >= 2 &&
+    recent[recent.length - 1] === recent[recent.length - 2]
+      ? recent[recent.length - 1]
+      : null;
+
+  if (forbiddenAction) {
+    const variedInTier = pool.filter((p) => p.primaryAction !== forbiddenAction);
+    if (variedInTier.length > 0) {
+      pool = variedInTier;
+    } else {
+      const variedGlobal = basePool.filter(
+        (p) =>
+          p.primaryAction !== forbiddenAction &&
+          (!options?.excludeSlideOnly ||
+            !p.obstacles.some((o) => isSlideOnlyObstacle(o.kind)))
+      );
+      if (variedGlobal.length > 0) {
+        pool = variedGlobal;
+      }
+    }
+  }
+
   const filtered = pool.filter((p) => p.id !== lastPatternId);
   const candidates = filtered.length > 0 ? filtered : pool;
   const idx = Math.min(candidates.length - 1, Math.floor(rng() * candidates.length));
@@ -992,16 +1025,15 @@ export function selectObstaclePattern(
 
 /**
  * Balanced actual path-distance spacing (in meters) between superpower value spawns.
- * Prevents back-to-back or clustered superpowers while keeping them rewarding and regular.
- * Early game: 170m–220m; mid/late game: smoothly stretches up to 205m–255m.
+ * Paired with the time-based cooldown so total power-up uptime stays around ~25-30%.
  */
 export function computeNextPowerUpSpacing(
   distanceMeters: number,
   rng: () => number = Math.random
 ): number {
   const diff = computeDifficultyFactor(distanceMeters);
-  const minGap = 170 + diff * 35; // 170m -> 205m
-  const maxGap = 220 + diff * 35; // 220m -> 255m
+  const minGap = GAME_TUNING.powerUps.minSpacingM + diff * 30;
+  const maxGap = GAME_TUNING.powerUps.maxSpacingM + diff * 35;
   return Math.round(minGap + Math.max(0, Math.min(0.9999, rng())) * (maxGap - minGap));
 }
 
@@ -1014,6 +1046,57 @@ export function canSpawnSuperpowerAtDistance(
   nextAllowedPowerUpDist: number
 ): boolean {
   return distAhead >= nextAllowedPowerUpDist;
+}
+
+/**
+ * Combined time + cooldown + distance gate for superpower spawns:
+ * - Strictly prevents any power-up during the first 15-20s of a run (firstSpawnMinTimeS = 17s).
+ * - Prevents overlapping spawns while a power-up is already active.
+ * - Enforces >= 12s cooldown after the previous power-up finishes so base running stays primary.
+ */
+export function canSpawnPowerUpNow(params: {
+  runElapsedS: number;
+  lastPowerUpEndS: number;
+  hasActivePowerUp: boolean;
+  hasPendingPowerUpOnTrack: boolean;
+  distAhead: number;
+  nextAllowedPowerUpDist: number;
+}): boolean {
+  if (params.runElapsedS < GAME_TUNING.powerUps.firstSpawnMinTimeS) {
+    return false;
+  }
+  if (params.hasActivePowerUp || params.hasPendingPowerUpOnTrack) {
+    return false;
+  }
+  if (
+    params.lastPowerUpEndS >= 0 &&
+    params.runElapsedS - params.lastPowerUpEndS <
+      GAME_TUNING.powerUps.cooldownAfterExpiryS
+  ) {
+    return false;
+  }
+  return canSpawnSuperpowerAtDistance(
+    params.distAhead,
+    params.nextAllowedPowerUpDist
+  );
+}
+
+/**
+ * Returns a rhythmic coin line length between 5 and 8 coins.
+ */
+export function computeCoinLineCount(rng: () => number = Math.random): number {
+  const min = GAME_TUNING.coins.minLineCount;
+  const max = GAME_TUNING.coins.maxLineCount;
+  return min + Math.floor(Math.max(0, Math.min(0.9999, rng())) * (max - min + 1));
+}
+
+/**
+ * Computes maximum allowable distance between consecutive coin streams
+ * so no stretch longer than ~3 seconds passes without coins during normal running.
+ */
+export function computeMaxCoinGapMeters(currentSpeed: number): number {
+  const safeSpeed = Math.max(BASE_START_SPEED, currentSpeed);
+  return Math.round(safeSpeed * GAME_TUNING.coins.maxGapSeconds * 10) / 10;
 }
 
 export interface SpawnedObstacleSpec {

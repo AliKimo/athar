@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -30,6 +31,26 @@ export function GameOverModal({
   onRestart,
   onMainMenu,
 }: GameOverModalProps) {
+  const [shownValues, setShownValues] = useState(0);
+  const [shownDistance, setShownDistance] = useState(0);
+
+  useEffect(() => {
+    const durationMs = 460;
+    const startTime = performance.now();
+    let rafId = 0;
+    const tick = (now: number) => {
+      const tNorm = Math.min(1, (now - startTime) / durationMs);
+      const eased = 1 - Math.pow(1 - tNorm, 3);
+      setShownValues(Math.round(summary.valuesEarned * eased));
+      setShownDistance(Math.round(summary.distance * eased));
+      if (tNorm < 1) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [summary.valuesEarned, summary.distance]);
+
   const reflection =
     summary.valuesEarned >= 60
       ? t.reflectionPositive
@@ -54,23 +75,23 @@ export function GameOverModal({
       aria-modal="true"
       aria-label={t.gameOverTitle}
       data-ui-interactive="true"
-      className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-5 bg-black/76"
+      className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-5 bg-[#040912]/78"
     >
-      <div className="w-full max-w-lg max-h-[92vh] overflow-y-auto athar-scroll rounded-2xl bg-[#0c161e] border border-[#d4af37]/45 p-5 sm:p-6 shadow-[0_24px_60px_rgba(0,0,0,0.82)] flex flex-col gap-4">
+      <div className="animate-modal-in w-full max-w-lg max-h-[92vh] overflow-y-auto athar-scroll rounded-3xl bg-[#08121e] border border-[#fbbf24]/45 p-5 sm:p-6 shadow-[0_26px_64px_rgba(0,0,0,0.86)] flex flex-col gap-4">
         {/* Title & Crash Cause */}
         <div className="text-center flex flex-col items-center gap-1.5">
-          <h2 className="text-2xl sm:text-3xl font-black text-[#f7f4ec]">
+          <h2 className="text-2xl sm:text-3xl font-black text-[#f8fafc]">
             {t.gameOverTitle}
           </h2>
           {summary.isNewBest && (
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#78350f]/55 border border-[#fcd34d]/60 text-xs sm:text-sm font-extrabold text-[#fcd34d]">
+            <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-xl bg-[#78350f]/60 border border-[#fbbf24]/70 text-xs sm:text-sm font-extrabold text-[#fde047]">
               <Trophy className="w-4 h-4" />
               <span>{t.newRecord}!</span>
             </div>
           )}
           {summary.crashCause && (
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#271b16] border border-[#f59e0b]/40 text-xs font-bold text-[#fde68a]">
-              <AlertTriangle className="w-3.5 h-3.5 text-[#f59e0b] shrink-0" />
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[#2a1714] border border-[#f97316]/45 text-xs font-bold text-[#fde68a]">
+              <AlertTriangle className="w-3.5 h-3.5 text-[#f97316] shrink-0" />
               <span>{causeLabel}</span>
             </div>
           )}
@@ -80,29 +101,29 @@ export function GameOverModal({
         </div>
 
         {/* Hero Single-Currency Banner: رصيد القيم المكتسب */}
-        <div className="rounded-xl bg-[#072b22]/90 border border-[#34d399]/40 px-4 py-3.5 flex items-center justify-between gap-3">
+        <div className="rounded-2xl bg-gradient-to-l from-[#072b29]/95 to-[#0b1f2e]/95 border border-[#2dd4bf]/45 px-4 py-3.5 flex items-center justify-between gap-3 shadow-inner">
           <div className="flex flex-col">
-            <span className="text-xs font-bold text-[#a7f3d0]">
+            <span className="text-xs font-bold text-[#99f6e4]">
               {t.valuesEarnedLabel}
             </span>
-            <span className="font-mono-num text-3xl sm:text-4xl font-black text-[#6ee7b7] tabular-nums">
-              +{summary.valuesEarned.toLocaleString()}
+            <span className="font-mono-num text-3xl sm:text-4xl font-black text-[#34d399] tabular-nums">
+              +{shownValues.toLocaleString()}
             </span>
           </div>
           <div className="flex flex-col items-end text-end">
             <span className="text-[11px] text-[#cbd5e1]">{t.bestScore}</span>
-            <span className="font-mono-num text-lg sm:text-xl font-extrabold text-[#fcd34d] tabular-nums">
+            <span className="font-mono-num text-lg sm:text-xl font-extrabold text-[#fbbf24] tabular-nums">
               {summary.bestValuesRun.toLocaleString()}
             </span>
           </div>
         </div>
 
         {/* Core Run Stats Row: Distance, Best Multiplier, Correct Value Gates */}
-        <div className="grid grid-cols-3 gap-2 border-y border-white/10 py-3 text-center">
+        <div className="grid grid-cols-3 gap-2 border-y border-[#2dd4bf]/16 py-3 text-center">
           <div className="flex flex-col gap-0.5">
             <span className="text-[11px] text-[#94a3b8]">{t.distance}</span>
-            <span className="font-mono-num text-lg sm:text-xl font-extrabold text-[#f7f4ec]">
-              {summary.distance.toLocaleString()}
+            <span className="font-mono-num text-lg sm:text-xl font-extrabold text-[#f8fafc]">
+              {shownDistance.toLocaleString()}
               {t.metersUnit}
             </span>
           </div>
@@ -110,7 +131,7 @@ export function GameOverModal({
             <span className="text-[11px] text-[#94a3b8]">
               {t.bestMultiplierLabel}
             </span>
-            <span className="font-mono-num text-lg sm:text-xl font-extrabold text-[#fcd34d]">
+            <span className="font-mono-num text-lg sm:text-xl font-extrabold text-[#fbbf24]">
               ×{summary.bestMultiplier.toFixed(1)}
             </span>
           </div>
@@ -126,24 +147,24 @@ export function GameOverModal({
 
         {/* Top Chosen Value + Suggested Next Focus */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-          <div className="rounded-xl bg-[#072b22]/75 border border-[#34d399]/30 p-3 flex items-start gap-2">
-            <Sparkles className="w-4 h-4 text-[#34d399] shrink-0 mt-0.5" />
+          <div className="rounded-2xl bg-[#092928]/85 border border-[#2dd4bf]/32 p-3 flex items-start gap-2">
+            <Sparkles className="w-4 h-4 text-[#2dd4bf] shrink-0 mt-0.5" />
             <div>
-              <div className="text-[#a7f3d0] text-[11px]">
+              <div className="text-[#99f6e4] text-[11px]">
                 {t.topValueChosen}
               </div>
-              <div className="font-extrabold text-white text-sm mt-0.5">
+              <div className="font-extrabold text-[#f8fafc] text-sm mt-0.5">
                 {topValueLabel ?? (lang === 'ar' ? 'الأمانة' : 'Trustworthiness')}
               </div>
             </div>
           </div>
-          <div className="rounded-xl bg-[#1a2233]/90 border border-[#e5c976]/30 p-3 flex items-start gap-2">
-            <Lightbulb className="w-4 h-4 text-[#fcd34d] shrink-0 mt-0.5" />
+          <div className="rounded-2xl bg-[#101f33]/92 border border-[#fbbf24]/30 p-3 flex items-start gap-2">
+            <Lightbulb className="w-4 h-4 text-[#fbbf24] shrink-0 mt-0.5" />
             <div>
               <div className="text-[#fde68a] text-[11px]">
                 {t.suggestedNextValue}
               </div>
-              <div className="font-extrabold text-white text-sm mt-0.5">
+              <div className="font-extrabold text-[#f8fafc] text-sm mt-0.5">
                 {suggestedLabel}
               </div>
             </div>
@@ -152,15 +173,15 @@ export function GameOverModal({
 
         {/* Compact Extra Breakdown */}
         <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs sm:text-sm">
-          <div className="flex items-center justify-between py-1 border-b border-white/6">
+          <div className="flex items-center justify-between py-1 border-b border-white/8">
             <span className="text-[#94a3b8]">{t.longestStreak}</span>
-            <span className="font-mono-num font-bold text-[#e5c976]">
+            <span className="font-mono-num font-bold text-[#fbbf24]">
               {summary.longestStreak}
             </span>
           </div>
-          <div className="flex items-center justify-between py-1 border-b border-white/6">
+          <div className="flex items-center justify-between py-1 border-b border-white/8">
             <span className="text-[#94a3b8]">{t.obstaclesAvoided}</span>
-            <span className="font-mono-num font-bold text-white">
+            <span className="font-mono-num font-bold text-[#f8fafc]">
               {summary.obstaclesAvoided}
             </span>
           </div>
@@ -172,7 +193,7 @@ export function GameOverModal({
             {summary.newlyCompletedAchievements.map((ach) => (
               <div
                 key={ach.id}
-                className="flex items-center gap-2.5 text-xs sm:text-sm text-[#fcd34d]"
+                className="flex items-center gap-2.5 text-xs sm:text-sm text-[#fbbf24]"
               >
                 <Award className="w-4 h-4 shrink-0" />
                 <span className="font-bold">
@@ -183,7 +204,7 @@ export function GameOverModal({
             {summary.newlyCompletedMissions.map((m) => (
               <div
                 key={m.id}
-                className="flex items-center gap-2.5 text-xs sm:text-sm text-[#6ee7b7]"
+                className="flex items-center gap-2.5 text-xs sm:text-sm text-[#34d399]"
               >
                 <Target className="w-4 h-4 shrink-0" />
                 <span className="font-bold">
@@ -195,7 +216,7 @@ export function GameOverModal({
             {summary.newlyUnlockedEnvironments.map((env) => (
               <div
                 key={env.id}
-                className="flex items-center gap-2.5 text-xs sm:text-sm text-[#7dd3fc]"
+                className="flex items-center gap-2.5 text-xs sm:text-sm text-[#38bdf8]"
               >
                 <Compass className="w-4 h-4 shrink-0" />
                 <span className="font-bold">
@@ -216,7 +237,7 @@ export function GameOverModal({
             type="button"
             data-start="true"
             onClick={onRestart}
-            className="flex-1 py-3.5 px-4 rounded-xl bg-[#0d6e52] hover:bg-[#108664] text-white font-bold text-base flex items-center justify-center gap-2 border border-[#34d399]/55 transition-colors cursor-pointer"
+            className="flex-1 py-3.5 px-4 rounded-2xl bg-gradient-to-b from-[#10b981] to-[#059669] hover:from-[#14c98e] hover:to-[#0d825d] active:scale-[0.98] text-[#f8fafc] font-extrabold text-base flex items-center justify-center gap-2 border border-[#6ee7b7]/65 shadow-[0_10px_24px_rgba(16,185,129,0.3)] transition-all cursor-pointer"
           >
             <RotateCcw className="w-4 h-4" />
             <span>{t.newRun}</span>
@@ -224,9 +245,9 @@ export function GameOverModal({
           <button
             type="button"
             onClick={onMainMenu}
-            className="py-3.5 px-4 rounded-xl bg-white/8 hover:bg-white/14 text-[#f4f1ea] font-semibold text-sm flex items-center justify-center gap-2 border border-white/12 transition-colors cursor-pointer"
+            className="py-3.5 px-4 rounded-2xl bg-[#102033] hover:bg-[#172c45] active:scale-[0.98] text-[#f8fafc] font-bold text-sm flex items-center justify-center gap-2 border border-[#2dd4bf]/24 transition-all cursor-pointer"
           >
-            <Home className="w-4 h-4" />
+            <Home className="w-4 h-4 text-[#99f6e4]" />
             <span>{t.mainMenu}</span>
           </button>
         </div>

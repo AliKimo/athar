@@ -57,19 +57,19 @@ export function AppearanceHubModal({
       aria-modal="true"
       aria-label={t.appearanceAndSettings}
       data-ui-interactive="true"
-      className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-4 bg-black/75"
+      className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-4 bg-[#040912]/76"
     >
-      <div className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-2xl bg-[#0c161e] border border-[#d4af37]/40 shadow-[0_24px_60px_rgba(0,0,0,0.85)] overflow-hidden">
+      <div className="animate-modal-in w-full max-w-2xl max-h-[88vh] flex flex-col rounded-3xl bg-[#08121e] border border-[#fbbf24]/38 shadow-[0_26px_64px_rgba(0,0,0,0.86)] overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-white/10 shrink-0">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-[#2dd4bf]/16 shrink-0">
           <div>
-            <h2 className="text-lg sm:text-2xl font-black text-[#f7f4ec]">
+            <h2 className="text-lg sm:text-2xl font-black text-[#f8fafc]">
               {t.appearanceAndSettings}
             </h2>
-            <div className="flex items-center gap-2 text-xs text-[#6ee7b7] mt-0.5 font-bold">
-              <Sparkles className="w-3.5 h-3.5" />
+            <div className="flex items-center gap-2 text-xs text-[#5eead4] mt-0.5 font-bold">
+              <Sparkles className="w-3.5 h-3.5 text-[#fde047]" />
               <span>{t.valuesBalance}:</span>
-              <strong className="font-mono-num text-white">
+              <strong className="font-mono-num text-[#f8fafc]">
                 {save.valuesBalance.toLocaleString()}
               </strong>
             </div>
@@ -78,21 +78,21 @@ export function AppearanceHubModal({
             type="button"
             onClick={onClose}
             aria-label={t.close}
-            className="w-9 h-9 rounded-lg bg-white/8 hover:bg-white/15 flex items-center justify-center text-white cursor-pointer"
+            className="w-9 h-9 rounded-xl bg-[#102033] hover:bg-[#172c45] active:scale-95 flex items-center justify-center text-[#f8fafc] border border-white/12 cursor-pointer transition-all"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Clean 4-action Tab Bar (Cosmetics, Live 3D Customize, Worlds, Settings) */}
-        <div className="grid grid-cols-4 gap-1 p-2 bg-[#081017] border-b border-white/10 shrink-0">
+        <div className="grid grid-cols-4 gap-1.5 p-2 bg-[#060e18] border-b border-[#2dd4bf]/14 shrink-0">
           <button
             type="button"
             data-testid="tab-cosmetics"
             onClick={() => setTab('cosmetics')}
-            className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-[11px] sm:text-xs font-bold transition-colors cursor-pointer ${
+            className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer ${
               tab === 'cosmetics'
-                ? 'bg-[#0d6e52] text-white'
+                ? 'bg-[#0f766e] text-[#f8fafc] shadow-sm'
                 : 'text-[#cbd5e1] hover:bg-white/8'
             }`}
           >
@@ -104,7 +104,7 @@ export function AppearanceHubModal({
             type="button"
             data-testid="tab-customize"
             onClick={onOpenCustomize}
-            className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-[11px] sm:text-xs font-bold text-[#e5c976] hover:bg-white/8 transition-colors cursor-pointer"
+            className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl text-[11px] sm:text-xs font-bold text-[#fbbf24] hover:bg-white/8 transition-all cursor-pointer"
           >
             <Shirt className="w-3.5 h-3.5 shrink-0 hidden sm:inline" />
             <span className="truncate">{t.customize}</span>
@@ -114,9 +114,9 @@ export function AppearanceHubModal({
             type="button"
             data-testid="tab-worlds"
             onClick={() => setTab('worlds')}
-            className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-[11px] sm:text-xs font-bold transition-colors cursor-pointer ${
+            className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer ${
               tab === 'worlds'
-                ? 'bg-[#0d6e52] text-white'
+                ? 'bg-[#0f766e] text-[#f8fafc] shadow-sm'
                 : 'text-[#cbd5e1] hover:bg-white/8'
             }`}
           >
@@ -128,9 +128,9 @@ export function AppearanceHubModal({
             type="button"
             data-testid="tab-settings"
             onClick={() => setTab('settings')}
-            className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-[11px] sm:text-xs font-bold transition-colors cursor-pointer ${
+            className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer ${
               tab === 'settings'
-                ? 'bg-[#0d6e52] text-white'
+                ? 'bg-[#0f766e] text-[#f8fafc] shadow-sm'
                 : 'text-[#cbd5e1] hover:bg-white/8'
             }`}
           >

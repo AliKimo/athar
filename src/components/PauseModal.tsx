@@ -21,10 +21,10 @@ export function PauseModal({
       role="dialog"
       aria-modal="true"
       aria-label={t.pausedTitle}
-      className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/68"
+      className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-[#040912]/72"
     >
-      <div className="w-full max-w-sm rounded-2xl bg-[#0c161e] border border-[#d4af37]/40 p-6 shadow-[0_20px_50px_rgba(0,0,0,0.75)] flex flex-col gap-5">
-        <h2 className="text-2xl font-extrabold text-center text-[#f7f4ec]">
+      <div className="animate-modal-in w-full max-w-sm rounded-3xl bg-[#08121e] border border-[#2dd4bf]/40 p-6 shadow-[0_24px_56px_rgba(0,0,0,0.82)] flex flex-col gap-5">
+        <h2 className="text-2xl font-black text-center text-[#f8fafc]">
           {t.pausedTitle}
         </h2>
 
@@ -32,7 +32,7 @@ export function PauseModal({
           <button
             type="button"
             onClick={onResume}
-            className="w-full py-3 px-4 rounded-xl bg-[#0d6e52] hover:bg-[#108664] text-white font-bold text-base flex items-center justify-center gap-2 border border-[#34d399]/50 transition-colors cursor-pointer"
+            className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-b from-[#10b981] to-[#059669] hover:from-[#14c98e] hover:to-[#0d825d] active:scale-[0.98] text-[#f8fafc] font-extrabold text-base flex items-center justify-center gap-2 border border-[#6ee7b7]/65 shadow-[0_8px_22px_rgba(16,185,129,0.3)] transition-all cursor-pointer"
           >
             <Play className="w-4 h-4 fill-current" />
             <span>{t.resume}</span>
@@ -41,25 +41,25 @@ export function PauseModal({
           <button
             type="button"
             onClick={onRestart}
-            className="w-full py-2.5 px-4 rounded-xl bg-white/8 hover:bg-white/14 text-[#f4f1ea] font-semibold text-sm flex items-center justify-center gap-2 border border-white/12 transition-colors cursor-pointer"
+            className="w-full py-3 px-4 rounded-2xl bg-[#102033] hover:bg-[#172c45] active:scale-[0.98] text-[#f8fafc] font-bold text-sm flex items-center justify-center gap-2 border border-[#2dd4bf]/22 transition-all cursor-pointer"
           >
-            <RotateCcw className="w-4 h-4 text-[#e5c976]" />
+            <RotateCcw className="w-4 h-4 text-[#fbbf24]" />
             <span>{t.restart}</span>
           </button>
 
           <button
             type="button"
             onClick={onOpenSettings}
-            className="w-full py-2.5 px-4 rounded-xl bg-white/8 hover:bg-white/14 text-[#f4f1ea] font-semibold text-sm flex items-center justify-center gap-2 border border-white/12 transition-colors cursor-pointer"
+            className="w-full py-3 px-4 rounded-2xl bg-[#102033] hover:bg-[#172c45] active:scale-[0.98] text-[#f8fafc] font-bold text-sm flex items-center justify-center gap-2 border border-[#2dd4bf]/22 transition-all cursor-pointer"
           >
-            <Settings className="w-4 h-4 text-[#e5c976]" />
+            <Settings className="w-4 h-4 text-[#2dd4bf]" />
             <span>{t.settings}</span>
           </button>
 
           <button
             type="button"
             onClick={onExit}
-            className="w-full py-2.5 px-4 rounded-xl bg-transparent hover:bg-white/8 text-[#cbd5e1] font-semibold text-sm flex items-center justify-center gap-2 border border-white/10 transition-colors cursor-pointer"
+            className="w-full py-2.5 px-4 rounded-2xl bg-transparent hover:bg-white/8 active:scale-[0.98] text-[#cbd5e1] font-semibold text-sm flex items-center justify-center gap-2 border border-white/12 transition-all cursor-pointer"
           >
             <Home className="w-4 h-4" />
             <span>{t.mainMenu}</span>

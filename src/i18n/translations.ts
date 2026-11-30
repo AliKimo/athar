@@ -22,6 +22,9 @@ export interface Translations {
   controlsHintMobile: string;
   valuesBalance: string;
   valuesEarnedLabel: string;
+  thisRunBalance: string;
+  multiplierFirstRunHint: string;
+  multiplierUpLabel: string;
   distance: string;
   metersUnit: string;
   multiplier: string;
@@ -184,6 +187,9 @@ const AR: Translations = {
   controlsHintMobile: 'اسحب يميناً أو يساراً للمسارات · لأعلى للقفز · لأسفل للانزلاق',
   valuesBalance: 'رصيد القيم',
   valuesEarnedLabel: 'رصيد القيم المكتسب',
+  thisRunBalance: 'رصيد هذه الجولة',
+  multiplierFirstRunHint: 'سلسلة القيم ترفع المضاعف وتزيد رصيد القيم في كل خطوة!',
+  multiplierUpLabel: 'ارتفاع المضاعف!',
   distance: 'المسافة',
   metersUnit: 'م',
   multiplier: 'المضاعف',
@@ -344,6 +350,9 @@ const EN: Translations = {
   controlsHintMobile: 'Swipe Left/Right for lanes · Up to Jump · Down to Slide',
   valuesBalance: 'Values Balance',
   valuesEarnedLabel: 'Values Earned',
+  thisRunBalance: "This Run's Balance",
+  multiplierFirstRunHint: 'Building a Values Streak raises your multiplier for bigger rewards!',
+  multiplierUpLabel: 'Multiplier Up!',
   distance: 'Distance',
   metersUnit: 'm',
   multiplier: 'Multiplier',

@@ -8,8 +8,11 @@ export function CountdownOverlay({ value }: CountdownOverlayProps) {
       className="fixed inset-0 z-30 pointer-events-none flex items-center justify-center"
       aria-live="assertive"
     >
-      <div className="flex items-center justify-center w-28 h-28 rounded-full bg-[#09131a]/88 border-2 border-[#d4af37] shadow-[0_12px_36px_rgba(0,0,0,0.65)]">
-        <span className="font-mono-num text-6xl font-black text-[#f7f4ec] hud-text-shadow">
+      <div
+        key={value}
+        className="animate-modal-in flex items-center justify-center w-28 h-28 rounded-full bg-[#08121e]/92 border-2 border-[#fbbf24] shadow-[0_14px_38px_rgba(0,0,0,0.68),0_0_24px_rgba(251,191,36,0.28)]"
+      >
+        <span className="font-mono-num text-6xl font-black text-[#f8fafc] hud-text-shadow">
           {value}
         </span>
       </div>

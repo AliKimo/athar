@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GAME_TUNING } from './config';
 import type { CharacterCustomization, PlayerActionState } from './types';
 import type { ProceduralTextures } from './ProceduralTextures';
 import {
@@ -236,6 +237,7 @@ export class PlayerCharacter {
   private readonly shortSleeveCuffMeshes: THREE.Mesh[] = [];
   private readonly longSleeveCuffMeshes: THREE.Mesh[] = [];
   private readonly hoverboardGroup = new THREE.Group();
+  private readonly hoverWheels: THREE.Mesh[] = [];
   private readonly hoverboardDeckMat: THREE.MeshStandardMaterial;
   private readonly hoverboardTrimMat: THREE.MeshStandardMaterial;
   private readonly hoverboardGlowMat: THREE.MeshBasicMaterial;
@@ -318,6 +320,7 @@ export class PlayerCharacter {
   private lastStepIndex = 0;
   private squashX = 1;
   private squashY = 1;
+  private jumpAnticipationTimer = 0;
   private landingDip = 0;
   private doubleJumpImpulse = 0;
   private jumpFlipActive = false;
@@ -1078,40 +1081,71 @@ export class PlayerCharacter {
 
     // Power-up visual auras attached to player root
     this.shieldAura = new THREE.Mesh(
-      new THREE.SphereGeometry(1.18, 20, 16),
+      new THREE.SphereGeometry(1.18, 22, 16),
       new THREE.MeshStandardMaterial({
         color: 0x38bdf8,
         emissive: 0x0284c7,
-        emissiveIntensity: 0.5,
+        emissiveIntensity: 0.58,
         transparent: true,
-        opacity: 0.26,
-        roughness: 0.15,
-        metalness: 0.2,
+        opacity: 0.24,
+        roughness: 0.14,
+        metalness: 0.25,
         depthWrite: false,
       })
     );
+    const shieldBandMat = new THREE.MeshBasicMaterial({
+      color: 0x7dd3fc,
+      transparent: true,
+      opacity: 0.45,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const shieldBandA = new THREE.Mesh(
+      new THREE.TorusGeometry(1.16, 0.022, 8, 32),
+      shieldBandMat
+    );
+    shieldBandA.rotation.x = Math.PI / 2;
+    this.shieldAura.add(shieldBandA);
+    const shieldBandB = new THREE.Mesh(
+      new THREE.TorusGeometry(1.14, 0.016, 8, 32),
+      shieldBandMat
+    );
+    shieldBandB.rotation.x = Math.PI / 3;
+    shieldBandB.rotation.y = Math.PI / 5;
+    this.shieldAura.add(shieldBandB);
+
     this.shieldAura.position.y = 1.02;
     this.shieldAura.visible = false;
     this.root.add(this.shieldAura);
 
-    // Lighter, sleeker magnet aura rings (less visual clutter when overlapping power-ups)
-    const ringGeo = new THREE.TorusGeometry(0.58, 0.018, 8, 24);
-    const ringMat = new THREE.MeshStandardMaterial({
-      color: 0x10b981,
-      emissive: 0x059669,
-      emissiveIntensity: 0.55,
+    // Sleek turquoise + gold dual magnet aura rings for unmistakable visual identity
+    const ringGeo = new THREE.TorusGeometry(0.62, 0.02, 8, 28);
+    const ringMatCyan = new THREE.MeshStandardMaterial({
+      color: 0x2dd4bf,
+      emissive: 0x0d9488,
+      emissiveIntensity: 0.72,
       transparent: true,
-      opacity: 0.32,
-      roughness: 0.25,
+      opacity: 0.42,
+      roughness: 0.22,
       metalness: 0.45,
       depthWrite: false,
     });
-    this.magnetRingA = new THREE.Mesh(ringGeo, ringMat);
+    const ringMatGold = new THREE.MeshStandardMaterial({
+      color: 0xfbbf24,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.68,
+      transparent: true,
+      opacity: 0.36,
+      roughness: 0.22,
+      metalness: 0.5,
+      depthWrite: false,
+    });
+    this.magnetRingA = new THREE.Mesh(ringGeo, ringMatCyan);
     this.magnetRingA.position.y = 0.96;
     this.magnetRingA.visible = false;
     this.root.add(this.magnetRingA);
 
-    this.magnetRingB = new THREE.Mesh(ringGeo, ringMat);
+    this.magnetRingB = new THREE.Mesh(ringGeo, ringMatGold);
     this.magnetRingB.position.y = 0.96;
     this.magnetRingB.rotation.x = Math.PI / 2;
     this.magnetRingB.visible = false;
@@ -1352,6 +1386,39 @@ export class PlayerCharacter {
       podCore.rotation.x = Math.PI / 2;
       podCore.position.set(0, 0.062, pz);
       this.hoverboardGroup.add(podCore);
+    });
+
+    // 4 Stylized glowing underside hover-wheels/rollers tucked beneath deck (HOVERBOARD_DECK_TOP_Y unchanged!)
+    const hoverWheelGeo = new THREE.CylinderGeometry(0.056, 0.056, 0.048, 12);
+    hoverWheelGeo.rotateZ(Math.PI / 2);
+    const hoverHubGeo = new THREE.CylinderGeometry(0.028, 0.028, 0.056, 8);
+    hoverHubGeo.rotateZ(Math.PI / 2);
+    const wheelTruckMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.45,
+      metalness: 0.65,
+    });
+    [
+      [-0.175, -0.42],
+      [0.175, -0.42],
+      [-0.175, 0.42],
+      [0.175, 0.42],
+    ].forEach(([wx, wz]) => {
+      const wheel = new THREE.Mesh(hoverWheelGeo, wheelTruckMat);
+      wheel.position.set(wx, 0.058, wz);
+      const hub = new THREE.Mesh(hoverHubGeo, this.hoverboardTrimMat);
+      wheel.add(hub);
+      this.hoverboardGroup.add(wheel);
+      this.hoverWheels.push(wheel);
+    });
+    [-0.42, 0.42].forEach((az) => {
+      const axle = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.016, 0.016, 0.34, 8),
+        wheelTruckMat
+      );
+      axle.rotation.z = Math.PI / 2;
+      axle.position.set(0, 0.068, az);
+      this.hoverboardGroup.add(axle);
     });
 
     // Soft hovering under-glow cushion hovering above asphalt
@@ -2094,17 +2161,24 @@ export class PlayerCharacter {
     this.airWaveInner.visible = true;
   }
 
-  public triggerJumpSquash(enableFlip = false): void {
-    this.squashX = enableFlip ? 0.88 : 0.91;
-    this.squashY = enableFlip ? 1.13 : 1.1;
+  public triggerJumpSquash(enableFlip = false, isHighJump = false): void {
+    // Brief anticipation crouch (~45ms) before springing cleanly into vertical takeoff stretch
+    this.jumpAnticipationTimer = GAME_TUNING.animation.jumpAnticipationS;
+    this.squashX = GAME_TUNING.animation.jumpAnticipationSquashX;
+    this.squashY = GAME_TUNING.animation.jumpAnticipationSquashY;
     this.jumpFlipActive = enableFlip;
     this.jumpFlipProgress = 0;
-    this.triggerAirWave(
-      enableFlip ? 0x38bdf8 : 0xe2dfd5,
-      enableFlip ? 0xfef08a : 0xf8fafc,
-      0.06,
-      enableFlip ? 0.34 : 0.28
-    );
+    if (isHighJump) {
+      // Vivid shockwave ring on every «قفزات التواضع» super-jump
+      this.triggerAirWave(0xa855f7, 0xfef08a, 0.08, 0.44);
+    } else {
+      this.triggerAirWave(
+        enableFlip ? 0x38bdf8 : 0xe2dfd5,
+        enableFlip ? 0xfef08a : 0xf8fafc,
+        0.06,
+        enableFlip ? 0.34 : 0.28
+      );
+    }
   }
 
   public triggerLaunchBurst(): void {
@@ -2277,9 +2351,10 @@ export class PlayerCharacter {
   }
 
   public triggerLandSquash(): void {
-    this.squashX = 1.13;
-    this.squashY = 0.87;
-    this.landingDip = 0.24;
+    this.jumpAnticipationTimer = 0;
+    this.squashX = GAME_TUNING.animation.landSquashX;
+    this.squashY = GAME_TUNING.animation.landSquashY;
+    this.landingDip = 0.26;
     this.jumpFlipActive = false;
     this.jumpFlipProgress = 0;
     this.triggerAirWave(0xd6d1c4, 0xe5e0d5, 0.05, 0.26);
@@ -2352,10 +2427,18 @@ export class PlayerCharacter {
       activePowerHex = null,
     } = params;
 
-    // Smooth exponential damping for squash/stretch, landing dip, launch burst, and impulses
-    const dampK = 1 - Math.exp(-12 * dt);
-    this.squashX += (1 - this.squashX) * dampK;
-    this.squashY += (1 - this.squashY) * dampK;
+    // Smooth exponential damping for jump anticipation->stretch, landing dip, and impulses
+    if (this.jumpAnticipationTimer > 0) {
+      this.jumpAnticipationTimer = Math.max(0, this.jumpAnticipationTimer - dt);
+      if (this.jumpAnticipationTimer <= 0) {
+        this.squashX = GAME_TUNING.animation.jumpStretchX;
+        this.squashY = GAME_TUNING.animation.jumpStretchY;
+      }
+    } else {
+      const dampK = 1 - Math.exp(-12.5 * dt);
+      this.squashX += (1 - this.squashX) * dampK;
+      this.squashY += (1 - this.squashY) * dampK;
+    }
     this.landingDip += (0 - this.landingDip) * (1 - Math.exp(-10.5 * dt));
     this.doubleJumpImpulse *= Math.exp(-5.6 * dt);
     this.laneCutPulse *= Math.exp(-7.5 * dt);
@@ -2385,15 +2468,15 @@ export class PlayerCharacter {
       }
     }
 
-    // Grounded contact shadow disc tracks active floorY (ground or bus rooftop!)
+    // Grounded contact shadow disc tracks active floorY and shrinks/fades smoothly with jump height
     const heightAboveFloor = Math.max(0, playerY - floorY);
     this.contactShadow.position.y = Math.max(0.025, -heightAboveFloor / 1.02 + 0.025);
-    const heightFade = Math.max(0.14, 1 - heightAboveFloor * 0.22);
-    this.contactShadow.scale.setScalar(heightFade);
-    (this.contactShadow.material as THREE.MeshBasicMaterial).opacity =
-      0.6 * heightFade;
+    const heightScale = Math.max(0.24, Math.exp(-heightAboveFloor * 0.28));
+    const heightOpacity = Math.max(0.08, 0.62 * Math.exp(-heightAboveFloor * 0.36));
+    this.contactShadow.scale.setScalar(heightScale);
+    (this.contactShadow.material as THREE.MeshBasicMaterial).opacity = heightOpacity;
 
-    // Expanding 3D air-wave shock rings (Jump / Launch / Landing VFX)
+    // Expanding 3D air-wave shock rings (Jump / High-Jump / Launch / Landing VFX)
     if (this.airWaveTimer > 0) {
       this.airWaveTimer = Math.max(0, this.airWaveTimer - dt);
       const t = 1 - this.airWaveTimer / this.airWaveDuration; // 0 -> 1
@@ -2401,62 +2484,60 @@ export class PlayerCharacter {
       const fade = (1 - t) * (1 - t);
       this.airWaveOuter.position.y = this.airWaveLocalY;
       this.airWaveInner.position.y = this.airWaveLocalY + 0.03;
-      this.airWaveOuter.scale.setScalar(0.55 + easeOut * 2.0);
-      this.airWaveInner.scale.setScalar(0.45 + easeOut * 1.55);
-      this.airWaveOuterMat.opacity = fade * 0.44;
-      this.airWaveInnerMat.opacity = fade * 0.56;
+      this.airWaveOuter.scale.setScalar(0.55 + easeOut * 2.15);
+      this.airWaveInner.scale.setScalar(0.45 + easeOut * 1.65);
+      this.airWaveOuterMat.opacity = fade * 0.48;
+      this.airWaveInnerMat.opacity = fade * 0.58;
       if (this.airWaveTimer <= 0) {
         this.airWaveOuter.visible = false;
         this.airWaveInner.visible = false;
       }
     }
 
-    // Kinetic slipstream airflow streaks (scales with speed, launch burst, hoverboard, and Jetpack flight)
+    // Subtle high-speed motion trail / slipstream afterimage (ONLY appears at high speed or during active superpowers)
     const isActiveMotion =
       action !== 'idle' && action !== 'gameover' && action !== 'collision';
     const speedNorm = THREE.MathUtils.clamp(
-      Math.max(speedRatio, (speed - 14) / 18),
+      Math.max(speedRatio, (speed - 16) / 14),
       0,
       1
     );
     const surgeNorm = this.powerSurgeTimer / 0.72;
-    const launchNorm = this.launchBurstTimer / 0.92;
     const hasAnyPower = activePowerHex !== null;
+    const highSpeedTrail =
+      speedNorm >= GAME_TUNING.animation.highSpeedTrailMinRatio
+        ? ((speedNorm - GAME_TUNING.animation.highSpeedTrailMinRatio) /
+            (1 - GAME_TUNING.animation.highSpeedTrailMinRatio)) *
+          0.52
+        : 0;
     const streakIntensity = isActiveMotion
       ? THREE.MathUtils.clamp(
-          0.08 +
-            speedNorm * 0.36 +
-            launchNorm * 0.58 +
-            this.laneCutPulse * 0.4 +
-            this.doubleJumpImpulse * 0.42 +
-            surgeNorm * 0.44 +
-            (hasAnyPower ? 0.22 : 0) +
-            (hasFlight ? 0.32 : 0) +
-            (hasHoverboard ? 0.22 : 0) +
-            (action === 'sliding' ? 0.18 : 0),
+          highSpeedTrail +
+            surgeNorm * 0.42 +
+            (hasFlight ? 0.38 : 0) +
+            (hasHoverboard ? 0.28 : 0) +
+            (hasAnyPower ? 0.14 : 0),
           0,
-          0.95
+          0.85
         )
       : 0;
 
     for (let i = 0; i < this.motionStreaks.length; i++) {
       const s = this.motionStreaks[i];
-      if (streakIntensity < 0.02) {
+      if (streakIntensity < 0.04) {
         s.mesh.visible = false;
         continue;
       }
       s.mesh.visible = true;
       const cycle = (elapsed * (3.2 + speedNorm * 3.0 + (hasAnyPower ? 1.2 : 0)) + s.phase) % 1;
       const envelope = Math.sin(cycle * Math.PI);
-      s.mat.opacity = streakIntensity * envelope * (hasAnyPower ? 0.76 : 0.62);
+      s.mat.opacity = streakIntensity * envelope * (hasAnyPower ? 0.68 : 0.46);
       s.mat.color.setHex(
         surgeNorm > 0.15
           ? this.powerSurgeHex
           : activePowerHex !== null
           ? activePowerHex
-          : this.doubleJumpImpulse > 0.25
-          ? 0x6ee7b7
-          : 0xf1f5f9
+          : 0xe2e8f0
       );
       const lateralLag = -this.laneCutDir * this.laneCutPulse * 0.28;
       const slideDrop = action === 'sliding' ? -0.42 : 0;
@@ -2466,13 +2547,13 @@ export class PlayerCharacter {
         s.baseZ + cycle * 1.15 - 0.35
       );
       s.mesh.scale.set(
-        hasAnyPower ? 1.22 : 1,
+        hasAnyPower ? 1.18 : 0.95,
         1,
-        0.75 + speedNorm * 0.72 + this.laneCutPulse * 0.45 + surgeNorm * 0.55 + (hasAnyPower ? 0.25 : 0)
+        0.72 + speedNorm * 0.72 + this.laneCutPulse * 0.4 + surgeNorm * 0.5 + (hasAnyPower ? 0.22 : 0)
       );
     }
 
-    // Power-up visual auras (lighter when stacked)
+    // Power-up visual auras (lighter when stacked) + visible cyan shield aura during 2s revive protection
     const activeAuraCount =
       (params.hasShield ? 1 : 0) +
       (params.hasMagnet ? 1 : 0) +
@@ -2482,24 +2563,31 @@ export class PlayerCharacter {
       (hasHighJump ? 1 : 0);
     const auraDamp = activeAuraCount >= 2 ? 0.62 : 1.0;
 
-    this.shieldAura.visible = params.hasShield;
-    if (params.hasShield) {
-      this.shieldAura.rotation.y += dt * 1.4;
-      const pulse = 1 + Math.sin(elapsed * 5) * 0.03;
+    const showReviveShield = params.isInvulnerable && !params.hasShield && action !== 'idle';
+    this.shieldAura.visible = params.hasShield || showReviveShield;
+    if (this.shieldAura.visible) {
+      this.shieldAura.rotation.y += dt * (showReviveShield ? 2.6 : 1.4);
+      const pulse = 1 + Math.sin(elapsed * (showReviveShield ? 14 : 5)) * 0.04;
       this.shieldAura.scale.setScalar(pulse);
-      (this.shieldAura.material as THREE.MeshStandardMaterial).opacity =
-        0.22 * auraDamp;
+      (this.shieldAura.material as THREE.MeshStandardMaterial).opacity = showReviveShield
+        ? 0.14 + (Math.sin(elapsed * 18) * 0.5 + 0.5) * 0.16
+        : 0.22 * auraDamp;
     }
 
     this.magnetRingA.visible = params.hasMagnet;
     this.magnetRingB.visible = params.hasMagnet;
     if (params.hasMagnet) {
-      this.magnetRingA.rotation.y = elapsed * 2.4;
+      const magPulse = 1 + Math.sin(elapsed * 6.5) * 0.06;
+      this.magnetRingA.scale.setScalar(magPulse);
+      this.magnetRingB.scale.setScalar(1.06 - Math.sin(elapsed * 6.5) * 0.05);
+      this.magnetRingA.rotation.y = elapsed * 2.6;
       this.magnetRingA.rotation.x = Math.PI / 3 + Math.sin(elapsed * 2) * 0.18;
-      this.magnetRingB.rotation.y = -elapsed * 2.1;
+      this.magnetRingB.rotation.y = -elapsed * 2.2;
       this.magnetRingB.rotation.z = Math.cos(elapsed * 2.2) * 0.3;
       (this.magnetRingA.material as THREE.MeshStandardMaterial).opacity =
-        0.32 * auraDamp;
+        0.42 * auraDamp;
+      (this.magnetRingB.material as THREE.MeshStandardMaterial).opacity =
+        0.36 * auraDamp;
     }
 
     this.focusRing.visible = params.hasFocus;
@@ -2591,6 +2679,10 @@ export class PlayerCharacter {
       this.hoverboardGroup.rotation.set(0, 0, 0);
       this.hoverboardGlowMat.opacity =
         (0.52 + Math.sin(elapsed * 14) * 0.16) * auraDamp;
+      const wheelSpin = dt * Math.max(8, speed * 1.15);
+      for (let i = 0; i < this.hoverWheels.length; i++) {
+        this.hoverWheels[i].rotation.x -= wheelSpin;
+      }
     }
 
     // 3D Jetpack visuals + vibrant 3-layer REAR-FIRING Red/Orange/Yellow thruster flames
@@ -2767,27 +2859,29 @@ export class PlayerCharacter {
     const targetPivotX = hoverActive ? hoverStance.boardPivotX : 0;
     const targetPivotY = hoverActive ? hoverStance.boardHoverBobY : 0;
     const targetPitch = hoverActive ? hoverStance.boardOlliePitch : 0;
+    const maxRunBank = GAME_TUNING.animation.laneLeanMaxRad; // ~15 deg (0.26 rad)
+    const maxRunYaw = GAME_TUNING.animation.laneYawMaxRad;
     const targetBank = hoverActive
       ? THREE.MathUtils.clamp(
           hoverStance.boardCarveRoll + this.sideBrushImpulse * 0.18,
-          -0.42,
-          0.42
+          -0.38,
+          0.38
         )
       : THREE.MathUtils.clamp(
-          -lateralVelocity * (hasFlight ? 0.038 : 0.028) + this.sideBrushImpulse * 0.2,
-          hasFlight ? -0.4 : -0.32,
-          hasFlight ? 0.4 : 0.32
+          -lateralVelocity * (hasFlight ? 0.036 : 0.024) + this.sideBrushImpulse * 0.18,
+          hasFlight ? -0.36 : -maxRunBank,
+          hasFlight ? 0.36 : maxRunBank
         );
     const targetYaw = hoverActive
       ? THREE.MathUtils.clamp(
           hoverStance.boardCarveYaw + this.sideBrushImpulse * 0.12,
-          -0.28,
-          0.28
+          -0.26,
+          0.26
         )
       : THREE.MathUtils.clamp(
-          -lateralVelocity * 0.019 + this.sideBrushImpulse * 0.12,
-          -0.23,
-          0.23
+          -lateralVelocity * 0.016 + this.sideBrushImpulse * 0.12,
+          -maxRunYaw,
+          maxRunYaw
         );
     const pivotLerp = 1 - Math.exp(-16 * dt);
     this.bodyPivot.position.x +=

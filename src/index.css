@@ -5,6 +5,15 @@
     --font-ar: 'Cairo', system-ui, -apple-system, sans-serif;
     --font-en: 'Outfit', 'Cairo', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    /* Unified ATHAR Commercial Visual Identity Palette */
+    --athar-navy: #08121e;
+    --athar-navy-elevated: #0e1d2f;
+    --athar-teal: #2dd4bf;
+    --athar-cyan: #38bdf8;
+    --athar-gold: #fbbf24;
+    --athar-coral: #fb7185;
+    --athar-emerald: #10b981;
+    --athar-offwhite: #f8fafc;
   }
 
   html,
@@ -18,8 +27,8 @@
     overscroll-behavior: none;
     touch-action: none;
     font-family: var(--font-ar);
-    background-color: #0b1116;
-    color: #f4f1ea;
+    background-color: var(--athar-navy);
+    color: var(--athar-offwhite);
   }
 
   html[dir='ltr'] body {
@@ -37,12 +46,59 @@
 }
 
 .hud-text-shadow {
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.72), 0 1px 2px rgba(0, 0, 0, 0.9);
+  text-shadow: 0 2px 10px rgba(4, 10, 18, 0.78), 0 1px 2px rgba(4, 10, 18, 0.92);
 }
 
 .hud-stroke {
   paint-order: stroke fill;
-  -webkit-text-stroke: 1px rgba(7, 12, 16, 0.55);
+  -webkit-text-stroke: 1px rgba(6, 12, 20, 0.62);
+}
+
+/* Unified Motion Design: smooth modal, HUD pop, and power-up entrance keyframes (compositor-only) */
+@keyframes modalReveal {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-modal-in {
+  animation: modalReveal 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes powerUpSlideIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-powerup-in {
+  animation: powerUpSlideIn 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes counterPop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.16);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.animate-counter-pop {
+  animation: counterPop 190ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 /* Smooth upward float animation for value-gate reward notification toward «رصيد القيم» */
@@ -69,6 +125,15 @@
   animation: floatTowardHud 1.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .animate-modal-in,
+  .animate-powerup-in,
+  .animate-counter-pop,
+  .animate-float-hud {
+    animation: none !important;
+  }
+}
+
 /* Accessibility: Larger Text mode */
 .a11y-large-text {
   font-size: 112%;
@@ -81,12 +146,12 @@
 
 /* Accessibility: High Contrast mode */
 .a11y-high-contrast [data-hud-panel='true'] {
-  background-color: rgba(4, 8, 12, 0.97) !important;
+  background-color: rgba(4, 9, 16, 0.97) !important;
   border-color: #fde047 !important;
   border-width: 2px !important;
 }
 .a11y-high-contrast [role='dialog'] > div {
-  background-color: #050a0f !important;
+  background-color: #050a12 !important;
   border-color: #fde047 !important;
   border-width: 2px !important;
 }
@@ -96,9 +161,9 @@
   width: 6px;
 }
 .athar-scroll::-webkit-scrollbar-track {
-  background: rgba(15, 23, 30, 0.6);
+  background: rgba(8, 18, 30, 0.65);
 }
 .athar-scroll::-webkit-scrollbar-thumb {
-  background: rgba(212, 175, 102, 0.45);
+  background: rgba(45, 212, 191, 0.42);
   border-radius: 3px;
 }

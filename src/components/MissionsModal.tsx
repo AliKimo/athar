@@ -147,23 +147,23 @@ export function MissionsModal({
       aria-modal="true"
       aria-label={t.challengesAndValues}
       data-ui-interactive="true"
-      className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-4 bg-black/75"
+      className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-4 bg-[#040912]/76"
     >
-      <div className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-2xl bg-[#0c161e] border border-[#d4af37]/40 shadow-[0_24px_60px_rgba(0,0,0,0.85)] overflow-hidden">
+      <div className="animate-modal-in w-full max-w-2xl max-h-[88vh] flex flex-col rounded-3xl bg-[#08121e] border border-[#2dd4bf]/40 shadow-[0_26px_64px_rgba(0,0,0,0.86)] overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-white/10 shrink-0">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-[#2dd4bf]/16 shrink-0">
           <div>
-            <h2 className="text-lg sm:text-2xl font-black text-[#f7f4ec]">
+            <h2 className="text-lg sm:text-2xl font-black text-[#f8fafc]">
               {t.challengesAndValues}
             </h2>
-            <div className="flex items-center gap-2 text-xs text-[#a7f3d0] mt-0.5">
-              <Sparkles className="w-3.5 h-3.5" />
+            <div className="flex items-center gap-2 text-xs text-[#5eead4] mt-0.5 font-bold">
+              <Sparkles className="w-3.5 h-3.5 text-[#fde047]" />
               <span>{t.valuesBalance}:</span>
-              <strong className="font-mono-num text-white">
+              <strong className="font-mono-num text-[#f8fafc]">
                 {save.valuesBalance.toLocaleString()}
               </strong>
               <span className="text-[#94a3b8]">·</span>
-              <span className="font-mono-num text-[#fcd34d] font-bold">
+              <span className="font-mono-num text-[#fbbf24] font-bold">
                 ×{save.permanentMultiplier.toFixed(1)}
               </span>
             </div>
@@ -172,14 +172,14 @@ export function MissionsModal({
             type="button"
             onClick={onClose}
             aria-label={t.close}
-            className="w-9 h-9 rounded-lg bg-white/8 hover:bg-white/15 flex items-center justify-center text-white cursor-pointer"
+            className="w-9 h-9 rounded-xl bg-[#102033] hover:bg-[#172c45] active:scale-95 flex items-center justify-center text-[#f8fafc] border border-white/12 cursor-pointer transition-all"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Clean 4-Tab Bar */}
-        <div className="grid grid-cols-4 gap-1 p-2 bg-[#081017] border-b border-white/10 shrink-0">
+        <div className="grid grid-cols-4 gap-1.5 p-2 bg-[#060e18] border-b border-[#2dd4bf]/14 shrink-0">
           {tabs.map(({ id, label, icon: Icon }) => {
             const active = tab === id;
             return (
@@ -187,9 +187,9 @@ export function MissionsModal({
                 key={id}
                 type="button"
                 onClick={() => setTab(id)}
-                className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-[11px] sm:text-xs font-bold transition-colors cursor-pointer ${
+                className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer ${
                   active
-                    ? 'bg-[#0d6e52] text-white'
+                    ? 'bg-[#0f766e] text-[#f8fafc] shadow-sm'
                     : 'text-[#cbd5e1] hover:bg-white/8'
                 }`}
               >

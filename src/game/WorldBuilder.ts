@@ -62,6 +62,13 @@ export class WorldBuilder {
   private readonly coinFlashMat: THREE.MeshBasicMaterial;
   private readonly quadShadowGeo: THREE.CircleGeometry;
   private readonly quadShadowMat: THREE.MeshBasicMaterial;
+  private readonly coinHaloGeo: THREE.RingGeometry;
+  private readonly coinHaloMat: THREE.MeshBasicMaterial;
+  private readonly obstacleShadowGeo: THREE.PlaneGeometry;
+  private readonly obstacleShadowTex: THREE.CanvasTexture;
+  private readonly obstacleShadowMat: THREE.MeshBasicMaterial;
+  private readonly slideClearanceMat: THREE.MeshStandardMaterial;
+  private readonly skylineMat: THREE.MeshStandardMaterial;
   private x2BadgeTex: THREE.CanvasTexture | null = null;
 
   constructor(textures: ProceduralTextures) {
@@ -329,6 +336,54 @@ export class WorldBuilder {
       depthWrite: false,
     });
 
+    // Subtle pooled golden outer halo ring around 3D coins for clear distance visibility
+    this.coinHaloGeo = new THREE.RingGeometry(0.37, 0.47, 24);
+    this.coinHaloMat = new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0.24,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+
+    // Feathered elliptical contact shadow for grounding obstacles cleanly onto the asphalt
+    this.obstacleShadowGeo = new THREE.PlaneGeometry(1, 1);
+    this.obstacleShadowGeo.rotateX(-Math.PI / 2);
+    const shCanvas = document.createElement('canvas');
+    shCanvas.width = 64;
+    shCanvas.height = 64;
+    const shCtx = shCanvas.getContext('2d')!;
+    const shGrad = shCtx.createRadialGradient(32, 32, 6, 32, 32, 30);
+    shGrad.addColorStop(0, 'rgba(6, 12, 22, 0.56)');
+    shGrad.addColorStop(0.55, 'rgba(6, 12, 22, 0.30)');
+    shGrad.addColorStop(1, 'rgba(6, 12, 22, 0)');
+    shCtx.fillStyle = shGrad;
+    shCtx.fillRect(0, 0, 64, 64);
+    this.obstacleShadowTex = new THREE.CanvasTexture(shCanvas);
+    this.obstacleShadowMat = new THREE.MeshBasicMaterial({
+      map: this.obstacleShadowTex,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    });
+
+    // Distinct turquoise-white clearance light strip for slide-under obstacles
+    this.slideClearanceMat = new THREE.MeshStandardMaterial({
+      color: 0x5eead4,
+      emissive: 0x14b8a6,
+      emissiveIntensity: 1.05,
+      roughness: 0.22,
+      metalness: 0.15,
+    });
+
+    // Atmospheric low-detail distant skyline silhouette material (3rd depth layer)
+    this.skylineMat = new THREE.MeshStandardMaterial({
+      color: 0x6f8fa8,
+      roughness: 0.92,
+      metalness: 0.05,
+    });
+
     this.sharedMaterials.push(
       this.concreteMat,
       this.darkSteelMat,
@@ -353,8 +408,24 @@ export class WorldBuilder {
       this.coinEmblemMat,
       this.coinGlintMat,
       this.coinFlashMat,
-      this.quadShadowMat
+      this.quadShadowMat,
+      this.coinHaloMat,
+      this.obstacleShadowMat,
+      this.slideClearanceMat,
+      this.skylineMat
     );
+  }
+
+  private addContactShadow(
+    group: THREE.Group,
+    width: number,
+    length: number,
+    zOffset = 0
+  ): void {
+    const sh = new THREE.Mesh(this.obstacleShadowGeo, this.obstacleShadowMat);
+    sh.scale.set(width, 1, length);
+    sh.position.set(0, 0.015, zOffset);
+    group.add(sh);
   }
 
   public createEnvironmentSegment(
@@ -468,6 +539,15 @@ export class WorldBuilder {
       this.populateFutureCity(group, segmentIdx);
     }
 
+    // Cache gently swaying foliage crowns once at build time for zero-GC animation in GameEngine
+    const swayMeshes: THREE.Object3D[] = [];
+    group.traverse((obj) => {
+      if (obj.userData && obj.userData.swayTarget) {
+        swayMeshes.push(obj);
+      }
+    });
+    group.userData.swayMeshes = swayMeshes;
+
     return group;
   }
 
@@ -511,8 +591,12 @@ export class WorldBuilder {
     return lamp;
   }
 
-  private createRealisticTree(type: 'urban' | 'palm' | 'cypress'): THREE.Group {
+  private createRealisticTree(
+    type: 'urban' | 'palm' | 'cypress',
+    variant = 0
+  ): THREE.Group {
     const tree = new THREE.Group();
+    const scaleVar = 0.88 + ((variant * 37) % 5) * 0.065; // 0.88 .. 1.14 natural variety
     if (type === 'palm') {
       const trunk = new THREE.Mesh(
         new THREE.CylinderGeometry(0.14, 0.24, 5.4, 8),
@@ -522,21 +606,26 @@ export class WorldBuilder {
       trunk.castShadow = true;
       tree.add(trunk);
 
+      const crownGroup = new THREE.Group();
+      crownGroup.position.y = 5.25;
+      crownGroup.userData.swayTarget = true;
+      crownGroup.userData.swayPhase = variant * 1.17 + 0.4;
       for (let i = 0; i < 6; i++) {
-        const angle = (i / 6) * Math.PI * 2;
+        const angle = (i / 6) * Math.PI * 2 + (variant % 3) * 0.2;
         const frond = new THREE.Mesh(
           new THREE.BoxGeometry(0.48, 0.08, 2.2),
           i % 2 === 0 ? this.foliageMatA : this.foliageMatB
         );
         frond.position.set(
           Math.sin(angle) * 0.95,
-          5.3,
+          0.05,
           Math.cos(angle) * 0.95
         );
         frond.rotation.y = angle;
         frond.rotation.x = 0.38;
-        tree.add(frond);
+        crownGroup.add(frond);
       }
+      tree.add(crownGroup);
     } else if (type === 'cypress') {
       const trunk = new THREE.Mesh(
         new THREE.CylinderGeometry(0.12, 0.18, 1.4, 7),
@@ -544,19 +633,24 @@ export class WorldBuilder {
       );
       trunk.position.y = 0.7;
       tree.add(trunk);
+      const crownGroup = new THREE.Group();
+      crownGroup.position.y = 1.4;
+      crownGroup.userData.swayTarget = true;
+      crownGroup.userData.swayPhase = variant * 1.31 + 1.2;
       const crown1 = new THREE.Mesh(
         new THREE.ConeGeometry(1.05, 4.8, 10),
-        this.foliageMatA
+        variant % 2 === 0 ? this.foliageMatA : this.foliageMatB
       );
-      crown1.position.y = 3.6;
+      crown1.position.y = 2.2;
       crown1.castShadow = true;
-      tree.add(crown1);
+      crownGroup.add(crown1);
       const crown2 = new THREE.Mesh(
         new THREE.ConeGeometry(0.75, 2.8, 10),
-        this.foliageMatB
+        variant % 2 === 0 ? this.foliageMatB : this.foliageMatA
       );
-      crown2.position.y = 5.4;
-      tree.add(crown2);
+      crown2.position.y = 4.0;
+      crownGroup.add(crown2);
+      tree.add(crownGroup);
     } else {
       // Realistic broadleaf boulevard tree in dressed stone planter with multi-layer foliage
       const planter = new THREE.Mesh(
@@ -595,26 +689,90 @@ export class WorldBuilder {
         tree.add(limb);
       });
 
+      const crownGroup = new THREE.Group();
+      crownGroup.position.y = 2.6;
+      crownGroup.userData.swayTarget = true;
+      crownGroup.userData.swayPhase = variant * 0.93 + 2.1;
+
       const clusters: [number, number, number, number][] = [
-        [0, 3.35, 0, 1.15],
-        [-0.72, 2.95, 0.38, 0.84],
-        [0.74, 3.05, -0.32, 0.88],
-        [-0.38, 3.55, -0.52, 0.78],
-        [0.42, 3.62, 0.46, 0.76],
-        [0.05, 4.05, -0.05, 0.72],
+        [0, 0.75, 0, 1.15],
+        [-0.72, 0.35, 0.38, 0.84],
+        [0.74, 0.45, -0.32, 0.88],
+        [-0.38, 0.95, -0.52, 0.78],
+        [0.42, 1.02, 0.46, 0.76],
+        [0.05, 1.45, -0.05, 0.72],
       ];
       clusters.forEach(([x, y, z, r], idx) => {
         const canopy = new THREE.Mesh(
           new THREE.IcosahedronGeometry(r, 1),
-          idx % 2 === 0 ? this.foliageMatA : this.foliageMatB
+          (idx + variant) % 2 === 0 ? this.foliageMatA : this.foliageMatB
         );
         canopy.position.set(x, y, z);
-        canopy.rotation.set(idx * 0.7, idx * 1.1, 0);
+        canopy.rotation.set(idx * 0.7 + variant * 0.3, idx * 1.1, 0);
         canopy.castShadow = true;
-        tree.add(canopy);
+        crownGroup.add(canopy);
       });
+      tree.add(crownGroup);
     }
+    tree.scale.set(scaleVar, scaleVar * (0.94 + (variant % 3) * 0.06), scaleVar);
     return tree;
+  }
+
+  /**
+   * Reusable Arabic architectural Mashrabiya lattice window panel & pointed-arch accent
+   * to give Zone 1 (modern_urban) and Zone 3 (green_park) cohesive cultural identity with Zone 2.
+   */
+  private createMashrabiyaBay(
+    width: number,
+    height: number,
+    depth: number,
+    accentHex = 0x9a6b3e
+  ): THREE.Group {
+    const bay = new THREE.Group();
+    const latticeMat = new THREE.MeshStandardMaterial({
+      color: accentHex,
+      roughness: 0.72,
+      metalness: 0.14,
+    });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: 0xd4af37,
+      roughness: 0.42,
+      metalness: 0.22,
+    });
+
+    // Recessed lattice box
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(depth, height, width),
+      latticeMat
+    );
+    bay.add(body);
+
+    // Subtle horizontal geometric slats & gold cornice band
+    for (let i = -1; i <= 1; i++) {
+      const slat = new THREE.Mesh(
+        new THREE.BoxGeometry(depth + 0.06, 0.09, width + 0.08),
+        trimMat
+      );
+      slat.position.y = i * (height * 0.32);
+      bay.add(slat);
+    }
+
+    // Stepped geometric Islamic cornice above mashrabiya bay
+    const crownLower = new THREE.Mesh(
+      new THREE.BoxGeometry(depth + 0.14, 0.14, width + 0.22),
+      trimMat
+    );
+    crownLower.position.y = height * 0.5 + 0.08;
+    bay.add(crownLower);
+
+    const crownUpper = new THREE.Mesh(
+      new THREE.BoxGeometry(depth + 0.06, 0.12, width * 0.72),
+      latticeMat
+    );
+    crownUpper.position.y = height * 0.5 + 0.21;
+    bay.add(crownUpper);
+
+    return bay;
   }
 
   private createArchitecturalBuilding(
@@ -622,10 +780,20 @@ export class WorldBuilder {
     width: number,
     height: number,
     depth: number,
-    variant: number
+    variant: number,
+    arabicSide: -1 | 0 | 1 = 0
   ): THREE.Group {
     const b = new THREE.Group();
     const facadeTex = this.textures.getBuildingFacade(style, variant);
+
+    // Subtle color tints per variant so neighboring buildings never look cloned
+    const tintPalette =
+      style === 'glass_modern'
+        ? [0xffffff, 0xe8f3fa, 0xf2f7f5, 0xf7f2e8]
+        : style === 'limestone_modern'
+        ? [0xfff8ec, 0xf5ebd8, 0xf2e4cc, 0xede2cf]
+        : [0xffffff, 0xf7eee0, 0xf2e5d2, 0xfaf3e8];
+    const tintHex = tintPalette[variant % tintPalette.length];
 
     // Ground plinth
     const plinth = new THREE.Mesh(
@@ -637,10 +805,10 @@ export class WorldBuilder {
 
     // Main shaft with architectural facade texture
     const shaftMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: tintHex,
       map: facadeTex,
       roughness: style === 'glass_modern' || style === 'future_tower' ? 0.28 : 0.76,
-      metalness: style === 'glass_modern' || style === 'future_tower' ? 0.42 : 0.05,
+      metalness: style === 'glass_modern' || style === 'future_tower' ? 0.25 : 0.05,
     });
     const shaft = new THREE.Mesh(
       new THREE.BoxGeometry(width, height, depth),
@@ -659,23 +827,153 @@ export class WorldBuilder {
     cornice.position.y = 2.4 + height + 0.25;
     b.add(cornice);
 
-    // Rooftop penthouse / mechanical unit for authentic skyline silhouette
-    const mech = new THREE.Mesh(
-      new THREE.BoxGeometry(width * 0.48, 1.8, depth * 0.48),
-      this.darkSteelMat
-    );
-    mech.position.y = 2.4 + height + 1.3;
-    b.add(mech);
+    // Rooftop silhouette variety (stepped Arabic merlon parapet / ground arcade / Mashrabiya bay)
+    if (arabicSide !== 0) {
+      const roadFaceX = -arabicSide * (width * 0.5 + 0.16);
+      const sandTrimMat = new THREE.MeshStandardMaterial({
+        color: variant % 2 === 0 ? 0xd9c3a3 : 0x0f766e,
+        roughness: 0.65,
+        metalness: 0.1,
+      });
+      const goldTrimMat = new THREE.MeshStandardMaterial({
+        color: 0xd4af37,
+        roughness: 0.42,
+        metalness: 0.22,
+      });
+      const alcoveMat = new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        roughness: 0.85,
+        metalness: 0.08,
+      });
+
+      // Stepped geometric merlon crenellations along the road-facing roofline
+      for (let mz = -depth * 0.38; mz <= depth * 0.38; mz += 2.6) {
+        const merlon = new THREE.Mesh(
+          new THREE.BoxGeometry(0.28, 0.78, 0.92),
+          sandTrimMat
+        );
+        merlon.position.set(roadFaceX, 2.4 + height + 0.78, mz);
+        b.add(merlon);
+      }
+
+      // Ground-floor Arabic arched arcade flush with the road-facing plinth
+      const archGeo = new THREE.TorusGeometry(0.92, 0.13, 6, 12, Math.PI);
+      for (let az = -depth * 0.3; az <= depth * 0.3; az += depth * 0.3) {
+        // Dark recessed archway interior
+        const alcove = new THREE.Mesh(
+          new THREE.BoxGeometry(0.14, 1.95, 1.84),
+          alcoveMat
+        );
+        alcove.position.set(roadFaceX + arabicSide * 0.04, 1.0, az);
+        b.add(alcove);
+
+        // Left & right pilasters
+        const archPillarL = new THREE.Mesh(
+          new THREE.BoxGeometry(0.28, 2.35, 0.34),
+          sandTrimMat
+        );
+        archPillarL.position.set(roadFaceX, 1.18, az - 1.05);
+        b.add(archPillarL);
+
+        const archPillarR = new THREE.Mesh(
+          new THREE.BoxGeometry(0.28, 2.35, 0.34),
+          sandTrimMat
+        );
+        archPillarR.position.set(roadFaceX, 1.18, az + 1.05);
+        b.add(archPillarR);
+
+        // Genuine upward-curving half-circle arch facing the street
+        const archCurve = new THREE.Mesh(archGeo, sandTrimMat);
+        archCurve.rotation.y = Math.PI / 2;
+        archCurve.position.set(roadFaceX, 1.38, az);
+        b.add(archCurve);
+
+        // Crisp upper cornice bar with subtle brass strip
+        const header = new THREE.Mesh(
+          new THREE.BoxGeometry(0.32, 0.26, 2.45),
+          sandTrimMat
+        );
+        header.position.set(roadFaceX, 2.42, az);
+        b.add(header);
+
+        const brassLine = new THREE.Mesh(
+          new THREE.BoxGeometry(0.35, 0.07, 2.5),
+          goldTrimMat
+        );
+        brassLine.position.set(roadFaceX, 2.57, az);
+        b.add(brassLine);
+      }
+
+      // Carved projecting Mashrabiya bay window on upper facade
+      const mash = this.createMashrabiyaBay(
+        3.2,
+        2.9,
+        0.52,
+        variant % 2 === 0 ? 0x8b5a2b : 0x0f766e
+      );
+      mash.position.set(roadFaceX, 2.4 + Math.min(height * 0.48, 6.2), 0);
+      b.add(mash);
+    }
+
+    // Varied rooftop mechanical / dome / pergola props
+    if (variant % 3 === 0) {
+      const mech = new THREE.Mesh(
+        new THREE.BoxGeometry(width * 0.48, 1.8, depth * 0.48),
+        this.darkSteelMat
+      );
+      mech.position.y = 2.4 + height + 1.3;
+      b.add(mech);
+    } else if (variant % 3 === 1) {
+      // Subtle modern architectural dome / lantern penthouse
+      const drum = new THREE.Mesh(
+        new THREE.CylinderGeometry(width * 0.24, width * 0.28, 1.2, 12),
+        this.concreteMat
+      );
+      drum.position.y = 2.4 + height + 0.95;
+      b.add(drum);
+      const cap = new THREE.Mesh(
+        new THREE.SphereGeometry(width * 0.23, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.5),
+        new THREE.MeshStandardMaterial({
+          color: 0xd4af37,
+          roughness: 0.42,
+          metalness: 0.22,
+        })
+      );
+      cap.position.y = 2.4 + height + 1.5;
+      b.add(cap);
+    } else {
+      // Paired rooftop water-tank / HVAC silhouette
+      [-2.1, 2.1].forEach((tz) => {
+        const unit = new THREE.Mesh(
+          new THREE.BoxGeometry(width * 0.26, 1.3, 2.2),
+          this.concreteMat
+        );
+        unit.position.set(0, 2.4 + height + 1.0, tz);
+        b.add(unit);
+      });
+    }
 
     return b;
   }
 
   private populateModernUrban(group: THREE.Group, segIdx: number): void {
+    const brassTrimMat = new THREE.MeshStandardMaterial({
+      color: 0xd4af37,
+      roughness: 0.45,
+      metalness: 0.22,
+    });
+
     [-1, 1].forEach((side) => {
-      // Streetlamps every 20m
+      // Streetlamps every 20m with subtle Arabic brass finial lantern accent
       [-10, 10].forEach((z) => {
         const lamp = this.createStreetLamp(side, false);
         lamp.position.set(side * (ROAD_WIDTH / 2 + 0.85), 0.2, z);
+        const finial = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.18, 0),
+          brassTrimMat
+        );
+        finial.position.set(-side * 1.38, 6.26, 0);
+        lamp.add(finial);
         group.add(lamp);
 
         // Realistic sidewalk safety bollards near curb
@@ -687,59 +985,106 @@ export class WorldBuilder {
         group.add(bollard);
       });
 
-      // Urban trees spaced along sidewalk
-      const tree = this.createRealisticTree((segIdx + (side > 0 ? 1 : 0)) % 3 === 0 ? 'palm' : 'urban');
+      // Varied urban trees (palm, broadleaf, cypress) spaced along sidewalk
+      const treeKind: 'urban' | 'palm' | 'cypress' =
+        (segIdx + (side > 0 ? 1 : 0)) % 3 === 0
+          ? 'palm'
+          : (segIdx + (side > 0 ? 2 : 0)) % 4 === 0
+          ? 'cypress'
+          : 'urban';
+      const tree = this.createRealisticTree(treeKind, segIdx + (side > 0 ? 3 : 1));
       tree.position.set(side * (ROAD_WIDTH / 2 + 2.3), 0.2, 0);
       group.add(tree);
 
-      // 2 multi-story buildings per side per 40m segment
+      // 2 multi-story buildings per side per 40m segment with varied heights & Arabic architectural bays
       [-10.5, 10.5].forEach((z, bi) => {
         const v = Math.abs(segIdx * 3 + bi + (side > 0 ? 2 : 0));
-        const style = v % 2 === 0 ? 'glass_modern' : 'limestone_modern';
-        const h = 13 + (v % 4) * 5.5;
-        const b = this.createArchitecturalBuilding(style, 10.5, h, 16.5, v);
+        const style = v % 3 === 0 ? 'glass_modern' : 'limestone_modern';
+        const h = 11.5 + ((v * 5) % 5) * 4.2;
+        const depth = 15.2 + (v % 3) * 1.2;
+        const b = this.createArchitecturalBuilding(
+          style,
+          10.5,
+          h,
+          depth,
+          v,
+          side as -1 | 1
+        );
         b.position.set(side * (ROAD_WIDTH / 2 + 9.2), 0, z);
         group.add(b);
       });
+
+      // Layer 3: Distant architectural skyline silhouettes behind foreground buildings for spatial depth
+      const skySeed = Math.abs(segIdx * 5 + (side > 0 ? 7 : 2));
+      const skyH = 26 + (skySeed % 4) * 8.5;
+      const skyW = 11 + (skySeed % 3) * 3.2;
+      const skyTower = new THREE.Mesh(
+        new THREE.BoxGeometry(skyW, skyH, 16),
+        this.skylineMat
+      );
+      skyTower.position.set(
+        side * (ROAD_WIDTH / 2 + 26.5),
+        skyH / 2,
+        side > 0 ? -6 : 6
+      );
+      group.add(skyTower);
+      if (skySeed % 2 === 0) {
+        const crown = new THREE.Mesh(
+          new THREE.BoxGeometry(skyW * 0.56, 4.2, 9.5),
+          this.skylineMat
+        );
+        crown.position.set(
+          side * (ROAD_WIDTH / 2 + 26.5),
+          skyH + 2.1,
+          side > 0 ? -6 : 6
+        );
+        group.add(crown);
+      }
     });
 
-    // Architectural pedestrian skybridge: raised high (11.2m) and less frequent so it never blocks HUD/camera
-    if (segIdx % 6 === 3) {
+    // Architectural pedestrian skybridge: raised well above player (12.4m) + tagged for smooth near-camera fade
+    if (segIdx % 7 === 3) {
       const bridge = new THREE.Group();
+      bridge.userData.isOverheadDecor = true;
+      const bridgeConcrete = this.concreteMat.clone();
+      const bridgeGlass = this.glassMat.clone();
+      const bridgeSteel = this.darkSteelMat.clone();
+
       const deck = new THREE.Mesh(
-        new THREE.BoxGeometry(ROAD_WIDTH + 8, 0.9, 3.2),
-        this.concreteMat
+        new THREE.BoxGeometry(ROAD_WIDTH + 8, 0.85, 3.0),
+        bridgeConcrete
       );
-      deck.position.y = 11.2;
+      deck.position.y = 12.4;
       bridge.add(deck);
       const roof = new THREE.Mesh(
-        new THREE.BoxGeometry(ROAD_WIDTH + 8.2, 0.36, 3.4),
-        this.concreteMat
+        new THREE.BoxGeometry(ROAD_WIDTH + 8.2, 0.34, 3.2),
+        bridgeConcrete
       );
-      roof.position.y = 13.4;
+      roof.position.y = 14.5;
       bridge.add(roof);
       const glassWall = new THREE.Mesh(
-        new THREE.BoxGeometry(ROAD_WIDTH + 7.4, 1.65, 2.6),
-        this.glassMat
+        new THREE.BoxGeometry(ROAD_WIDTH + 7.4, 1.55, 2.4),
+        bridgeGlass
       );
-      glassWall.position.y = 12.45;
+      glassWall.position.y = 13.55;
       bridge.add(glassWall);
       for (let mx = -7; mx <= 7; mx += 2.33) {
         const mullion = new THREE.Mesh(
-          new THREE.BoxGeometry(0.14, 1.8, 2.85),
-          this.darkSteelMat
+          new THREE.BoxGeometry(0.14, 1.7, 2.65),
+          bridgeSteel
         );
-        mullion.position.set(mx, 12.45, 0);
+        mullion.position.set(mx, 13.55, 0);
         bridge.add(mullion);
       }
       [-1, 1].forEach((side) => {
         const pier = new THREE.Mesh(
-          new THREE.BoxGeometry(1.1, 11.2, 2.2),
-          this.concreteMat
+          new THREE.BoxGeometry(1.05, 12.4, 2.0),
+          bridgeConcrete
         );
-        pier.position.set(side * (ROAD_WIDTH / 2 + 3.4), 5.6, 0);
+        pier.position.set(side * (ROAD_WIDTH / 2 + 3.5), 6.2, 0);
         bridge.add(pier);
       });
+      bridge.userData.fadeMats = [bridgeConcrete, bridgeGlass, bridgeSteel];
       group.add(bridge);
     }
   }
@@ -879,30 +1224,37 @@ export class WorldBuilder {
       group.add(lamp);
     });
 
-    // High architectural campus welcome lintel (clearance 11.4m — zero road obstruction)
-    if (segIdx % 5 === 2) {
+    // High architectural campus welcome lintel (clearance 12.4m + fadeable near camera)
+    if (segIdx % 6 === 2) {
+      const lintelGroup = new THREE.Group();
+      lintelGroup.userData.isOverheadDecor = true;
+      const fadeSand = sandstoneMat.clone();
+      const fadeTeal = tealAccentMat.clone();
+
       const lintel = new THREE.Mesh(
         new THREE.BoxGeometry(ROAD_WIDTH + 6.4, 0.72, 1.4),
-        sandstoneMat
+        fadeSand
       );
-      lintel.position.y = 11.4;
-      group.add(lintel);
+      lintel.position.y = 12.4;
+      lintelGroup.add(lintel);
 
       const accentStrip = new THREE.Mesh(
         new THREE.BoxGeometry(ROAD_WIDTH + 6.5, 0.18, 1.48),
-        tealAccentMat
+        fadeTeal
       );
-      accentStrip.position.y = 11.02;
-      group.add(accentStrip);
+      accentStrip.position.y = 12.02;
+      lintelGroup.add(accentStrip);
 
       [-1, 1].forEach((side) => {
         const pier = new THREE.Mesh(
-          new THREE.BoxGeometry(0.95, 11.4, 1.4),
-          sandstoneMat
+          new THREE.BoxGeometry(0.95, 12.4, 1.4),
+          fadeSand
         );
-        pier.position.set(side * (ROAD_WIDTH / 2 + 2.8), 5.7, 0);
-        group.add(pier);
+        pier.position.set(side * (ROAD_WIDTH / 2 + 2.8), 6.2, 0);
+        lintelGroup.add(pier);
       });
+      lintelGroup.userData.fadeMats = [fadeSand, fadeTeal];
+      group.add(lintelGroup);
     }
   }
 
@@ -1005,10 +1357,22 @@ export class WorldBuilder {
       const lamp = this.createStreetLamp(side, false);
       lamp.position.set(side * (ROAD_WIDTH / 2 + 0.9), 0.2, 0);
       group.add(lamp);
+
+      // Layer 3: Distant heritage dome & tower silhouette for warm skyline depth
+      const farSeed = Math.abs(segIdx * 3 + (side > 0 ? 4 : 1));
+      const farH = 17 + (farSeed % 3) * 5.5;
+      const farBlock = new THREE.Mesh(
+        new THREE.BoxGeometry(10, farH, 14),
+        this.skylineMat
+      );
+      farBlock.position.set(side * (ROAD_WIDTH / 2 + 24.5), farH / 2, side > 0 ? 5 : -5);
+      group.add(farBlock);
     });
 
-    // High decorative sandstone archway spanning the avenue (raised to 11.2m & less frequent)
+    // High decorative sandstone archway spanning the avenue (raised to 12.4m & fadeable near camera)
     if (segIdx % 6 === 3) {
+      const archGroup = new THREE.Group();
+      archGroup.userData.isOverheadDecor = true;
       const archMat = new THREE.MeshStandardMaterial({
         color: 0xc8b292,
         roughness: 0.86,
@@ -1016,53 +1380,140 @@ export class WorldBuilder {
         bumpScale: 0.05,
       });
       const beam = new THREE.Mesh(
-        new THREE.BoxGeometry(ROAD_WIDTH + 6.5, 1.6, 2.0),
+        new THREE.BoxGeometry(ROAD_WIDTH + 6.5, 1.5, 2.0),
         archMat
       );
-      beam.position.y = 11.2;
-      group.add(beam);
+      beam.position.y = 12.4;
+      archGroup.add(beam);
       [-1, 1].forEach((side) => {
         const col = new THREE.Mesh(
-          new THREE.BoxGeometry(1.4, 11.2, 2.0),
+          new THREE.BoxGeometry(1.4, 12.4, 2.0),
           archMat
         );
-        col.position.set(side * (ROAD_WIDTH / 2 + 2.6), 5.6, 0);
-        group.add(col);
+        col.position.set(side * (ROAD_WIDTH / 2 + 2.6), 6.2, 0);
+        archGroup.add(col);
       });
+      archGroup.userData.fadeMats = [archMat];
+      group.add(archGroup);
     }
   }
 
   private populateGreenPark(group: THREE.Group, segIdx: number): void {
-    const woodRailMat = new THREE.MeshStandardMaterial({
-      color: 0x6b4c32,
-      roughness: 0.85,
+    const stoneWallMat = new THREE.MeshStandardMaterial({
+      color: 0xe2d2b5,
+      roughness: 0.82,
+      bumpMap: this.textures.getStoneBumpTexture(),
+      bumpScale: 0.03,
     });
+    const tealTileMat = new THREE.MeshStandardMaterial({
+      color: 0x0f766e,
+      roughness: 0.45,
+      metalness: 0.14,
+    });
+    const brassMat = new THREE.MeshStandardMaterial({
+      color: 0xd4af37,
+      roughness: 0.42,
+      metalness: 0.22,
+    });
+    const blossomPalette = [0xf43f5e, 0xf59e0b, 0xa855f7, 0xec4899];
 
     [-1, 1].forEach((side) => {
-      // Wooden park fence
-      const rail = new THREE.Mesh(
-        new THREE.BoxGeometry(0.14, 0.14, SEGMENT_LENGTH),
-        woodRailMat
+      // Geometric Arabic garden stone parapet with turquoise mosaic coping strip
+      const lowWall = new THREE.Mesh(
+        new THREE.BoxGeometry(0.36, 0.78, SEGMENT_LENGTH),
+        stoneWallMat
       );
-      rail.position.set(side * (ROAD_WIDTH / 2 + 3.4), 0.85, 0);
-      group.add(rail);
+      lowWall.position.set(side * (ROAD_WIDTH / 2 + 3.4), 0.39, 0);
+      group.add(lowWall);
 
+      const mosaicBand = new THREE.Mesh(
+        new THREE.BoxGeometry(0.42, 0.14, SEGMENT_LENGTH),
+        tealTileMat
+      );
+      mosaicBand.position.set(side * (ROAD_WIDTH / 2 + 3.4), 0.82, 0);
+      group.add(mosaicBand);
+
+      // Ornate sandstone piers + brass garden lanterns along the promenade
       for (let z = -15; z <= 15; z += 10) {
-        const post = new THREE.Mesh(
-          new THREE.BoxGeometry(0.16, 1.0, 0.16),
-          woodRailMat
+        const pier = new THREE.Mesh(
+          new THREE.BoxGeometry(0.54, 1.35, 0.54),
+          stoneWallMat
         );
-        post.position.set(side * (ROAD_WIDTH / 2 + 3.4), 0.5, z);
-        group.add(post);
+        pier.position.set(side * (ROAD_WIDTH / 2 + 3.4), 0.68, z);
+        group.add(pier);
 
-        const tree = this.createRealisticTree((Math.abs(z) + segIdx) % 2 === 0 ? 'cypress' : 'urban');
-        tree.position.set(side * (ROAD_WIDTH / 2 + 5.8 + (Math.abs(z) % 4)), 0, z);
+        const lantern = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.2, 0),
+          this.amberBeaconMat
+        );
+        lantern.position.set(side * (ROAD_WIDTH / 2 + 3.4), 1.56, z);
+        group.add(lantern);
+
+        const treeKinds: ('cypress' | 'urban' | 'palm')[] = ['cypress', 'urban', 'palm'];
+        const treeKind = treeKinds[Math.abs(segIdx * 3 + Math.round(z) + (side > 0 ? 1 : 0)) % 3];
+        const tree = this.createRealisticTree(treeKind, segIdx * 5 + Math.abs(z));
+        tree.position.set(side * (ROAD_WIDTH / 2 + 6.0 + (Math.abs(z) % 4)), 0, z);
         group.add(tree);
+      }
+
+      // Sunlit Arabic garden pavilion (pointed arches + dome + mashrabiya lattice) on alternating segments
+      if ((segIdx + (side > 0 ? 1 : 0)) % 2 === 0) {
+        const pavilion = new THREE.Group();
+        const pavX = side * (ROAD_WIDTH / 2 + 8.6);
+        const pavZ = side > 0 ? -4 : 4;
+        const base = new THREE.Mesh(
+          new THREE.BoxGeometry(4.6, 0.45, 5.4),
+          stoneWallMat
+        );
+        base.position.y = 0.22;
+        pavilion.add(base);
+
+        // 4 corner columns framing pointed arches
+        [-1.9, 1.9].forEach((cx) => {
+          [-2.2, 2.2].forEach((cz) => {
+            const col = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.18, 0.22, 3.6, 8),
+              stoneWallMat
+            );
+            col.position.set(cx, 2.2, cz);
+            pavilion.add(col);
+          });
+        });
+
+        // Roof cornice + turquoise tiled dome with brass finial
+        const canopyRoof = new THREE.Mesh(
+          new THREE.BoxGeometry(4.8, 0.45, 5.6),
+          stoneWallMat
+        );
+        canopyRoof.position.y = 4.15;
+        pavilion.add(canopyRoof);
+
+        const dome = new THREE.Mesh(
+          new THREE.SphereGeometry(1.65, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52),
+          tealTileMat
+        );
+        dome.position.y = 4.32;
+        pavilion.add(dome);
+
+        const finial = new THREE.Mesh(
+          new THREE.ConeGeometry(0.14, 0.65, 6),
+          brassMat
+        );
+        finial.position.y = 6.2;
+        pavilion.add(finial);
+
+        // Decorative Mashrabiya lattice back screen
+        const screen = this.createMashrabiyaBay(3.4, 2.6, 0.22, 0x8b5a2b);
+        screen.position.set(side * 2.05, 2.0, 0);
+        pavilion.add(screen);
+
+        pavilion.position.set(pavX, 0, pavZ);
+        group.add(pavilion);
       }
 
       // Vibrant flowerbed clusters along park promenade
       const blossomMat = new THREE.MeshStandardMaterial({
-        color: segIdx % 2 === 0 ? 0xf43f5e : 0xf59e0b,
+        color: blossomPalette[Math.abs(segIdx + (side > 0 ? 2 : 0)) % blossomPalette.length],
         roughness: 0.7,
       });
       [-8, 8].forEach((fz) => {
@@ -1082,15 +1533,18 @@ export class WorldBuilder {
         group.add(bloom);
       });
 
-      // Park lamp
+      // Park lamp with brass finial
       const lamp = this.createStreetLamp(side, false);
       lamp.position.set(side * (ROAD_WIDTH / 2 + 1.0), 0.2, 6 * side);
       group.add(lamp);
 
-      // Distant woodland grove
-      const grove = this.createRealisticTree('urban');
-      grove.scale.setScalar(1.7);
-      grove.position.set(side * 22, 0, -5 * side);
+      // Varied distant woodland grove for horizon depth
+      const grove = this.createRealisticTree(
+        segIdx % 2 === 0 ? 'urban' : 'palm',
+        segIdx + (side > 0 ? 4 : 0)
+      );
+      grove.scale.multiplyScalar(1.55);
+      grove.position.set(side * 21, 0, -5 * side);
       group.add(grove);
     });
   }
@@ -1149,6 +1603,7 @@ export class WorldBuilder {
       );
       strip.position.y = 0.82;
       group.add(strip);
+      this.addContactShadow(group, 2.75, 1.35);
       return group;
     }
 
@@ -1194,6 +1649,7 @@ export class WorldBuilder {
       );
       lowBoard.position.set(0, 0.46, 0.12);
       group.add(lowBoard);
+      this.addContactShadow(group, 2.75, 1.15);
       return group;
     }
 
@@ -1223,6 +1679,7 @@ export class WorldBuilder {
       );
       palette.position.y = 0.05;
       group.add(palette);
+      this.addContactShadow(group, 2.55, 1.65);
       return group;
     }
 
@@ -1249,6 +1706,7 @@ export class WorldBuilder {
       );
       cap.position.y = 0.98;
       group.add(cap);
+      this.addContactShadow(group, 2.55, 1.65);
       return group;
     }
 
@@ -1345,6 +1803,7 @@ export class WorldBuilder {
         group.add(hub);
       });
 
+      this.addContactShadow(group, 2.65, bodyLen + 0.8);
       return group;
     }
 
@@ -1498,6 +1957,7 @@ export class WorldBuilder {
         group.add(support);
       }
 
+      this.addContactShadow(group, 3.05, busLen + 1.0, busCenterZ);
       return group;
     }
 
@@ -1571,6 +2031,7 @@ export class WorldBuilder {
         group.add(w);
       });
 
+      this.addContactShadow(group, 3.0, 9.8, 0.4);
       return group;
     }
 
@@ -1608,6 +2069,14 @@ export class WorldBuilder {
       stripeBoard.position.y = 1.48;
       group.add(stripeBoard);
 
+      // Luminous turquoise slide-under clearance bar along bottom edge (distinct from jump-over barriers)
+      const slideCue = new THREE.Mesh(
+        new THREE.BoxGeometry(2.42, 0.08, 0.48),
+        this.slideClearanceMat
+      );
+      slideCue.position.y = 1.29;
+      group.add(slideCue);
+
       [-0.9, 0.9].forEach((bx) => {
         const beacon = new THREE.Mesh(
           new THREE.CylinderGeometry(0.09, 0.1, 0.16, 10),
@@ -1616,6 +2085,7 @@ export class WorldBuilder {
         beacon.position.set(bx, 2.62, 0);
         group.add(beacon);
       });
+      this.addContactShadow(group, 2.95, 1.1);
       return group;
     }
 
@@ -1644,6 +2114,15 @@ export class WorldBuilder {
       );
       frontWarning.position.set(0, 1.44, 1.94);
       group.add(frontWarning);
+
+      // Turquoise slide-under clearance light strip along portal soffit
+      const portalCue = new THREE.Mesh(
+        new THREE.BoxGeometry(2.44, 0.075, 0.12),
+        this.slideClearanceMat
+      );
+      portalCue.position.set(0, 1.27, 1.95);
+      group.add(portalCue);
+      this.addContactShadow(group, 2.95, 4.1);
       return group;
     }
 
@@ -2180,6 +2659,11 @@ export class WorldBuilder {
     sparkleB.name = 'coinGlintB';
     spinner.add(sparkleB);
 
+    // Soft pooled golden outer halo ring for distance readability
+    const coinHalo = new THREE.Mesh(this.coinHaloGeo, this.coinHaloMat);
+    coinHalo.name = 'coinHalo';
+    spinner.add(coinHalo);
+
     group.add(spinner);
 
     // Pooled expanding golden flash ring triggered cleanly on pickup (hidden while floating)
@@ -2202,6 +2686,9 @@ export class WorldBuilder {
     this.coinEmblemGeo.dispose();
     this.coinGlintGeo.dispose();
     this.coinFlashRingGeo.dispose();
+    this.coinHaloGeo.dispose();
+    this.obstacleShadowGeo.dispose();
+    this.obstacleShadowTex.dispose();
     this.quadShadowGeo.dispose();
     this.coinFaceTex.dispose();
     this.coinBumpTex.dispose();
@@ -2282,8 +2769,9 @@ export class ParticlePool {
     upBias = 3.2,
     size = 1.0
   ): void {
+    const cappedCount = Math.min(count, Math.max(2, Math.floor(this.capacity * 0.28)));
     _tempColor.setHex(colorHex);
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < cappedCount; i++) {
       const idx = this.cursor;
       this.cursor = (this.cursor + 1) % this.capacity;
       const p = this.slots[idx];
@@ -2297,6 +2785,42 @@ export class ParticlePool {
       p.maxLife = 0.35 + Math.random() * 0.35;
       p.life = p.maxLife;
       p.scale = size * (0.65 + Math.random() * 0.7);
+      this.mesh.setColorAt(idx, _tempColor);
+    }
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+  }
+
+  /**
+   * Clean radial particle burst for crash impacts — expands outward cleanly
+   * without stacking clutter in front of the player.
+   */
+  public emitRadialBurst(
+    x: number,
+    y: number,
+    z: number,
+    colorHex: number,
+    count = 14,
+    radiusSpeed = 4.2,
+    size = 0.85
+  ): void {
+    const capped = Math.min(count, Math.max(4, Math.floor(this.capacity * 0.22)));
+    _tempColor.setHex(colorHex);
+    for (let i = 0; i < capped; i++) {
+      const idx = this.cursor;
+      this.cursor = (this.cursor + 1) % this.capacity;
+      const p = this.slots[idx];
+      const angle = (i / capped) * Math.PI * 2 + (Math.random() - 0.5) * 0.28;
+      const spd = radiusSpeed * (0.72 + Math.random() * 0.45);
+      p.active = true;
+      p.x = x + Math.cos(angle) * 0.22;
+      p.y = y + (Math.random() - 0.5) * 0.22;
+      p.z = z + Math.sin(angle) * 0.22;
+      p.vx = Math.cos(angle) * spd;
+      p.vy = 1.6 + Math.random() * 2.2;
+      p.vz = Math.sin(angle) * spd;
+      p.maxLife = 0.38 + Math.random() * 0.24;
+      p.life = p.maxLife;
+      p.scale = size * (0.62 + Math.random() * 0.48);
       this.mesh.setColorAt(idx, _tempColor);
     }
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
@@ -2352,12 +2876,42 @@ export class ObstaclePool {
     this.builder = builder;
   }
 
+  /** Pre-allocate common obstacle meshes during startup to eliminate mid-run frame hitches. */
+  public warmup(): void {
+    const prewarmKinds: [ObstacleKind, number][] = [
+      ['low_barrier', 4],
+      ['construction_barrier', 3],
+      ['wooden_crates', 3],
+      ['overhead_barrier', 3],
+      ['low_tunnel', 2],
+      ['road_gap', 2],
+      ['parked_vehicle', 4],
+      ['moving_vehicle', 2],
+      ['parked_bus', 3],
+      ['moving_bus', 2],
+      ['parked_truck', 2],
+      ['moving_truck', 2],
+      ['bus_with_ramp', 2],
+    ];
+    for (const [kind, count] of prewarmKinds) {
+      const bucket: THREE.Group[] = [];
+      for (let i = 0; i < count; i++) {
+        this.variantCounter++;
+        const mesh = this.builder.createObstacleMesh(kind, this.variantCounter);
+        mesh.visible = false;
+        bucket.push(mesh);
+      }
+      this.pools.set(kind, bucket);
+    }
+  }
+
   public acquire(kind: ObstacleKind): THREE.Group {
     const bucket = this.pools.get(kind);
     if (bucket && bucket.length > 0) {
       const reused = bucket.pop()!;
       reused.visible = true;
       reused.rotation.set(0, 0, 0);
+      this.restoreOpacity(reused);
       return reused;
     }
     this.variantCounter++;
@@ -2365,6 +2919,7 @@ export class ObstaclePool {
   }
 
   public release(kind: ObstacleKind, mesh: THREE.Group): void {
+    this.restoreOpacity(mesh);
     mesh.visible = false;
     let bucket = this.pools.get(kind);
     if (!bucket) {
@@ -2374,6 +2929,20 @@ export class ObstaclePool {
     if (bucket.length < 14) {
       bucket.push(mesh);
     }
+  }
+
+  private restoreOpacity(mesh: THREE.Group): void {
+    const fadeMats = mesh.userData.fadeMats as THREE.Material[] | undefined;
+    if (!fadeMats) return;
+    for (let i = 0; i < fadeMats.length; i++) {
+      const mat = fadeMats[i];
+      if (mat.opacity !== 1) {
+        mat.opacity = 1;
+        mat.transparent = Boolean(mat.userData?.baseTransparent);
+        mat.depthWrite = mat.userData?.baseDepthWrite ?? true;
+      }
+    }
+    mesh.userData.currentFadeOpacity = 1;
   }
 }
 
@@ -2386,6 +2955,15 @@ export class QuadPointPool {
 
   constructor(builder: WorldBuilder) {
     this.builder = builder;
+  }
+
+  /** Pre-allocate coin meshes before the first run starts. */
+  public warmup(count = 48): void {
+    for (let i = 0; i < count; i++) {
+      const mesh = this.builder.createQuadPointMesh();
+      mesh.visible = false;
+      this.pool.push(mesh);
+    }
   }
 
   public acquire(): THREE.Group {
