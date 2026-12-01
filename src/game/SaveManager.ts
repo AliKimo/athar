@@ -1,4 +1,5 @@
 import {
+  CHARACTER_PRESETS,
   DAILY_CHALLENGES,
   DAILY_REWARD_SCHEDULE,
   DEFAULT_CUSTOMIZATION,
@@ -7,6 +8,7 @@ import {
   SHOP_ITEMS,
 } from './config';
 import type {
+  AccessoryStyle,
   CharacterCustomization,
   CharacterId,
   DailyChallengeState,
@@ -68,6 +70,11 @@ export function createDefaultSave(): SaveData {
     completedMissions: [],
     missionProgress: {},
     customization: { ...DEFAULT_CUSTOMIZATION },
+    characterAccessories: {
+      mohammed: CHARACTER_PRESETS[0].customization.accessory,
+      omar: CHARACTER_PRESETS[1].customization.accessory,
+      ali: CHARACTER_PRESETS[2].customization.accessory,
+    },
     settings: { ...DEFAULT_SETTINGS },
     selectedTitleId: null,
   };
@@ -192,6 +199,15 @@ export class SaveManager {
                   parsed.customization?.hoverboardStyle ??
                   def.customization.hoverboardStyle,
               },
+        characterAccessories: {
+          ...def.characterAccessories,
+          ...(parsed.characterAccessories ?? {}),
+          ...(parsed.customization?.characterId && parsed.customization?.accessory
+            ? {
+                [parsed.customization.characterId]: parsed.customization.accessory,
+              }
+            : {}),
+        },
         settings: {
           ...def.settings,
           ...(parsed.settings ?? {}),
@@ -349,11 +365,18 @@ export class SaveManager {
 
   static selectCharacter(data: SaveData, characterId: CharacterId): SaveData {
     const preset = getCharacterPreset(characterId);
+    const savedAccessory: AccessoryStyle =
+      data.characterAccessories?.[characterId] ?? preset.customization.accessory;
     const next: SaveData = {
       ...data,
       customization: {
         ...preset.customization,
+        accessory: savedAccessory,
         hoverboardStyle: data.customization.hoverboardStyle,
+      },
+      characterAccessories: {
+        ...(data.characterAccessories ?? {}),
+        [characterId]: savedAccessory,
       },
     };
     SaveManager.save(next);
@@ -364,9 +387,20 @@ export class SaveManager {
     data: SaveData,
     patch: Partial<CharacterCustomization>
   ): SaveData {
+    const nextCustomization: CharacterCustomization = {
+      ...data.customization,
+      ...patch,
+    };
+    const nextCharAccessories: Partial<Record<CharacterId, AccessoryStyle>> = {
+      ...(data.characterAccessories ?? {}),
+    };
+    if (patch.accessory !== undefined) {
+      nextCharAccessories[nextCustomization.characterId] = patch.accessory;
+    }
     const next: SaveData = {
       ...data,
-      customization: { ...data.customization, ...patch },
+      customization: nextCustomization,
+      characterAccessories: nextCharAccessories,
     };
     SaveManager.save(next);
     return next;

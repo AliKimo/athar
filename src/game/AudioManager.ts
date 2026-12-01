@@ -280,6 +280,27 @@ export class AudioManager {
     );
   }
 
+  /** Subtle athletic spring-up pop on roll exit or Roll->Jump Spring Jump. */
+  public playSpringPop(isSpringJump = false): void {
+    this.playTone(
+      isSpringJump ? 360 : 300,
+      isSpringJump ? 760 : 520,
+      isSpringJump ? 0.14 : 0.1,
+      'sine',
+      isSpringJump ? 0.13 : 0.08,
+      0
+    );
+    if (isSpringJump) {
+      this.playTone(540, 920, 0.12, 'triangle', 0.09, 0.04);
+    }
+  }
+
+  /** Light celebratory sparkle chime on completed flip/spin («أداء مميز»). */
+  public playStuntSparkle(): void {
+    this.playTone(784, 1175, 0.12, 'sine', 0.09, 0);
+    this.playTone(1046, 1568, 0.14, 'triangle', 0.07, 0.055);
+  }
+
   public playCollision(cause: CrashCauseKey = 'barrier'): void {
     if (cause === 'crate') {
       this.playNoise(0.24, 680, 0.22, 'bandpass');

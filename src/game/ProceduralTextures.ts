@@ -17,6 +17,9 @@ export class ProceduralTextures {
   private woodCrateTex: THREE.CanvasTexture | null = null;
   private stoneBumpTex: THREE.CanvasTexture | null = null;
   private fabricBumpTex: THREE.CanvasTexture | null = null;
+  private denimBumpTex: THREE.CanvasTexture | null = null;
+  private hairStrandBumpTex: THREE.CanvasTexture | null = null;
+  private softGlowStreakTex: THREE.CanvasTexture | null = null;
 
   constructor(maxAnisotropy: number) {
     this.maxAnisotropy = Math.max(1, Math.min(8, maxAnisotropy));
@@ -720,6 +723,99 @@ export class ProceduralTextures {
     return this.fabricBumpTex;
   }
 
+  public getDenimBumpTexture(): THREE.CanvasTexture {
+    if (this.denimBumpTex) return this.denimBumpTex;
+    const size = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, size, size);
+
+    // Crisp 2x1 diagonal denim twill weave + subtle vertical warp slubs
+    for (let y = 0; y < size; y += 2) {
+      for (let x = 0; x < size; x += 2) {
+        const twill = ((x + y * 2) >> 1) % 3;
+        const v = twill === 0 ? 156 : twill === 1 ? 126 : 104;
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(x, y, 2, 2);
+      }
+    }
+    for (let x = 0; x < size; x += 6) {
+      ctx.fillStyle = x % 12 === 0 ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.08)';
+      ctx.fillRect(x, 0, 1, size);
+    }
+
+    this.denimBumpTex = this.configureDataTex(
+      new THREE.CanvasTexture(canvas),
+      5,
+      5
+    );
+    return this.denimBumpTex;
+  }
+
+  public getHairStrandBumpTexture(): THREE.CanvasTexture {
+    if (this.hairStrandBumpTex) return this.hairStrandBumpTex;
+    const size = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, size, size);
+
+    // Fine sculpted directional hair grooves for silky Pixar crown highlights
+    for (let x = 0; x < size; x += 2) {
+      const wave = Math.sin((x / size) * Math.PI * 16) * 26;
+      const v = Math.max(70, Math.min(188, Math.round(128 + wave)));
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(x, 0, 2, size);
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    for (let x = 0; x < size; x += 7) {
+      ctx.fillRect(x, 0, 1, size);
+    }
+
+    this.hairStrandBumpTex = this.configureDataTex(
+      new THREE.CanvasTexture(canvas),
+      4,
+      2
+    );
+    return this.hairStrandBumpTex;
+  }
+
+  public getSoftGlowStreakTexture(): THREE.CanvasTexture {
+    if (this.softGlowStreakTex) return this.softGlowStreakTex;
+    const size = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
+    ctx.clearRect(0, 0, size, size);
+
+    const grad = ctx.createRadialGradient(
+      size * 0.5,
+      size * 0.5,
+      2,
+      size * 0.5,
+      size * 0.5,
+      size * 0.48
+    );
+    grad.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+    grad.addColorStop(0.35, 'rgba(255, 250, 220, 0.55)');
+    grad.addColorStop(0.72, 'rgba(255, 245, 200, 0.14)');
+    grad.addColorStop(1, 'rgba(255, 245, 200, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    this.softGlowStreakTex = tex;
+    return tex;
+  }
+
   public dispose(): void {
     this.roadCache.forEach((b) => {
       b.map.dispose();
@@ -732,5 +828,8 @@ export class ProceduralTextures {
     this.woodCrateTex?.dispose();
     this.stoneBumpTex?.dispose();
     this.fabricBumpTex?.dispose();
+    this.denimBumpTex?.dispose();
+    this.hairStrandBumpTex?.dispose();
+    this.softGlowStreakTex?.dispose();
   }
 }

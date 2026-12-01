@@ -92,9 +92,13 @@ export interface Translations {
   headgearNone: string;
   headgearSunglasses: string;
   headgearHeadband: string;
+  headgearMedicalGlasses: string;
   headgearLowCap: string;
   headgearCap: string;
   headgearHood: string;
+  previewFront: string;
+  previewSide: string;
+  previewRear: string;
   rearViewNotice: string;
   selected: string;
   select: string;
@@ -259,14 +263,18 @@ const AR: Translations = {
   backpackNone: 'بدون حقيبة',
   backpackSlim: 'حقيبة خفيفة',
   backpackSport: 'حقيبة رياضية',
-  headgear: 'إكسسوار الرأس',
-  headgearNone: 'طبيعي',
+  headgear: 'إكسسوار الرأس والعيون',
+  headgearNone: 'بدون إكسسوار',
   headgearSunglasses: 'نظارة شمسية',
-  headgearHeadband: 'لفافة سوداء',
-  headgearLowCap: 'قبعة منخفضة',
+  headgearHeadband: 'عصابة سوداء',
+  headgearMedicalGlasses: 'نظارة طبية معتمة',
+  headgearLowCap: 'قبعة أمامية',
   headgearCap: 'قبعة رياضية',
   headgearHood: 'غطاء مرفوع',
-  rearViewNotice: 'معاينة خلفية ثلاثية الأبعاد',
+  previewFront: 'أمام',
+  previewSide: 'جانب',
+  previewRear: 'خلف',
+  rearViewNotice: 'معاينة ثلاثية الأبعاد مباشرة',
   selected: 'مُفعّل',
   select: 'اختيار',
   locked: 'مغلق',
@@ -428,14 +436,18 @@ const EN: Translations = {
   backpackNone: 'None',
   backpackSlim: 'Slim Pack',
   backpackSport: 'Sport Pack',
-  headgear: 'Head Accessory',
-  headgearNone: 'Natural',
+  headgear: 'Head & Eye Accessory',
+  headgearNone: 'No Accessory',
   headgearSunglasses: 'Sunglasses',
-  headgearHeadband: 'Black Headband',
-  headgearLowCap: 'Low Cap',
+  headgearHeadband: 'Black Blindfold',
+  headgearMedicalGlasses: 'Opaque Glasses',
+  headgearLowCap: 'Low Baseball Cap',
   headgearCap: 'Sport Cap',
   headgearHood: 'Raised Hood',
-  rearViewNotice: '3D Rear-View Live Preview',
+  previewFront: 'Front',
+  previewSide: 'Side',
+  previewRear: 'Rear',
+  rearViewNotice: 'Live 3D Character Preview',
   selected: 'Active',
   select: 'Select',
   locked: 'Locked',

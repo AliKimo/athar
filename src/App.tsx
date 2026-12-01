@@ -9,6 +9,7 @@ import { SaveManager } from './game/SaveManager';
 import type {
   CharacterCustomization,
   CharacterId,
+  CustomizePreviewAngle,
   EnvironmentId,
   GameSettings,
   GameState,
@@ -79,6 +80,8 @@ export default function App() {
   const [gameState, setGameState] = useState<GameState>('title');
   const [hud, setHud] = useState<HUDState>(INITIAL_HUD);
   const [activeModal, setActiveModal] = useState<MenuModal>('none');
+  const [customizePreviewAngle, setCustomizePreviewAngle] =
+    useState<CustomizePreviewAngle>('front');
   const [pauseSettingsOpen, setPauseSettingsOpen] = useState(false);
   const [runSummary, setRunSummary] = useState<RunSummary | null>(null);
 
@@ -163,8 +166,22 @@ export default function App() {
   const handleOpenModal = useCallback((modal: MenuModal) => {
     engineRef.current?.audio.playClick();
     setActiveModal(modal);
-    engineRef.current?.setCustomizeCamera(modal === 'customize');
+    const shouldFaceFront =
+      modal === 'customize' || modal === 'appearance' || modal === 'shop';
+    if (shouldFaceFront) {
+      setCustomizePreviewAngle('front');
+    }
+    engineRef.current?.setCustomizeCamera(shouldFaceFront);
   }, []);
+
+  const handlePreviewAngleChange = useCallback(
+    (angle: CustomizePreviewAngle) => {
+      engineRef.current?.audio.playClick();
+      setCustomizePreviewAngle(angle);
+      engineRef.current?.setCustomizePreviewAngle(angle);
+    },
+    []
+  );
 
   const handleCloseModal = useCallback(() => {
     engineRef.current?.audio.playClick();
@@ -344,6 +361,20 @@ export default function App() {
           onMoveRight={() => engineRef.current?.inputMoveRight()}
           onJump={() => engineRef.current?.inputJump()}
           onSlide={() => engineRef.current?.inputSlide()}
+          onForceJumpVariant={(v) => engineRef.current?.forceJumpVariant(v)}
+          onForceRollVariant={(v) => engineRef.current?.forceRollVariant(v)}
+          onToggleDebugOverlay={(enabled) =>
+            engineRef.current?.setDebugOverlayEnabled(enabled)
+          }
+          onRestartWithSeed={(seed) =>
+            engineRef.current?.setSeedAndRestart(seed)
+          }
+          onRunFairnessSelfTest={() =>
+            engineRef.current?.runFairnessSelfTestNow() ?? null
+          }
+          onToggleAutoplayBot={(enabled, mult) =>
+            engineRef.current?.setAutoplayBot(enabled, mult)
+          }
         />
       )}
 
@@ -451,6 +482,8 @@ export default function App() {
           t={t}
           lang={lang}
           customization={saveData.customization}
+          previewAngle={customizePreviewAngle}
+          onPreviewAngleChange={handlePreviewAngleChange}
           onSelectCharacter={handleSelectCharacter}
           onChange={handleUpdateCustomization}
           onClose={handleCloseModal}

@@ -1,4 +1,4 @@
-import { X } from 'lucide-react';
+import { EyeOff, Glasses, HardHat, RotateCw, ShieldOff, SunMedium, X } from 'lucide-react';
 import {
   CHARACTER_PORTRAIT_SHEET,
   CHARACTER_PRESETS,
@@ -9,6 +9,7 @@ import type {
   BackpackStyle,
   CharacterCustomization,
   CharacterId,
+  CustomizePreviewAngle,
   Language,
   OutfitStyle,
 } from '../game/types';
@@ -18,19 +19,23 @@ interface CustomizationPanelProps {
   t: Translations;
   lang: Language;
   customization: CharacterCustomization;
+  previewAngle: CustomizePreviewAngle;
+  onPreviewAngleChange: (angle: CustomizePreviewAngle) => void;
   onSelectCharacter: (characterId: CharacterId) => void;
   onChange: (patch: Partial<CharacterCustomization>) => void;
   onClose: () => void;
 }
 
 /**
- * Rear-view-only live 3D customization dock.
- * Anchored at bottom/side so the central 3D rear-view runner remains clearly visible.
+ * Live 3D character customization dock.
+ * Anchored at top/bottom so the central 3D character preview remains clearly visible from all angles.
  */
 export function CustomizationPanel({
   t,
   lang,
   customization,
+  previewAngle,
+  onPreviewAngleChange,
   onSelectCharacter,
   onChange,
   onClose,
@@ -48,13 +53,21 @@ export function CustomizationPanel({
     { id: 'sport_bag', label: t.backpackSport },
   ];
 
-  const headgears: { id: AccessoryStyle; label: string }[] = [
-    { id: 'sunglasses', label: t.headgearSunglasses },
-    { id: 'headband', label: t.headgearHeadband },
-    { id: 'low_cap', label: t.headgearLowCap },
-    { id: 'sport_cap', label: t.headgearCap },
-    { id: 'hood_up', label: t.headgearHood },
-    { id: 'none', label: t.headgearNone },
+  const eyeAccessories: {
+    id: AccessoryStyle;
+    label: string;
+    icon: typeof EyeOff;
+  }[] = [
+    { id: 'headband', label: t.headgearHeadband, icon: EyeOff },
+    { id: 'sunglasses', label: t.headgearSunglasses, icon: SunMedium },
+    { id: 'medical_glasses', label: t.headgearMedicalGlasses, icon: Glasses },
+    { id: 'low_cap', label: t.headgearLowCap, icon: HardHat },
+    { id: 'none', label: t.headgearNone, icon: ShieldOff },
+  ];
+
+  const previewAngles: { id: CustomizePreviewAngle; label: string }[] = [
+    { id: 'front', label: t.previewFront },
+    { id: 'rear', label: t.previewRear },
   ];
 
   return (
@@ -62,30 +75,55 @@ export function CustomizationPanel({
       role="dialog"
       aria-modal="true"
       aria-label={t.customize}
+      data-testid="customization-panel"
       className="fixed inset-0 z-40 pointer-events-none flex flex-col justify-between p-3 sm:p-5"
     >
       {/* Top quiet header keeping the 3D character center clear */}
-      <div className="flex items-center justify-between pointer-events-auto max-w-4xl w-full mx-auto px-4 py-2.5 rounded-xl bg-[#0c161e]/92 border border-[#d4af37]/35">
-        <div className="flex items-center gap-3">
-          <h2 className="text-lg sm:text-xl font-extrabold text-[#f7f4ec]">
+      <div className="flex items-center justify-between gap-2 pointer-events-auto max-w-4xl w-full mx-auto px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#0c161e]/92 border border-[#d4af37]/35">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <h2 className="text-base sm:text-xl font-extrabold text-[#f7f4ec] truncate">
             {t.customize}
           </h2>
-          <span className="text-xs text-[#94a3b8] hidden sm:inline">
+          <span className="text-xs text-[#94a3b8] hidden md:inline truncate">
             · {t.rearViewNotice}
           </span>
         </div>
+
+        {/* Live 3D View Angle Toggle (Front / Rear only) */}
+        <div className="flex items-center gap-1 bg-white/6 p-1 rounded-lg border border-white/10">
+          <RotateCw className="w-3.5 h-3.5 text-[#94a3b8] mx-1 hidden sm:inline" aria-hidden="true" />
+          {previewAngles.map((ang) => {
+            const active = previewAngle === ang.id;
+            return (
+              <button
+                key={ang.id}
+                type="button"
+                data-testid={`preview-angle-${ang.id}`}
+                onClick={() => onPreviewAngleChange(ang.id)}
+                className={`px-2.5 py-1 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[#0d6e52] text-white'
+                    : 'text-[#cbd5e1] hover:bg-white/10'
+                }`}
+              >
+                {ang.label}
+              </button>
+            );
+          })}
+        </div>
+
         <button
           type="button"
           onClick={onClose}
           aria-label={t.close}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/18 text-sm font-semibold text-white cursor-pointer"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/18 text-sm font-semibold text-white cursor-pointer shrink-0"
         >
           <X className="w-4 h-4" />
           <span>{t.back}</span>
         </button>
       </div>
 
-      {/* Bottom compact customization tray leaving upper 60% clear for 3D preview */}
+      {/* Bottom compact customization tray leaving upper ~58% clear for 3D preview */}
       <div className="pointer-events-auto max-w-4xl w-full mx-auto rounded-2xl bg-[#0c161e]/94 border border-white/15 p-4 shadow-[0_18px_45px_rgba(0,0,0,0.75)] max-h-[46vh] overflow-y-auto athar-scroll flex flex-col gap-4">
         {/* Character Preset Switcher */}
         <div className="flex flex-col gap-1.5">
@@ -99,6 +137,7 @@ export function CustomizationPanel({
                 <button
                   key={char.id}
                   type="button"
+                  data-testid={`select-character-${char.id}`}
                   onClick={() => onSelectCharacter(char.id)}
                   className={`flex items-center gap-2.5 px-3 py-2 rounded-xl border text-start transition-colors cursor-pointer ${
                     active
@@ -130,7 +169,37 @@ export function CustomizationPanel({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        {/* Featured Eye-Hiding Head Accessories (4 Reference Designs + None) */}
+        <div className="flex flex-col gap-1.5">
+          <span className="text-xs font-bold text-[#e5c976]">
+            {t.headgear}
+          </span>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            {eyeAccessories.map((item) => {
+              const Icon = item.icon;
+              const active = customization.accessory === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-testid={`accessory-${item.id}`}
+                  aria-pressed={active}
+                  onClick={() => onChange({ accessory: item.id })}
+                  className={`flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                    active
+                      ? 'bg-[#0d6e52] border-[#34d399] text-white shadow-[0_0_16px_rgba(52,211,153,0.28)]'
+                      : 'bg-white/6 border-white/12 text-[#cbd5e1] hover:bg-white/12'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-1 border-t border-white/10">
           {/* Outfit Style */}
           <div className="flex flex-col gap-1.5">
             <span className="text-xs font-bold text-[#cbd5e1]">
@@ -167,29 +236,6 @@ export function CustomizationPanel({
                   onClick={() => onChange({ backpack: item.id })}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
                     customization.backpack === item.id
-                      ? 'bg-[#0d6e52] border-[#34d399] text-white'
-                      : 'bg-white/6 border-white/10 text-[#cbd5e1] hover:bg-white/12'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Headgear */}
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-bold text-[#cbd5e1]">
-              {t.headgear}
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {headgears.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onChange({ accessory: item.id })}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                    customization.accessory === item.id
                       ? 'bg-[#0d6e52] border-[#34d399] text-white'
                       : 'bg-white/6 border-white/10 text-[#cbd5e1] hover:bg-white/12'
                   }`}

@@ -4,9 +4,11 @@ import {
   BASE_START_SPEED,
   CRASH_SEQUENCE_DURATION_S,
   ENVIRONMENTS,
+  FAIRNESS_CONFIG,
   GAME_TUNING,
   GHAFLA_OUTRUN_DURATION_S,
   MAX_REVIVES_PER_RUN,
+  MOTION_CONFIG,
   NEAR_MISS_BONUS_VALUES,
   OBSTACLE_SPECS,
   PLAYER_PHYSICS,
@@ -21,10 +23,23 @@ import {
   SUPERPOWER_MORAL_VALUES,
 } from './config';
 import {
+  FairnessDirector,
+  computeReactionTime,
+  createSeededRng,
+  generateRunSeed,
+  runFairnessSelfTest,
+  type ValidatorRow,
+} from './FairnessValidator';
+import {
+  TrafficManager,
+  type ManagedVehicle,
+  type MovingVehicleKind,
+  type StaticLaneSpan,
+} from './TrafficManager';
+import {
   applyAirborneFastDrop,
   applyChaserPositiveRecovery,
   applyMoralChoice,
-  areConsecutiveRowsFair,
   canSpawnPowerUpNow,
   clampLane,
   classifyObstacleCollision,
@@ -37,15 +52,12 @@ import {
   computeGhaflaShadowIntensity,
   computeInterPatternGap,
   computeMaxCoinGapMeters,
-  computeMinReactionDistance,
   computeNextPowerUpSpacing,
-  computeOncomingVehicleSpeedMultiplier,
   computeQuadPointValue,
   computeRunningSpeed,
   computeSafeLandingZone,
   computeSpeedRatio,
   computeSupportFloorY,
-  decideJumpFlip,
   evaluateAchievements,
   evaluateEnvironmentUnlocks,
   evaluateMissions,
@@ -55,21 +67,26 @@ import {
   getPowerUpForMoralValue,
   getStageForDistance,
   getZoneForDistance,
+  isJumpToRollWindow,
   isNearMissPass,
   isSlideOnlyObstacle,
+  isSpringJumpCancelWindow,
+  isStyleBonusJumpVariant,
   isWithinShieldClearRange,
   laneToX,
   overlapsSafeLandingZone,
   pickSuggestedMoralValue,
   predictJumpAirtime,
+  selectJumpVariant,
   selectLaneSweepCoins,
-  selectObstaclePattern,
+  selectRollVariant,
   shiftLane,
   shouldMagnetAttract,
   stepVerticalJumpPhysics,
   trackBestMultiplier,
   tryConsumeJump,
   updateDailyChallenges,
+  type JumpVariantContext,
   type SafeLandingZone,
 } from './rules';
 import { AudioManager } from './AudioManager';
@@ -90,12 +107,17 @@ import type {
   ActivePowerUp,
   CharacterCustomization,
   CrashCauseKey,
+  CustomizePreviewAngle,
+  DebugTelemetry,
   EnvironmentDef,
   EnvironmentId,
+  FairnessCounters,
+  FairnessSelfTestResult,
   FloatingNearMissPopup,
   GameSettings,
   GameState,
   HUDState,
+  JumpVariant,
   LaneIndex,
   MoralCategory,
   MoralFeedbackEvent,
@@ -103,6 +125,7 @@ import type {
   ObstacleKind,
   PlayerActionState,
   PowerUpType,
+  RollVariant,
   RunSummary,
   SaveData,
   StreakCelebrationEvent,
@@ -122,6 +145,8 @@ interface ActiveObstacle {
   sideGrazed?: boolean;
   warned?: boolean;
   nearMissed?: boolean;
+  managedByTraffic?: boolean;
+  trafficVehicleId?: number;
 }
 
 interface FloatingX2Popup {
@@ -255,6 +280,7 @@ export class GameEngine {
   // Game state & timing
   private gameState: GameState = 'title';
   private isCustomizeCamera = false;
+  private customizePreviewAngle: CustomizePreviewAngle = 'front';
   private countdownTimer = 0;
   private lastCountdownInt = 3;
   private crashTimer = 0;
@@ -288,6 +314,7 @@ export class GameEngine {
   private isSliding = false;
   private slideTimer = 0;
   private slideVfxAccum = 0;
+  private jumpTrailAccum = 0;
   private coyoteTimer = 0;
   private jumpsUsed = 0;
   private jumpBufferTimer = 0;
@@ -321,8 +348,61 @@ export class GameEngine {
   private currentFov = 57;
   private launchSeqTimer = 0;
   private lastJumpWasFlip = false;
-  private styleFlipToast: { id: number; isBackflip: boolean; timestamp: number } | null =
-    null;
+  private styleFlipToast: {
+    id: number;
+    isBackflip: boolean;
+    timestamp: number;
+    labelAr?: string;
+    bonusValues?: number;
+    variant?: JumpVariant;
+  } | null = null;
+
+  // Stunt Jump & Roll procedural state (MOTION_CONFIG)
+  private lastJumpVariant: JumpVariant | null = null;
+  private jumpVariantStreak = 0;
+  private activeJumpVariant: JumpVariant = 'J1';
+  private activeJumpWasSuper = false;
+  private stuntBonusAwardedForJump = false;
+  private jumpFovBoost = 0;
+  private lastRollVariant: RollVariant | null = null;
+  private rollVariantStreak = 0;
+  private activeRollVariant: RollVariant = 'R1';
+  private rollDurationS: number = MOTION_CONFIG.roll.totalDurationS;
+  private rollElapsedS = 0;
+  private rollCamDip = 0;
+  private rollCamPullBack = 0;
+  private timeSinceLaneChangeS = 10;
+  private lastLaneChangeDir: -1 | 1 = 1;
+  private pendingSpringJump = false;
+  private pendingJumpToRollNoSquash = false;
+
+  // Authoritative TrafficManager, FairnessDirector, Deterministic Seeding & QA Tools (FAIRNESS_CONFIG)
+  private runSeed: number = generateRunSeed();
+  private customSeedOverride: number | null = null;
+  private runRng: () => number = createSeededRng(this.runSeed);
+  private fairnessCounters: FairnessCounters = {
+    OVERLAP_RESOLVED: 0,
+    SPAWN_REJECTED: 0,
+    UNFAIR_PATTERN_REJECTED: 0,
+    CHUNK_RETRIES: 0,
+  };
+  private trafficManager!: TrafficManager<ActiveObstacle>;
+  private fairnessDirector!: FairnessDirector;
+  private gracePeriodRemainingS = 0;
+  private plannedBotSteps: {
+    worldDist: number;
+    lane: LaneIndex;
+    action: 'none' | 'jump' | 'roll';
+  }[] = [];
+  private autoplayBotEnabled = false;
+  private autoplaySpeedMult: number = FAIRNESS_CONFIG.qa.autoplayDefaultSpeedMult;
+  private autoplayElapsedS = 0;
+  private autoplayNearMisses = 0;
+  private debugOverlayEnabled = false;
+  private debugOverlayGroup = new THREE.Group();
+  private debugVehicleBoxes: THREE.LineSegments[] = [];
+  private debugGapLines: THREE.Line[] = [];
+
   private powerSurgeTimer = 0;
   private powerTrailAccum = 0;
   private sledSparkAccum = 0;
@@ -561,12 +641,23 @@ export class GameEngine {
         : GAME_TUNING.vfx.desktopParticleCap
     );
 
+    this.trafficManager = new TrafficManager<ActiveObstacle>(
+      this.fairnessCounters,
+      this.runRng
+    );
+    this.fairnessDirector = new FairnessDirector(
+      this.fairnessCounters,
+      this.runRng
+    );
+
     this.scene.add(this.envGroup);
     this.scene.add(this.entityGroup);
     this.scene.add(this.coinRenderer.group);
     this.scene.add(this.playerChar.root);
     this.scene.add(this.chaser.root);
     this.scene.add(this.particles.mesh);
+    this.initDebugOverlay();
+    this.scene.add(this.debugOverlayGroup);
     this.initX2CoinPopupPool();
 
     this.buildEnvironment(this.currentEnvironment);
@@ -685,6 +776,14 @@ export class GameEngine {
 
   public updateCustomization(c: CharacterCustomization): void {
     this.playerChar.applyCustomization(c);
+    if (this.gameState === 'title') {
+      if (this.isCustomizeCamera) {
+        this.playerChar.root.rotation.y = this.getCustomizeTurntableYaw(
+          this.customizePreviewAngle
+        );
+      }
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   public updateSettings(s: GameSettings): void {
@@ -693,8 +792,34 @@ export class GameEngine {
     this.applyGraphicsQuality(s.graphicsQuality);
   }
 
+  private getCustomizeTurntableYaw(angle: CustomizePreviewAngle): number {
+    if (angle === 'front') return Math.PI;
+    if (angle === 'side') return Math.PI * 0.5;
+    return 0;
+  }
+
   public setCustomizeCamera(active: boolean): void {
     this.isCustomizeCamera = active;
+    if (active) {
+      const isPortrait = this.camera.aspect < 0.85;
+      this.customizePreviewAngle = 'front';
+      this.camPos.set(0, 1.38, isPortrait ? 2.86 : 2.66);
+      this.camLook.set(0, 0.74, 0);
+      this.playerChar.root.rotation.y = this.getCustomizeTurntableYaw('front');
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.camLook);
+      this.renderer.render(this.scene, this.camera);
+    } else {
+      this.playerChar.root.rotation.y = 0;
+    }
+  }
+
+  public setCustomizePreviewAngle(angle: CustomizePreviewAngle): void {
+    this.customizePreviewAngle = angle;
+    if (this.gameState === 'title' && this.isCustomizeCamera) {
+      this.playerChar.root.rotation.y = this.getCustomizeTurntableYaw(angle);
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   public updateSaveData(data: SaveData): void {
@@ -749,6 +874,7 @@ export class GameEngine {
   }
 
   private clearRunEntities(): void {
+    this.trafficManager.reset();
     for (const o of this.activeObstacles) {
       this.entityGroup.remove(o.mesh);
       this.obstaclePool.release(o.kind, o.mesh);
@@ -759,6 +885,7 @@ export class GameEngine {
     this.activeMorals = [];
     this.activePowerUpItems = [];
     this.activeQuadPoints = [];
+    this.plannedBotSteps = [];
     this.coinRenderer.clear();
     this.nearMissPopups = [];
     this.quadCombo = 0;
@@ -890,6 +1017,28 @@ export class GameEngine {
 
   private resetRunValues(forceTutorial = false): void {
     this.clearRunEntities();
+
+    // C2: Deterministic seeded PRNG per run, logged to console
+    this.runSeed =
+      this.customSeedOverride !== null
+        ? this.customSeedOverride >>> 0
+        : generateRunSeed();
+    this.runRng = createSeededRng(this.runSeed);
+    this.fairnessCounters.OVERLAP_RESOLVED = 0;
+    this.fairnessCounters.SPAWN_REJECTED = 0;
+    this.fairnessCounters.UNFAIR_PATTERN_REJECTED = 0;
+    this.fairnessCounters.CHUNK_RETRIES = 0;
+    this.trafficManager.setRng(this.runRng);
+    this.trafficManager.reset();
+    this.fairnessDirector.setRng(this.runRng);
+    this.fairnessDirector.reset();
+    this.gracePeriodRemainingS = FAIRNESS_CONFIG.grace.runStartGraceS;
+    this.autoplayElapsedS = 0;
+    this.autoplayNearMisses = 0;
+    if (typeof console !== 'undefined') {
+      console.info(`[ATHAR] Run Seed: ${this.runSeed}`);
+    }
+
     this.startingEnvironment = this.saveData.selectedEnvironment;
     if (this.currentEnvironment !== this.startingEnvironment) {
       this.buildEnvironment(this.startingEnvironment);
@@ -940,6 +1089,26 @@ export class GameEngine {
     this.secondChancePaused = false;
     this.lastCrashCause = null;
     this.joltedObstacle = null;
+
+    // Reset MOTION_CONFIG stunt state
+    this.lastJumpVariant = null;
+    this.jumpVariantStreak = 0;
+    this.activeJumpVariant = 'J1';
+    this.activeJumpWasSuper = false;
+    this.stuntBonusAwardedForJump = false;
+    this.jumpFovBoost = 0;
+    this.lastRollVariant = null;
+    this.rollVariantStreak = 0;
+    this.activeRollVariant = 'R1';
+    this.rollDurationS = MOTION_CONFIG.roll.totalDurationS;
+    this.rollElapsedS = 0;
+    this.rollCamDip = 0;
+    this.rollCamPullBack = 0;
+    this.timeSinceLaneChangeS = 10;
+    this.lastLaneChangeDir = 1;
+    this.pendingSpringJump = false;
+    this.pendingJumpToRollNoSquash = false;
+
     const searchParams =
       typeof window !== 'undefined'
         ? new URLSearchParams(window.location.search)
@@ -995,8 +1164,13 @@ export class GameEngine {
     this.coinPulseId = 0;
     this.noCollisionDistance = 0;
     this.currentSpeed = BASE_START_SPEED;
-    // Welcoming opening runway before the first gentle 0-250m formation arrives
-    this.spawnZCursor = this.tutorialActive ? -68 : -54;
+    // B5: Welcoming 3.0s grace runway before first obstacles arrive
+    const graceRunwayM = Math.ceil(
+      BASE_START_SPEED * FAIRNESS_CONFIG.grace.runStartGraceS + 6
+    );
+    this.spawnZCursor = this.tutorialActive
+      ? -Math.max(68, graceRunwayM)
+      : -Math.max(58, graceRunwayM);
     this.lastPatternId = null;
     this.patternsSinceMoral = 0;
     this.lastSuperpowerId = null;
@@ -1103,9 +1277,15 @@ export class GameEngine {
     if (!this.safeLandingZone) return;
     const zone = this.safeLandingZone;
 
+    const minClearS = Math.max(0, zone.startDistance - this.distance - 6);
+    const maxClearS = Math.max(0, zone.endDistance - this.distance + 6);
+    this.trafficManager.clearRange(minClearS, maxClearS, (v) => {
+      if (v.visualRef) this.releaseActiveObstacle(v.visualRef);
+    });
+
     for (let i = this.activeObstacles.length - 1; i >= 0; i--) {
       const obs = this.activeObstacles[i];
-      if (obs.z >= -4) continue;
+      if (obs.managedByTraffic || obs.z >= -4) continue;
       const spec = OBSTACLE_SPECS[obs.kind];
       const obsDist = this.distance + Math.abs(obs.z);
       if (
@@ -1341,6 +1521,108 @@ export class GameEngine {
     }
   }
 
+  private releaseActiveObstacle(obs: ActiveObstacle): void {
+    this.entityGroup.remove(obs.mesh);
+    this.obstaclePool.release(obs.kind, obs.mesh);
+    const idx = this.activeObstacles.indexOf(obs);
+    if (idx >= 0) {
+      this.activeObstacles.splice(idx, 1);
+    }
+  }
+
+  private getCameraFarOrFogEnd(): number {
+    const fogFar =
+      this.scene.fog instanceof THREE.Fog ? this.scene.fog.far : this.camera.far;
+    return Math.max(this.camera.far, fogFar);
+  }
+
+  private spawnCoinsForValidatedRow(row: ValidatorRow, isFlying: boolean): void {
+    if (isFlying) return;
+    const lanes: LaneIndex[] = [-1, 0, 1];
+    const rowZ = -row.s;
+    const hasHighJump = this.activePowerUps.has('high_jump');
+    let farthestZ = rowZ;
+
+    // 1. Rooftop + exit arc for bus_with_ramp
+    const rampLane = lanes.find((l) => row.obstacleKinds[l] === 'bus_with_ramp');
+    if (rampLane !== undefined) {
+      for (let i = 0; i < 6; i++) {
+        const cz = rowZ + 2.2 - i * 2.1;
+        const cy = i === 0 ? 1.85 : i === 1 ? 2.95 : 3.62;
+        this.spawnQuadPoint(rampLane, cy, cz);
+        if (cz < farthestZ) farthestZ = cz;
+      }
+      this.lastCoinDist = Math.max(
+        this.lastCoinDist,
+        this.distance + Math.abs(farthestZ)
+      );
+      return;
+    }
+
+    // 2. Parabolic jump arc over low jumpable obstacle or pit
+    const lowLane = lanes.find(
+      (l) => row.cells[l] === 'low' || row.cells[l] === 'pit'
+    );
+    if (lowLane !== undefined) {
+      const arc = hasHighJump
+        ? [
+            { dz: 4.5, y: 1.35 },
+            { dz: 2.3, y: 2.35 },
+            { dz: 0, y: 3.1 },
+            { dz: -2.3, y: 2.35 },
+            { dz: -4.5, y: 1.35 },
+          ]
+        : [
+            { dz: 4.6, y: 1.05 },
+            { dz: 2.3, y: 1.75 },
+            { dz: 0, y: 2.35 },
+            { dz: -2.3, y: 1.75 },
+            { dz: -4.6, y: 1.05 },
+          ];
+      for (const pt of arc) {
+        const cz = rowZ + pt.dz;
+        this.spawnQuadPoint(lowLane, pt.y, cz);
+        if (cz < farthestZ) farthestZ = cz;
+      }
+      this.lastCoinDist = Math.max(
+        this.lastCoinDist,
+        this.distance + Math.abs(farthestZ)
+      );
+      return;
+    }
+
+    // 3. Low slide trail under overhead barrier / tunnel
+    const overheadLane = lanes.find((l) => row.cells[l] === 'overhead');
+    if (overheadLane !== undefined) {
+      for (let i = 0; i < 5; i++) {
+        const cz = rowZ + 4.1 - i * 2.05;
+        this.spawnQuadPoint(overheadLane, 0.52, cz);
+        if (cz < farthestZ) farthestZ = cz;
+      }
+      this.lastCoinDist = Math.max(
+        this.lastCoinDist,
+        this.distance + Math.abs(farthestZ)
+      );
+      return;
+    }
+
+    // 4. Breather / safe-lane guiding coin stream
+    const coinLane =
+      lanes.find((l) => row.cells[l] === 'coin') ??
+      lanes.find((l) => row.cells[l] === 'empty') ??
+      0;
+    const count = row.isBreather ? 6 : 5;
+    for (let i = 0; i < count; i++) {
+      const cz = rowZ + 3.0 - i * GAME_TUNING.coins.spacingM;
+      this.spawnQuadPoint(coinLane, 1.05, cz);
+      if (cz < farthestZ) farthestZ = cz;
+    }
+    this.lastCoinDist = Math.max(
+      this.lastCoinDist,
+      this.distance + Math.abs(farthestZ)
+    );
+  }
+
   private spawnNextPattern(): void {
     const distAhead = this.distance + Math.abs(this.spawnZCursor);
 
@@ -1352,106 +1634,161 @@ export class GameEngine {
 
     const isFlying = this.activePowerUps.has('flight');
     const hasHighJump = this.activePowerUps.has('high_jump');
-    const pattern = selectObstaclePattern(
-      distAhead,
-      this.lastPatternId,
-      Math.random,
-      {
-        excludeSlideOnly: hasHighJump,
-        recentActions: this.recentPatternActions,
+    const startS = Math.max(24, -this.spawnZCursor);
+    const trafficAllowed =
+      FAIRNESS_CONFIG.traffic.movingVehiclesEnabled &&
+      !this.tutorialActive &&
+      this.gracePeriodRemainingS <= 0 &&
+      distAhead >= 115 &&
+      !isFlying;
+
+    // A6 + B1..B4: Generate a BFS-validated, guaranteed-solvable chunk aware of live TrafficManager vehicles
+    const chunk = this.fairnessDirector.generateValidatedChunk({
+      startS,
+      rowCount: 4,
+      playerSpeed: this.currentSpeed,
+      distanceM: this.distance,
+      startState: {
+        lane: this.targetLane,
+        lastAction: 'none',
+        lockoutUntilS: 0,
+        lastLaneChangeT: -10,
+        lastLaneChangeDir: 0,
+      },
+      dynamicVehicles: this.trafficManager.getVehicles(),
+      trafficEnabled: trafficAllowed,
+    });
+
+    const lanes: LaneIndex[] = [-1, 0, 1];
+
+    // 1. Spawn static obstacles from validated rows (NEVER moving vehicles here — A1!)
+    for (const row of chunk.rows) {
+      const rowZ = -row.s;
+      for (const lane of lanes) {
+        const kind = row.obstacleKinds[lane];
+        if (!kind) continue;
+        // Skip slide-only overhead during active high_jump shoes if desired
+        if (
+          hasHighJump &&
+          (kind === 'overhead_barrier' || kind === 'low_tunnel')
+        ) {
+          continue;
+        }
+        const mesh = this.obstaclePool.acquire(kind);
+        const x = laneToX(lane);
+        mesh.position.set(x, 0, rowZ);
+        this.entityGroup.add(mesh);
+        this.activeObstacles.push({
+          id: this.nextEntityId++,
+          kind,
+          lane,
+          x,
+          z: rowZ,
+          mesh,
+          passed: false,
+          hit: false,
+          sideGrazed: false,
+          warned: false,
+          managedByTraffic: false,
+        });
       }
-    );
-    this.lastPatternId = pattern.id;
-    this.recentPatternActions.push(pattern.primaryAction);
-    if (this.recentPatternActions.length > 4) {
-      this.recentPatternActions.shift();
+
+      this.spawnCoinsForValidatedRow(row, isFlying);
     }
 
-    // P1 Obstacle Fairness Guard:
-    // Never spawn two rows closer than speed * 1.6s where combined non-jumpable vehicles block all 3 lanes.
-    if (pattern.obstacles.length > 0 && this.lastSpawnedRowObstacles.length > 0) {
-      const leadZOff = Math.max(...pattern.obstacles.map((o) => o.zOffset));
-      const leadingRow = pattern.obstacles.filter(
-        (o) => Math.abs(o.zOffset - leadZOff) <= 5.5
-      );
-      const leadWorldZ = this.spawnZCursor + leadZOff;
-      const zSeparation = this.lastSpawnedRowZ - leadWorldZ;
-      if (
-        !areConsecutiveRowsFair(
-          this.lastSpawnedRowObstacles,
-          leadingRow,
-          zSeparation,
-          this.currentSpeed
-        )
-      ) {
-        const neededDist = computeMinReactionDistance(this.currentSpeed);
-        const pushBack = Math.max(0, neededDist - zSeparation + 1.5);
-        this.spawnZCursor -= pushBack;
-      }
-    }
-
-    const baseZ = this.spawnZCursor;
-
-    // 1. Acquire pooled 3D obstacle meshes
-    for (const obs of pattern.obstacles) {
-      const mesh = this.obstaclePool.acquire(obs.kind);
-      const x = laneToX(obs.lane);
-      const z = baseZ + obs.zOffset;
-      mesh.position.set(x, 0, z);
-      this.entityGroup.add(mesh);
-      this.activeObstacles.push({
-        id: this.nextEntityId++,
-        kind: obs.kind,
-        lane: obs.lane,
-        x,
-        z,
-        mesh,
-        passed: false,
-        hit: false,
-        sideGrazed: false,
-        warned: false,
+    // Record validated path waypoints for the Autoplay Bot (C4)
+    for (const step of chunk.path) {
+      this.plannedBotSteps.push({
+        worldDist: this.distance + step.s,
+        lane: step.lane,
+        action: step.action,
       });
     }
-
-    if (pattern.obstacles.length > 0) {
-      const trailZOff = Math.min(...pattern.obstacles.map((o) => o.zOffset));
-      this.lastSpawnedRowZ = baseZ + trailZOff;
-      this.lastSpawnedRowObstacles = pattern.obstacles
-        .filter((o) => Math.abs(o.zOffset - trailZOff) <= 5.5)
-        .map((o) => ({ lane: o.lane, kind: o.kind }));
+    if (this.plannedBotSteps.length > 48) {
+      this.plannedBotSteps.splice(0, this.plannedBotSteps.length - 48);
     }
 
-    // 2. Spawn continuous rhythmic 5-8 coin streams on ground when NOT flying
-    if (!isFlying) {
-      this.spawnPatternQuadPoints(pattern, baseZ);
-      // While «قفزات التواضع» (high_jump) is active, also spawn elevated aerial coin arcs so jumping is richly rewarded!
-      if (
-        hasHighJump &&
-        distAhead - this.lastElevatedCoinDist >=
-          GAME_TUNING.jumpShoes.elevatedCoinLineSpacingM
-      ) {
-        this.lastElevatedCoinDist = distAhead;
-        const arcLane: LaneIndex = ([-1, 0, 1] as LaneIndex[])[
-          Math.floor(Math.random() * 3)
+    // Elevated aerial coin arcs during «قفزات التواضع» (high_jump)
+    if (
+      !isFlying &&
+      hasHighJump &&
+      distAhead - this.lastElevatedCoinDist >=
+        GAME_TUNING.jumpShoes.elevatedCoinLineSpacingM
+    ) {
+      this.lastElevatedCoinDist = distAhead;
+      const arcLane: LaneIndex = lanes[Math.floor(this.runRng() * 3)];
+      const peakY = GAME_TUNING.jumpShoes.elevatedCoinArcHeight;
+      const count = 6;
+      for (let k = 0; k < count; k++) {
+        const frac = k / (count - 1);
+        const yArc = 1.55 + Math.sin(frac * Math.PI) * (peakY - 1.55);
+        this.spawnQuadPoint(arcLane, yArc, -startS - 3 - k * 2.5);
+      }
+    }
+
+    // A1 + A4 + A6: Spawn moving vehicles EXCLUSIVELY via TrafficManager on designated 'traffic' lanes
+    // strictly beyond camera far / fog end + 20 units, checking clearance vs all vehicles & static spans!
+    if (trafficAllowed) {
+      const trafficLane = lanes.find((l) => chunk.laneModes[l] === 'traffic');
+      if (trafficLane !== undefined && this.runRng() < 0.68) {
+        const movingKinds: MovingVehicleKind[] = [
+          'moving_vehicle',
+          'moving_bus',
+          'moving_truck',
         ];
-        const peakY = GAME_TUNING.jumpShoes.elevatedCoinArcHeight;
-        const count = 6;
-        for (let k = 0; k < count; k++) {
-          const frac = k / (count - 1);
-          const yArc = 1.55 + Math.sin(frac * Math.PI) * (peakY - 1.55);
-          this.spawnQuadPoint(arcLane, yArc, baseZ - 3 - k * 2.5);
+        const kind = movingKinds[Math.floor(this.runRng() * movingKinds.length)];
+        const staticSpans: StaticLaneSpan[] = this.activeObstacles
+          .filter((o) => !o.managedByTraffic && o.lane === trafficLane && o.z < 0)
+          .map((o) => ({
+            lane: trafficLane,
+            s: -o.z,
+            length: OBSTACLE_SPECS[o.kind].length,
+          }));
+
+        const spawnRes = this.trafficManager.trySpawnVehicle({
+          lane: trafficLane,
+          kind,
+          cameraFarOrFogEnd: this.getCameraFarOrFogEnd(),
+          extraFarOffset: this.runRng() * 12,
+          staticSpansInLane: staticSpans,
+        });
+
+        if (spawnRes.spawned && spawnRes.vehicle) {
+          const v = spawnRes.vehicle;
+          const mesh = this.obstaclePool.acquire(v.kind);
+          const x = laneToX(v.lane);
+          const z = -v.s;
+          mesh.position.set(x, 0, z);
+          this.entityGroup.add(mesh);
+          const activeObs: ActiveObstacle = {
+            id: this.nextEntityId++,
+            kind: v.kind,
+            lane: v.lane,
+            x,
+            z,
+            mesh,
+            passed: false,
+            hit: false,
+            sideGrazed: false,
+            warned: false,
+            managedByTraffic: true,
+            trafficVehicleId: v.id,
+          };
+          v.visualRef = activeObs;
+          this.activeObstacles.push(activeObs);
         }
       }
     }
 
-    // Advance cursor past pattern length
-    this.spawnZCursor -= pattern.length;
+    // Advance cursor past validated chunk
+    const reactionDist = this.currentSpeed * computeReactionTime(this.currentSpeed);
+    this.spawnZCursor = -(chunk.endS + reactionDist);
     this.patternsSinceMoral++;
 
     // 3. Rebalanced superpower spawns: NEVER before 17s elapsed, NEVER overlapping active power-ups,
     // and >= 12s cooldown after previous power-up expiry (~25-30% max uptime)
     const interPatternGap = computeInterPatternGap(distAhead, this.currentSpeed);
-    const moralZ = this.spawnZCursor - 14;
+    const moralZ = this.spawnZCursor - 6;
     const moralDistAhead = this.distance + Math.abs(moralZ);
     const hasPendingPowerUpOnTrack = this.activeMorals.some(
       (m) => !m.collected && Boolean(m.value.powerUp) && m.z < 2
@@ -1470,7 +1807,7 @@ export class GameEngine {
 
     if (allowSuperpower) {
       this.patternsSinceMoral = 0;
-      const morals = generateMoralDecisionSet(moralDistAhead, Math.random, {
+      const morals = generateMoralDecisionSet(moralDistAhead, this.runRng, {
         allowSuperpower: true,
         lastSuperpowerId: this.lastSuperpowerId,
       });
@@ -1509,7 +1846,7 @@ export class GameEngine {
         if (spawnedSuperId) {
           this.lastSuperpowerId = spawnedSuperId;
           this.nextPowerUpDistance =
-            moralDistAhead + computeNextPowerUpSpacing(moralDistAhead);
+            moralDistAhead + computeNextPowerUpSpacing(moralDistAhead, this.runRng);
         }
 
         // Leave clear space AFTER superpower emblems before the next obstacle
@@ -1518,18 +1855,13 @@ export class GameEngine {
       }
     }
 
-    // Guarantee continuous coin rhythm: if gap since last coin stream approaches maxCoinGap,
-    // place a clean 5-7 coin bridge line in a safe lane during the breather gap
-    const cursorDistAfterGap = this.distance + Math.abs(this.spawnZCursor - interPatternGap);
+    // Guarantee continuous coin rhythm
+    const cursorDistAfterGap = this.distance + Math.abs(this.spawnZCursor);
     const maxCoinGapM = computeMaxCoinGapMeters(this.currentSpeed);
     if (!isFlying && cursorDistAfterGap - this.lastCoinDist >= maxCoinGapM * 0.72) {
-      const bridgeLane: LaneIndex = ([-1, 0, 1] as LaneIndex[])[
-        Math.floor(Math.random() * 3)
-      ];
-      this.spawnBridgeCoinLine(this.spawnZCursor - 2.5, bridgeLane);
+      const bridgeLane: LaneIndex = lanes[Math.floor(this.runRng() * 3)];
+      this.spawnBridgeCoinLine(this.spawnZCursor + 6, bridgeLane);
     }
-
-    this.spawnZCursor -= interPatternGap;
   }
 
   /**
@@ -1618,6 +1950,7 @@ export class GameEngine {
       this.audio.markUserGesture();
     }
     this.isCustomizeCamera = false;
+    this.playerChar.root.rotation.y = 0;
     this.resetRunValues(forceTutorial);
 
     if (document.activeElement instanceof HTMLElement) {
@@ -1869,15 +2202,27 @@ export class GameEngine {
     this.lastCrashCause = null;
     this.audio.setMusicDucked(false);
 
-    // Clear all obstacles within safe recovery corridor (-46m .. +12m)
+    // B5: Clear all moving vehicles within 40m via TrafficManager AND keep >=25m empty ahead
+    this.trafficManager.clearAheadOnRevive(
+      FAIRNESS_CONFIG.grace.reviveClearVehiclesAheadM,
+      (v) => {
+        if (v.visualRef) this.releaseActiveObstacle(v.visualRef);
+      }
+    );
+    const clearCorridorM = Math.max(
+      46,
+      FAIRNESS_CONFIG.grace.reviveEmptyTrackAheadM + 10
+    );
     for (let i = this.activeObstacles.length - 1; i >= 0; i--) {
       const obs = this.activeObstacles[i];
-      if (obs.z > -46 && obs.z < 12) {
+      if (!obs.managedByTraffic && obs.z > -clearCorridorM && obs.z < 12) {
         this.entityGroup.remove(obs.mesh);
         this.obstaclePool.release(obs.kind, obs.mesh);
         this.activeObstacles.splice(i, 1);
       }
     }
+    this.spawnZCursor = Math.min(this.spawnZCursor, -clearCorridorM);
+    this.gracePeriodRemainingS = FAIRNESS_CONFIG.grace.reviveGraceS;
 
     this.playerZ = 0;
     this.playerY = 0;
@@ -1885,6 +2230,7 @@ export class GameEngine {
     this.currentFloorY = 0;
     this.isSliding = false;
     this.slideTimer = 0;
+    this.rollElapsedS = 0;
     this.queuedSlide = false;
     this.jumpsUsed = 0;
     this.stumbleTimer = 0;
@@ -1896,7 +2242,10 @@ export class GameEngine {
     this.sideHitStage = 0;
     this.shadowConsumedCrash = false;
     this.playerChar.clearTransientEffects();
-    this.invulnTimer = PLAYER_PHYSICS.recoveryInvulnDuration; // 2.0s visible protection
+    this.invulnTimer = Math.max(
+      PLAYER_PHYSICS.recoveryInvulnDuration,
+      FAIRNESS_CONFIG.grace.reviveGraceS
+    );
     this.playerAction = 'recovering';
     this.playerChar.root.position.set(this.playerX, 0, 0);
 
@@ -1921,6 +2270,8 @@ export class GameEngine {
 
     this.previousLane = this.targetLane;
     this.targetLane = next;
+    this.timeSinceLaneChangeS = 0;
+    this.lastLaneChangeDir = dir;
     this.audio.playLaneSwitch();
     this.playerChar.triggerLaneCutVfx(dir);
     this.emitVfx(
@@ -1943,7 +2294,7 @@ export class GameEngine {
     const distToTarget = Math.abs(laneToX(this.targetLane) - this.playerX);
     if (distToTarget > 0.85) {
       this.laneBufferDir = -1;
-      this.laneBufferTimer = PLAYER_PHYSICS.inputBufferTime;
+      this.laneBufferTimer = MOTION_CONFIG.general.inputBufferS;
       return;
     }
     this.laneBufferDir = 0;
@@ -1956,7 +2307,7 @@ export class GameEngine {
     const distToTarget = Math.abs(laneToX(this.targetLane) - this.playerX);
     if (distToTarget > 0.85) {
       this.laneBufferDir = 1;
-      this.laneBufferTimer = PLAYER_PHYSICS.inputBufferTime;
+      this.laneBufferTimer = MOTION_CONFIG.general.inputBufferS;
       return;
     }
     this.laneBufferDir = 0;
@@ -1967,22 +2318,320 @@ export class GameEngine {
   public inputJump(): void {
     if (this.gameState !== 'playing' && this.gameState !== 'recovering') return;
     if (this.activePowerUps.has('flight')) return;
-    // Instant slide-cancel into jump with zero delay
+    // B4: Roll -> Jump chaining within last 30% of roll triggers +10% Spring Jump (J1 or J3)!
     if (this.isSliding) {
+      if (isSpringJumpCancelWindow(this.rollElapsedS, this.rollDurationS)) {
+        this.pendingSpringJump = true;
+      }
       this.isSliding = false;
       this.slideTimer = 0;
+      this.rollElapsedS = 0;
       this.slideVfxAccum = 0;
       this.queuedSlide = false;
       this.slideBufferTimer = 0;
     }
-    this.jumpBufferTimer = PLAYER_PHYSICS.inputBufferTime;
+    this.jumpBufferTimer = MOTION_CONFIG.general.inputBufferS;
+  }
+
+  private getUpcomingOverheadBarrierTravelS(): number {
+    const safeSpeed = Math.max(8, this.currentSpeed);
+    let maxTravelS = 0;
+    for (const obs of this.activeObstacles) {
+      if (obs.hit || obs.lane !== this.targetLane) continue;
+      if (obs.kind !== 'overhead_barrier' && obs.kind !== 'low_tunnel') continue;
+      if (obs.z > -18 && obs.z < 3.5) {
+        const len = OBSTACLE_SPECS[obs.kind].length;
+        const travelS = len / safeSpeed;
+        // Treat low_tunnel (long overhead passage) as triggering R4 Low Slide
+        const effectiveTravel =
+          obs.kind === 'low_tunnel'
+            ? Math.max(travelS, MOTION_CONFIG.roll.r4OverheadBarrierMinTravelS + 0.15)
+            : travelS;
+        if (effectiveTravel > maxTravelS) maxTravelS = effectiveTravel;
+      }
+    }
+    return maxTravelS;
+  }
+
+  private startRoll(
+    variant: RollVariant,
+    durationS: number,
+    isDiveRoll = false
+  ): void {
+    const hasHoverboard = this.activePowerUps.has('hoverboard');
+    this.isSliding = true;
+    this.activeRollVariant = variant;
+    this.rollDurationS = durationS;
+    this.slideTimer = durationS;
+    this.rollElapsedS = 0;
+    this.queuedSlide = false;
+    this.slideBufferTimer = 0;
+
+    // B1: Camera dip (-5% H, or -7% H for R3 dive) + pullback so >=85% model stays in frame
+    const H = MOTION_CONFIG.general.characterHeightM;
+    const dipRatio =
+      variant === 'R3' || isDiveRoll
+        ? MOTION_CONFIG.roll.diveCameraDipRatioH
+        : MOTION_CONFIG.roll.cameraDipRatioH;
+    this.rollCamDip = Math.max(this.rollCamDip, dipRatio * H);
+    this.rollCamPullBack = MOTION_CONFIG.roll.cameraPullBackM;
+
+    this.playerChar.triggerSlideSquash(
+      isDiveRoll || variant === 'R3',
+      durationS,
+      variant,
+      this.lastLaneChangeDir
+    );
+    if (hasHoverboard || variant === 'R4') {
+      this.audio.playSlide();
+    } else {
+      this.audio.playRoll(isDiveRoll || variant === 'R3');
+    }
+    const rollDustColor =
+      variant === 'R3' ? 0xfde68a : variant === 'R2' ? 0xbae6fd : 0xd6d1c4;
+    this.emitDustRing(
+      this.playerX,
+      this.playerY + 0.09,
+      0.24,
+      variant === 'R3' ? 1.45 : 0.98,
+      variant === 'R3' ? 14 : 10,
+      rollDustColor
+    );
+    this.emitVfx(
+      this.playerX,
+      this.playerY + 0.24,
+      0.18,
+      variant === 'R3' ? 0xfbbf24 : variant === 'R2' ? 0x38bdf8 : 0xf8fafc,
+      variant === 'R3' ? 8 : 5,
+      2.6,
+      1.6,
+      0.46
+    );
+    this.advanceTutorial('slide');
+  }
+
+  private executeStuntJump(
+    forcedVariant?: JumpVariant,
+    overrideSuper = false
+  ): void {
+    const hasHighJump = overrideSuper || this.activePowerUps.has('high_jump');
+    const isSpring = !forcedVariant && this.pendingSpringJump;
+    this.pendingSpringJump = false;
+
+    const baseVy = hasHighJump
+      ? PLAYER_PHYSICS.highJumpVelocity
+      : PLAYER_PHYSICS.jumpVelocity;
+    const springMult = isSpring
+      ? Math.sqrt(1 + MOTION_CONFIG.chaining.springJumpHeightBoostRatio)
+      : 1;
+    const vy = baseVy * springMult;
+
+    this.playerVy = vy;
+    this.jumpsUsed = 1;
+    this.coyoteTimer = 0;
+    this.jumpBufferTimer = 0;
+    this.apexHangRemaining = MOTION_CONFIG.jump.apexHangS;
+    this.isSliding = false;
+    this.slideTimer = 0;
+    this.rollElapsedS = 0;
+    this.slideBufferTimer = 0;
+    this.queuedSlide = false;
+    this.pendingJumpToRollNoSquash = false;
+
+    const gravUp = hasHighJump
+      ? PLAYER_PHYSICS.highJumpGravity
+      : PLAYER_PHYSICS.gravity;
+    const gravDown = hasHighJump
+      ? PLAYER_PHYSICS.highJumpGravityDown
+      : PLAYER_PHYSICS.gravityDown;
+    const predictedAirtime = predictJumpAirtime(
+      vy,
+      gravUp,
+      gravDown,
+      MOTION_CONFIG.jump.apexHangS
+    );
+
+    const clearingLowObstacle = this.activeObstacles.some(
+      (o) =>
+        !o.hit &&
+        o.lane === this.targetLane &&
+        o.z < 1.0 &&
+        o.z > -GAME_TUNING.flips.obstacleClearLookaheadM &&
+        (o.kind === 'low_barrier' ||
+          o.kind === 'construction_barrier' ||
+          o.kind === 'wooden_crates' ||
+          o.kind === 'stone_block' ||
+          o.kind === 'road_gap')
+    );
+
+    let chosenVariant: JumpVariant;
+    if (forcedVariant) {
+      chosenVariant = forcedVariant;
+      this.lastJumpVariant = forcedVariant;
+      this.jumpVariantStreak = 1;
+    } else {
+      const context: JumpVariantContext = isSpring
+        ? 'spring'
+        : hasHighJump
+        ? 'super'
+        : clearingLowObstacle
+        ? 'low_obstacle'
+        : 'normal';
+      const pick = selectJumpVariant({
+        context,
+        predictedAirtimeS: predictedAirtime,
+        lastVariant: this.lastJumpVariant,
+        consecutiveCount: this.jumpVariantStreak,
+        rng: this.runRng,
+      });
+      chosenVariant = pick.variant;
+      this.lastJumpVariant = pick.variant;
+      this.jumpVariantStreak = pick.nextConsecutiveCount;
+    }
+
+    this.activeJumpVariant = chosenVariant;
+    this.activeJumpWasSuper = hasHighJump;
+    this.stuntBonusAwardedForJump = false;
+    this.jumpFovBoost = MOTION_CONFIG.jump.takeoffFovBoostDeg;
+
+    const isFlipVariant = isStyleBonusJumpVariant(chosenVariant);
+    const flipDir: 1 | -1 =
+      chosenVariant === 'J5' || chosenVariant === 'J9' ? -1 : 1;
+    const flipDur =
+      chosenVariant === 'J5'
+        ? MOTION_CONFIG.jump.backflipDurationS
+        : Math.max(0.42, predictedAirtime * MOTION_CONFIG.jump.flipFinishFraction);
+
+    this.lastJumpWasFlip = isFlipVariant;
+    this.playerChar.triggerJumpSquash(
+      isFlipVariant,
+      hasHighJump,
+      flipDir,
+      flipDur,
+      chosenVariant,
+      predictedAirtime,
+      isSpring
+    );
+
+    if (isSpring) {
+      this.audio.playSpringPop(true);
+      this.emitDustRing(this.playerX, this.playerY + 0.08, 0.06, 1.15, 11, 0x6ee7b7);
+      this.emitVfx(this.playerX, this.playerY + 0.2, 0.1, 0xffd466, 12, 3.2, 3.2, 0.8);
+    } else if (isFlipVariant) {
+      this.audio.playFlipWhoosh(flipDir < 0);
+      this.emitDustRing(this.playerX, this.playerY + 0.08, 0.06, 1.05, 10, 0xbae6fd);
+      this.emitVfx(this.playerX, this.playerY + 0.22, 0.08, 0x7dd3fc, 9, 2.8, 3.0, 0.68);
+      this.emitVfx(this.playerX, this.playerY + 0.18, 0.08, 0xfef08a, 5, 2.3, 2.5, 0.56);
+    } else {
+      // Crisp energetic takeoff dust ring + rising golden/sky air sparks on every normal & super jump
+      this.emitDustRing(
+        this.playerX,
+        this.playerY + 0.07,
+        0.08,
+        hasHighJump ? 1.25 : 0.92,
+        hasHighJump ? 12 : 8,
+        hasHighJump ? 0xd8b4fe : 0xe7e2d4
+      );
+      this.emitVfx(
+        this.playerX,
+        this.playerY + 0.2,
+        0.08,
+        hasHighJump ? 0xc084fc : 0xfef08a,
+        hasHighJump ? 10 : 6,
+        hasHighJump ? 3.1 : 2.3,
+        hasHighJump ? 3.4 : 2.4,
+        hasHighJump ? 0.72 : 0.52
+      );
+    }
+    this.jumpTrailAccum = 0;
+
+    if (hasHighJump) {
+      // «قفزات التواضع» Super-Jump Lane Coin Sweep
+      const sweepSpanZ = Math.min(
+        GAME_TUNING.jumpShoes.sweepMaxRangeM,
+        predictedAirtime * this.currentSpeed +
+          GAME_TUNING.jumpShoes.sweepAheadMarginM
+      );
+      const laneCoins = selectLaneSweepCoins(
+        this.activeQuadPoints,
+        this.targetLane,
+        -sweepSpanZ,
+        1.8
+      );
+      for (let ci = 0; ci < laneCoins.length; ci++) {
+        const qp = laneCoins[ci];
+        qp.collected = true;
+        qp.showShadow = false;
+        this.coinSweepQueue.push({
+          qp,
+          delay: ci * GAME_TUNING.jumpShoes.sweepStaggerDelayS,
+          elapsed: 0,
+          startX: qp.x,
+          startY: qp.y,
+          startZ: qp.z,
+          launched: false,
+          comboIndex: Math.min(12, ci),
+        });
+      }
+      this.audio.playHighJump();
+      this.emitVfx(this.playerX, this.playerY + 0.18, 0.1, 0xa855f7, 12, 3.2, 3.2, 0.85);
+    } else {
+      this.audio.playJump();
+      this.emitVfx(
+        this.playerX,
+        this.playerY + 0.12,
+        0.1,
+        isFlipVariant ? 0xffd466 : 0xd8d3c8,
+        isFlipVariant ? 8 : 6,
+        2.4,
+        2.0,
+        0.7
+      );
+    }
+    this.advanceTutorial('jump');
+  }
+
+  private awardStuntStyleBonus(variant: JumpVariant): void {
+    if (
+      this.stuntBonusAwardedForJump ||
+      !MOTION_CONFIG.jump.styleBonusEnabled ||
+      !isStyleBonusJumpVariant(variant)
+    ) {
+      return;
+    }
+    this.stuntBonusAwardedForJump = true;
+    const bonus = MOTION_CONFIG.jump.styleBonusValues;
+    this.moralState.valuesScore += bonus;
+    this.coinPulseId += 1;
+    this.audio.playStuntSparkle();
+    this.styleFlipToast = {
+      id: this.feedbackCounter++,
+      isBackflip: variant === 'J5' || variant === 'J9',
+      timestamp: performance.now(),
+      labelAr: MOTION_CONFIG.jump.styleBonusLabelAr,
+      bonusValues: bonus,
+      variant,
+    };
   }
 
   public inputSlide(): void {
     if (this.gameState !== 'playing' && this.gameState !== 'recovering') return;
     if (this.activePowerUps.has('flight')) return;
 
-    // Jump-Cancel / Fast-Drop when airborne (fastDropForce = -48 + queuedSlide = true)
+    const heightAboveFloor = this.playerY - this.currentFloorY;
+    const gravDown = this.activePowerUps.has('high_jump')
+      ? PLAYER_PHYSICS.highJumpGravityDown
+      : PLAYER_PHYSICS.gravityDown;
+
+    // B4: Jump -> Roll within last 0.15 s of descent cancels landing squash straight into R3 Dive Roll
+    if (
+      heightAboveFloor > 0.08 &&
+      isJumpToRollWindow(this.playerVy, heightAboveFloor, gravDown)
+    ) {
+      this.pendingJumpToRollNoSquash = true;
+    }
+
+    // R3 Dive Roll fast-drop when airborne (2.5x fast-fall gravity + instant R3 on impact)
     const drop = applyAirborneFastDrop({
       playerY: this.playerY,
       floorY: this.currentFloorY,
@@ -1991,7 +2640,7 @@ export class GameEngine {
     if (drop.fastDropped) {
       this.playerVy = drop.vy;
       this.queuedSlide = drop.queuedSlide;
-      this.slideBufferTimer = 0.45;
+      this.slideBufferTimer = 0.52;
       this.jumpBufferTimer = 0;
       this.emitVfx(
         this.playerX,
@@ -2006,30 +2655,262 @@ export class GameEngine {
       return;
     }
 
-    // Immediate crisp 0.62s slide when grounded
-    if (this.playerY <= this.currentFloorY + 0.08) {
-      this.isSliding = true;
-      this.slideTimer = PLAYER_PHYSICS.slideDuration;
-      this.queuedSlide = false;
-      this.slideBufferTimer = 0;
-      this.playerChar.triggerSlideSquash();
-      this.audio.playSlide();
-      this.emitVfx(
-        this.playerX,
-        this.playerY + 0.12,
-        0.3,
-        0xc7c2b6,
-        6,
-        2.2,
-        1.2,
-        0.64
-      );
-      this.advanceTutorial('slide');
+    // Immediate contextual Roll/Slide when grounded (R1..R5)
+    if (heightAboveFloor <= 0.08) {
+      const overheadTravelS = this.getUpcomingOverheadBarrierTravelS();
+      const pick = selectRollVariant({
+        isAirborne: false,
+        timeSinceLaneChangeS: this.timeSinceLaneChangeS,
+        overheadBarrierTravelS: overheadTravelS,
+        bufferedAtLanding: false,
+        lastVariant: this.lastRollVariant,
+        consecutiveCount: this.rollVariantStreak,
+        rng: this.runRng,
+      });
+      this.lastRollVariant = pick.variant;
+      this.rollVariantStreak = pick.nextConsecutiveCount;
+      this.startRoll(pick.variant, pick.durationS, false);
       return;
     }
 
-    this.slideBufferTimer = PLAYER_PHYSICS.inputBufferTime;
+    this.slideBufferTimer = MOTION_CONFIG.general.inputBufferS;
     this.queuedSlide = true;
+  }
+
+  // ============================================================================
+  // HIDDEN QA DEBUG & SELF-TEST API (Long-Press Pause 1.5s)
+  // ============================================================================
+
+  public forceJumpVariant(variant: JumpVariant): void {
+    if (this.gameState !== 'playing' && this.gameState !== 'recovering') return;
+    if (this.activePowerUps.has('flight')) return;
+    const needsSuperBoost = variant === 'J9' || variant === 'J7';
+    if (this.playerY > this.currentFloorY + 0.25) {
+      this.playerY = this.currentFloorY;
+    }
+    this.executeStuntJump(variant, needsSuperBoost);
+    this.emitHud();
+  }
+
+  public forceRollVariant(variant: RollVariant): void {
+    if (this.gameState !== 'playing' && this.gameState !== 'recovering') return;
+    if (this.activePowerUps.has('flight')) return;
+    const cfg = MOTION_CONFIG.roll;
+    if (variant === 'R3') {
+      // Lift slightly so the airborne dive into R3 Dive Roll is immediately visible
+      if (this.playerY <= this.currentFloorY + 0.4) {
+        this.playerY = this.currentFloorY + 1.15;
+        this.playerVy = -14;
+      }
+      this.queuedSlide = true;
+      this.pendingJumpToRollNoSquash = true;
+      this.slideBufferTimer = 0.55;
+      this.emitHud();
+      return;
+    }
+    this.playerY = this.currentFloorY;
+    this.playerVy = 0;
+    const dur =
+      variant === 'R4'
+        ? cfg.r4DurationS
+        : variant === 'R5'
+        ? cfg.r5DurationS
+        : cfg.totalDurationS;
+    this.lastRollVariant = variant;
+    this.rollVariantStreak = 1;
+    this.startRoll(variant, dur, false);
+    this.emitHud();
+  }
+
+  public setSeedAndRestart(seed: number): void {
+    const cleanSeed = Number.isFinite(seed) && seed > 0 ? seed >>> 0 : generateRunSeed();
+    this.customSeedOverride = cleanSeed;
+    this.startRun(true, false);
+  }
+
+  public setDebugOverlayEnabled(enabled: boolean): void {
+    this.debugOverlayEnabled = enabled;
+    this.debugOverlayGroup.visible = enabled;
+    if (enabled) {
+      this.updateDebugOverlay();
+    }
+    this.emitHud();
+  }
+
+  public runFairnessSelfTestNow(): FairnessSelfTestResult {
+    return runFairnessSelfTest(FAIRNESS_CONFIG.qa.selfTestRows, this.runSeed, true);
+  }
+
+  public setAutoplayBot(
+    enabled: boolean,
+    speedMult: number = FAIRNESS_CONFIG.qa.autoplayDefaultSpeedMult
+  ): void {
+    this.autoplayBotEnabled = enabled;
+    this.autoplaySpeedMult = Math.max(1, Math.min(6, Math.round(speedMult)));
+    if (enabled) {
+      this.autoplayElapsedS = 0;
+      this.autoplayNearMisses = 0;
+    }
+    this.emitHud();
+  }
+
+  private initDebugOverlay(): void {
+    this.debugOverlayGroup.visible = false;
+    this.debugOverlayGroup.name = 'fairnessDebugOverlay';
+
+    // 3-lane reference rails extending ahead to -150m
+    const railMat = new THREE.LineBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.7,
+    });
+    const lanes: LaneIndex[] = [-1, 0, 1];
+    for (const lane of lanes) {
+      const x = laneToX(lane);
+      const pts = [new THREE.Vector3(x, 0.08, 12), new THREE.Vector3(x, 0.08, -150)];
+      const geom = new THREE.BufferGeometry().setFromPoints(pts);
+      this.debugOverlayGroup.add(new THREE.Line(geom, railMat));
+    }
+
+    // Pool of 16 reusable wireframe boxes for moving vehicles & static hazards
+    const unitBoxEdges = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1));
+    const boxMat = new THREE.LineBasicMaterial({ color: 0xfacc15 });
+    for (let i = 0; i < 16; i++) {
+      const seg = new THREE.LineSegments(unitBoxEdges, boxMat);
+      seg.visible = false;
+      this.debugOverlayGroup.add(seg);
+      this.debugVehicleBoxes.push(seg);
+    }
+
+    // Pool of 12 inter-vehicle headway gap bars (green >= minGap, red < minGap)
+    for (let i = 0; i < 12; i++) {
+      const geom = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, 0.25, 0),
+        new THREE.Vector3(0, 0.25, -1),
+      ]);
+      const mat = new THREE.LineBasicMaterial({ color: 0x22c55e });
+      const line = new THREE.Line(geom, mat);
+      line.visible = false;
+      this.debugOverlayGroup.add(line);
+      this.debugGapLines.push(line);
+    }
+  }
+
+  private updateDebugOverlay(): void {
+    if (!this.debugOverlayEnabled) return;
+    const vehicles = this.trafficManager.getVehicles();
+    let boxIdx = 0;
+
+    for (const v of vehicles) {
+      if (boxIdx >= this.debugVehicleBoxes.length) break;
+      const box = this.debugVehicleBoxes[boxIdx++];
+      const spec = OBSTACLE_SPECS[v.kind];
+      box.visible = true;
+      box.scale.set(v.width, spec.height, v.length);
+      box.position.set(laneToX(v.lane), spec.height * 0.5, -v.s);
+    }
+    for (let i = boxIdx; i < this.debugVehicleBoxes.length; i++) {
+      this.debugVehicleBoxes[i].visible = false;
+    }
+
+    // Draw headway gap lines between consecutive vehicles per lane
+    let lineIdx = 0;
+    const lanes: LaneIndex[] = [-1, 0, 1];
+    for (const lane of lanes) {
+      const laneVehs = vehicles
+        .filter((v) => v.lane === lane)
+        .sort((a, b) => a.s - b.s);
+      for (let i = 0; i < laneVehs.length - 1; i++) {
+        if (lineIdx >= this.debugGapLines.length) break;
+        const leader = laneVehs[i];
+        const follower = laneVehs[i + 1];
+        const gap =
+          follower.s - follower.length * 0.5 - (leader.s + leader.length * 0.5);
+        const line = this.debugGapLines[lineIdx++];
+        line.visible = true;
+        const pos = line.geometry.attributes.position as THREE.BufferAttribute;
+        const x = laneToX(lane);
+        pos.setXYZ(0, x, 0.35, -(leader.s + leader.length * 0.5));
+        pos.setXYZ(1, x, 0.35, -(follower.s - follower.length * 0.5));
+        pos.needsUpdate = true;
+        (line.material as THREE.LineBasicMaterial).color.setHex(
+          gap >= FAIRNESS_CONFIG.traffic.minGap ? 0x22c55e : 0xef4444
+        );
+      }
+    }
+    for (let i = lineIdx; i < this.debugGapLines.length; i++) {
+      this.debugGapLines[i].visible = false;
+    }
+  }
+
+  /**
+   * C4: Automated validator-aware Autoplay Bot that reads upcoming hazards & TrafficManager
+   * vehicles, shifts to open lanes, jumps low barriers/pits, and rolls under overheads.
+   */
+  private stepAutoplayBot(dt: number): void {
+    if (!this.autoplayBotEnabled) return;
+    this.autoplayElapsedS += dt;
+
+    // Look ahead up to 1.05s of road travel for immediate hazards
+    const lookAheadM = Math.max(12, this.currentSpeed * 0.82);
+    const lanes: LaneIndex[] = [-1, 0, 1];
+
+    const scoreLane = (lane: LaneIndex): { safe: boolean; action: 'none' | 'jump' | 'roll'; dist: number } => {
+      let closestDist = Infinity;
+      let needed: 'none' | 'jump' | 'roll' = 'none';
+      for (const obs of this.activeObstacles) {
+        if (obs.hit || obs.lane !== lane) continue;
+        const spec = OBSTACLE_SPECS[obs.kind];
+        const frontDist = -obs.z - spec.length * 0.5;
+        const backDist = -obs.z + spec.length * 0.5;
+        if (backDist < -0.5 || frontDist > lookAheadM) continue;
+        if (obs.kind === 'bus_with_ramp') continue;
+        if (
+          obs.kind === 'low_barrier' ||
+          obs.kind === 'construction_barrier' ||
+          obs.kind === 'wooden_crates' ||
+          obs.kind === 'stone_block' ||
+          obs.kind === 'road_gap'
+        ) {
+          if (frontDist < closestDist) {
+            closestDist = frontDist;
+            needed = 'jump';
+          }
+        } else if (obs.kind === 'overhead_barrier' || obs.kind === 'low_tunnel') {
+          if (frontDist < closestDist) {
+            closestDist = frontDist;
+            needed = 'roll';
+          }
+        } else {
+          return { safe: false, action: 'none', dist: Math.max(0, frontDist) };
+        }
+      }
+      return { safe: true, action: needed, dist: closestDist };
+    };
+
+    const currentEval = scoreLane(this.targetLane);
+    if (!currentEval.safe) {
+      // Pick the safest reachable lane (prefer adjacent lane with largest clearance)
+      const candidates = lanes
+        .filter((l) => l !== this.targetLane)
+        .map((l) => ({ lane: l, eval: scoreLane(l), step: Math.abs(l - this.targetLane) }))
+        .filter((c) => c.eval.safe)
+        .sort((a, b) => a.step - b.step || b.eval.dist - a.eval.dist);
+
+      if (candidates.length > 0) {
+        const dest = candidates[0].lane;
+        if (dest < this.targetLane) this.inputMoveLeft();
+        else if (dest > this.targetLane) this.inputMoveRight();
+      }
+    } else if (currentEval.action === 'jump' && currentEval.dist < this.currentSpeed * 0.34) {
+      if (this.playerY <= this.currentFloorY + 0.08) {
+        this.inputJump();
+      }
+    } else if (currentEval.action === 'roll' && currentEval.dist < this.currentSpeed * 0.36) {
+      if (!this.isSliding) {
+        this.inputSlide();
+      }
+    }
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
@@ -2207,9 +3088,17 @@ export class GameEngine {
     ) {
       if (this.hitstopTimer > 0) {
         this.hitstopTimer -= dt;
+      } else if (this.autoplayBotEnabled) {
+        const subSteps = Math.max(1, this.autoplaySpeedMult);
+        for (let s = 0; s < subSteps; s++) {
+          if (this.gameState !== 'playing' && this.gameState !== 'recovering') break;
+          this.stepAutoplayBot(dt);
+          this.stepSimulation(dt);
+        }
       } else {
         this.stepSimulation(dt);
       }
+      this.updateDebugOverlay();
       this.particles.update(dt);
       this.updateCamera(dt);
       this.hudEmitAccum += dt;
@@ -2371,6 +3260,10 @@ export class GameEngine {
 
   private stepSimulation(dt: number): void {
     this.runElapsedS += dt;
+    this.timeSinceLaneChangeS += dt;
+    if (this.gracePeriodRemainingS > 0) {
+      this.gracePeriodRemainingS = Math.max(0, this.gracePeriodRemainingS - dt);
+    }
     if (this.multiplierIntroTimer > 0) {
       this.multiplierIntroTimer = Math.max(0, this.multiplierIntroTimer - dt);
     }
@@ -2752,7 +3645,7 @@ export class GameEngine {
       if (heightAboveFloor <= 0.05 && this.playerVy <= 0.5) {
         this.playerY = this.currentFloorY;
         this.playerVy = 0;
-        this.coyoteTimer = PLAYER_PHYSICS.coyoteTime;
+        this.coyoteTimer = MOTION_CONFIG.general.coyoteTimeS;
         this.jumpsUsed = 0;
       } else {
         this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
@@ -2769,169 +3662,91 @@ export class GameEngine {
           hoverboardActive: hasHoverboard,
         });
         if (jumpRes.jumped) {
-          this.playerVy = jumpRes.vy;
-          this.jumpsUsed = jumpRes.jumpsUsed;
-          this.coyoteTimer = 0;
-          this.jumpBufferTimer = 0;
-          this.apexHangRemaining = PLAYER_PHYSICS.apexHangTime;
-          this.isSliding = false;
-          this.slideTimer = 0;
-          this.slideBufferTimer = 0;
-
-          const gravUp = hasHighJump
-            ? PLAYER_PHYSICS.highJumpGravity
-            : PLAYER_PHYSICS.gravity;
-          const gravDown = hasHighJump
-            ? PLAYER_PHYSICS.highJumpGravityDown
-            : PLAYER_PHYSICS.gravityDown;
-          const predictedAirtime = predictJumpAirtime(
-            jumpRes.vy,
-            gravUp,
-            gravDown,
-            PLAYER_PHYSICS.apexHangTime
-          );
-          const clearingObstacle = this.activeObstacles.some(
-            (o) =>
-              !o.hit &&
-              o.lane === this.targetLane &&
-              o.z < 1.0 &&
-              o.z > -GAME_TUNING.flips.obstacleClearLookaheadM
-          );
-          const flipDecision = decideJumpFlip({
-            hasHoverboard,
-            isHighJump: hasHighJump,
-            clearingObstacle,
-            predictedAirtime,
-            previousWasFlip: this.lastJumpWasFlip,
-          });
-          this.lastJumpWasFlip = flipDecision.shouldFlip;
-          this.playerChar.triggerJumpSquash(
-            flipDecision.shouldFlip,
-            hasHighJump,
-            flipDecision.direction,
-            flipDecision.duration
-          );
-          if (flipDecision.shouldFlip) {
-            this.audio.playFlipWhoosh(flipDecision.direction < 0);
-            this.styleFlipToast = {
-              id: this.feedbackCounter++,
-              isBackflip: flipDecision.direction < 0,
-              timestamp: performance.now(),
-            };
-          }
-
-          if (hasHighJump) {
-            // «قفزات التواضع» Super-Jump Lane Coin Sweep:
-            // Collect ALL uncollected coins in the player's current lane along the full flight path sequentially!
-            const sweepSpanZ = Math.min(
-              GAME_TUNING.jumpShoes.sweepMaxRangeM,
-              predictedAirtime * this.currentSpeed +
-                GAME_TUNING.jumpShoes.sweepAheadMarginM
-            );
-            const laneCoins = selectLaneSweepCoins(
-              this.activeQuadPoints,
-              this.targetLane,
-              -sweepSpanZ,
-              1.8
-            );
-            for (let ci = 0; ci < laneCoins.length; ci++) {
-              const qp = laneCoins[ci];
-              qp.collected = true; // Guarantee exact-once collection (zero double counting)
-              qp.showShadow = false;
-              this.coinSweepQueue.push({
-                qp,
-                delay: ci * GAME_TUNING.jumpShoes.sweepStaggerDelayS,
-                elapsed: 0,
-                startX: qp.x,
-                startY: qp.y,
-                startZ: qp.z,
-                launched: false,
-                comboIndex: Math.min(12, ci),
-              });
-            }
-            this.audio.playHighJump();
-            this.emitVfx(
-              this.playerX,
-              this.playerY + 0.18,
-              0.1,
-              0xa855f7,
-              12,
-              3.2,
-              3.2,
-              0.85
-            );
-          } else {
-            this.audio.playJump();
-            this.emitVfx(
-              this.playerX,
-              this.playerY + 0.12,
-              0.1,
-              flipDecision.shouldFlip ? 0x38bdf8 : 0xd8d3c8,
-              flipDecision.shouldFlip ? 8 : 6,
-              2.4,
-              2.0,
-              0.7
-            );
-          }
-          this.advanceTutorial('jump');
+          this.executeStuntJump();
         }
       }
 
       if (this.slideBufferTimer > 0) {
         this.slideBufferTimer = Math.max(0, this.slideBufferTimer - dt);
         if (this.playerY <= this.currentFloorY + 0.08) {
-          this.isSliding = true;
-          this.slideTimer = PLAYER_PHYSICS.slideDuration;
-          this.slideBufferTimer = 0;
-          this.queuedSlide = false;
-          this.playerChar.triggerSlideSquash(false, PLAYER_PHYSICS.slideDuration);
-          if (hasHoverboard) {
-            this.audio.playSlide();
-          } else {
-            this.audio.playRoll(false);
-          }
-          this.emitDustRing(this.playerX, this.playerY + 0.09, 0.25, 0.8, 8, 0xc7c2b6);
-          this.advanceTutorial('slide');
+          const overheadTravelS = this.getUpcomingOverheadBarrierTravelS();
+          const pick = selectRollVariant({
+            isAirborne: false,
+            timeSinceLaneChangeS: this.timeSinceLaneChangeS,
+            overheadBarrierTravelS: overheadTravelS,
+            bufferedAtLanding: true,
+            lastVariant: this.lastRollVariant,
+            consecutiveCount: this.rollVariantStreak,
+            rng: this.runRng,
+          });
+          this.lastRollVariant = pick.variant;
+          this.rollVariantStreak = pick.nextConsecutiveCount;
+          this.startRoll(pick.variant, pick.durationS, false);
         }
       }
 
       if (this.isSliding) {
         this.slideTimer -= dt;
+        this.rollElapsedS += dt;
         this.slideVfxAccum += dt;
-        if (this.slideVfxAccum >= 0.055) {
+        if (this.slideVfxAccum >= 0.042) {
           this.slideVfxAccum = 0;
+          const rollColor =
+            this.activeRollVariant === 'R3'
+              ? 0xfde68a
+              : this.activeRollVariant === 'R2'
+              ? 0xbae6fd
+              : 0xd8d3c8;
           this.emitVfx(
-            this.playerX,
-            this.playerY + 0.09,
-            0.36,
-            0xcfcac0,
-            2,
-            1.6,
-            0.9,
-            0.48
+            this.playerX + (Math.random() - 0.5) * 0.42,
+            this.playerY + 0.1,
+            0.34,
+            rollColor,
+            3,
+            2.1,
+            1.1,
+            0.46
           );
+          if (Math.random() < 0.45) {
+            this.emitVfx(
+              this.playerX + (Math.random() - 0.5) * 0.32,
+              this.playerY + 0.14,
+              0.28,
+              this.activeRollVariant === 'R2' ? 0x7dd3fc : 0xfef08a,
+              2,
+              2.5,
+              1.4,
+              0.34
+            );
+          }
         }
         if (this.slideTimer <= 0) {
           this.isSliding = false;
+          this.rollElapsedS = 0;
           this.slideVfxAccum = 0;
-          // Energetic end-of-roll dust burst as runner springs back into stride
+          // Energetic end-of-roll dust + spark burst as runner springs back into stride
           if (!hasHoverboard) {
-            this.emitDustRing(this.playerX, this.playerY + 0.08, 0.12, 0.72, 7, 0xd8d3c8);
+            this.emitDustRing(this.playerX, this.playerY + 0.08, 0.12, 0.92, 9, 0xe2ddd2);
+            this.emitVfx(this.playerX, this.playerY + 0.25, 0.12, 0xfef08a, 4, 2.2, 1.5, 0.36);
           }
         }
       }
 
       const wasAirborne = this.playerY > this.currentFloorY + 0.02;
       if (wasAirborne || this.playerVy > 0) {
-        // FPS-independent fixed-substep midpoint jump physics with smooth ascent/apex/descent acceleration
+        // FPS-independent fixed-substep midpoint jump physics with R3 2.5x fast-fall gravity
         const isFastDrop =
           this.queuedSlide || this.slideBufferTimer > 0 || this.playerVy < -16;
-        const gravUp = hasHighJump
+        const gravUp = this.activeJumpWasSuper
           ? PLAYER_PHYSICS.highJumpGravity
           : PLAYER_PHYSICS.gravity;
-        const gravDown = hasHighJump
+        const gravDown = this.activeJumpWasSuper
           ? PLAYER_PHYSICS.highJumpGravityDown
           : PLAYER_PHYSICS.gravityDown;
+        const r3FastFallGrav = Math.max(
+          PLAYER_PHYSICS.fastFallGravity,
+          gravUp * MOTION_CONFIG.roll.r3FastFallGravityMult
+        );
 
         const jumpStep = stepVerticalJumpPhysics(
           { y: this.playerY, vy: this.playerVy },
@@ -2941,53 +3756,101 @@ export class GameEngine {
             gravityUp: gravUp,
             gravityDown: gravDown,
             isFastDrop,
-            fastFallGravity: PLAYER_PHYSICS.fastFallGravity,
+            fastFallGravity: r3FastFallGrav,
             apexTransitionBandVy: GAME_TUNING.physics.apexTransitionBandVy,
-            apexGravityFactor: PLAYER_PHYSICS.apexGravityFactor,
+            apexGravityFactor: MOTION_CONFIG.jump.apexGravityScale,
           }
         );
 
         this.playerY = jumpStep.y;
         this.playerVy = jumpStep.vy;
 
+        // Subtle crisp mid-air sparkle / wind trail during jump ascent & apex
+        if (!jumpStep.landed && this.playerY > this.currentFloorY + 0.35 && this.playerVy > -3.5) {
+          this.jumpTrailAccum += dt;
+          if (this.jumpTrailAccum >= 0.055) {
+            this.jumpTrailAccum = 0;
+            const trailHex = this.activeJumpWasSuper
+              ? 0xc084fc
+              : this.lastJumpWasFlip
+              ? 0x7dd3fc
+              : 0xfef08a;
+            this.emitVfx(
+              this.playerX + (Math.random() - 0.5) * 0.44,
+              this.playerY + 0.25,
+              0.24,
+              trailHex,
+              2,
+              1.6,
+              1.1,
+              0.38
+            );
+          }
+        }
+
         if (jumpStep.landed) {
+          this.jumpTrailAccum = 0;
           this.jumpsUsed = 0;
           this.apexHangRemaining = 0;
-          this.landingTimer = GAME_TUNING.animation.landingAbsorbDurationS;
-          const isDiveRollLanding = this.queuedSlide || this.slideBufferTimer > 0;
-          const impactScale = THREE.MathUtils.clamp(jumpStep.impactSpeed / 18, 0.65, 1.25);
-          this.camLandDip = Math.min(
-            isDiveRollLanding
-              ? GAME_TUNING.roll.diveRollLandDip
-              : GAME_TUNING.camera.landingDipMax,
-            this.camLandDip + (isDiveRollLanding ? 0.26 : 0.16 * impactScale)
-          );
+          const fromSupermanDive = this.activeJumpVariant === 'J7';
+          const isDiveRollLanding =
+            fromSupermanDive || this.queuedSlide || this.slideBufferTimer > 0;
+          const skipLandingSquash =
+            this.pendingJumpToRollNoSquash || fromSupermanDive;
+          this.pendingJumpToRollNoSquash = false;
+
+          // Award «أداء مميز» +5 Values upon clean completion of J4/J5/J6/J9 if not yet awarded at apex
+          if (isStyleBonusJumpVariant(this.activeJumpVariant)) {
+            this.awardStuntStyleBonus(this.activeJumpVariant);
+          }
+
+          const H = MOTION_CONFIG.general.characterHeightM;
+          this.landingTimer = skipLandingSquash
+            ? 0
+            : MOTION_CONFIG.jump.landingSquashS;
+          const dipTarget = isDiveRollLanding
+            ? MOTION_CONFIG.roll.diveCameraDipRatioH * H
+            : MOTION_CONFIG.jump.landingCameraDipRatioH * H;
+          this.camLandDip = Math.max(this.camLandDip, dipTarget);
           this.audio.playLand();
-          // Crisp radial dust ring + footstep puff on landing (stronger on airborne dive-roll!)
           this.emitDustRing(
             this.playerX,
             this.playerY + 0.09,
             0,
-            isDiveRollLanding ? 1.35 : 0.95,
-            isDiveRollLanding ? 14 : 10,
-            isDiveRollLanding ? 0xe7e2d4 : 0xd8d3c8
+            isDiveRollLanding ? 1.42 : 1.12,
+            isDiveRollLanding ? 15 : 12,
+            isDiveRollLanding ? 0xe7e2d4 : 0xe2ddd2
           );
-          // Instant queued dive-roll trigger the exact frame feet touch ground or vehicle roof
+          this.emitVfx(
+            this.playerX,
+            this.playerY + 0.16,
+            0.06,
+            this.activeJumpWasSuper ? 0xd8b4fe : 0xfef08a,
+            isDiveRollLanding ? 8 : 6,
+            2.6,
+            1.8,
+            0.44
+          );
+
+          // B4 & A3: Auto-dive into R3 on J7 Superman Dive or Jump->Roll chaining
           if (isDiveRollLanding) {
-            this.queuedSlide = false;
-            this.slideBufferTimer = 0;
-            this.isSliding = true;
-            this.slideTimer = PLAYER_PHYSICS.slideDuration;
-            this.playerChar.triggerSlideSquash(true, PLAYER_PHYSICS.slideDuration);
-            if (hasHoverboard) {
-              this.audio.playSlide();
-            } else {
-              this.audio.playRoll(true);
-            }
-            this.advanceTutorial('slide');
+            const pick = selectRollVariant({
+              isAirborne: true,
+              fromSupermanDive,
+              timeSinceLaneChangeS: this.timeSinceLaneChangeS,
+              overheadBarrierTravelS: 0,
+              bufferedAtLanding: false,
+              lastVariant: this.lastRollVariant,
+              consecutiveCount: this.rollVariantStreak,
+              rng: this.runRng,
+            });
+            this.lastRollVariant = pick.variant;
+            this.rollVariantStreak = pick.nextConsecutiveCount;
+            this.startRoll(pick.variant, pick.durationS, true);
           } else {
             this.playerChar.triggerLandSquash(jumpStep.impactSpeed);
           }
+          this.activeJumpWasSuper = false;
         }
       }
     }
@@ -3121,36 +3984,66 @@ export class GameEngine {
       this.spawnNextPattern();
     }
 
-    // 9. Update Obstacles, Early Moving Vehicle Warnings & Fair Real-Geometry Collisions
+    // 9. Update TrafficManager (sole owner of moving vehicles — A1..A8) & Static Obstacles
     const hasShield = activeSet.has('shield');
     const hasSpeedBoost = activeSet.has('speed_boost');
     const hasSecondChancePU = activeSet.has('second_chance');
-    const warnings: VehicleWarning[] = [];
 
-    const oncomingMult = computeOncomingVehicleSpeedMultiplier(this.distance);
-    for (let i = this.activeObstacles.length - 1; i >= 0; i--) {
-      const obs = this.activeObstacles[i];
-      const spec = OBSTACLE_SPECS[obs.kind];
-      const extraSpeed = (spec.speed ?? 0) * oncomingMult;
-      obs.z += (this.currentSpeed + extraSpeed) * dt;
+    this.trafficManager.update(dt, this.currentSpeed, {
+      onDespawn: (v: ManagedVehicle<ActiveObstacle>) => {
+        if (v.visualRef) {
+          this.releaseActiveObstacle(v.visualRef);
+        }
+      },
+    });
+
+    // Sync TrafficManager vehicle positions & pulse oncoming headlights
+    const headlightPulse = 1.6 + Math.sin(this.elapsedTime * 18) * 1.4;
+    for (const v of this.trafficManager.getVehicles()) {
+      const obs = v.visualRef;
+      if (!obs) continue;
+      obs.z = -v.s;
       obs.mesh.position.z = obs.z;
-
-      // Early oncoming vehicle warning (>= 1.2s ahead; HUD display throttled to at most once every 4s)
-      if (extraSpeed > 0 && obs.z < -8 && obs.z > -82) {
-        warnings.push({
-          lane: obs.lane,
-          distance: Math.round(Math.abs(obs.z)),
-        });
-        const pulse = 1.6 + Math.sin(this.elapsedTime * 18) * 1.4;
+      if (v.s > 6 && v.s < 85) {
         obs.mesh.traverse((child) => {
           if (child.name === 'warningHeadlight' && child instanceof THREE.Mesh) {
             const mat = child.material as THREE.MeshStandardMaterial;
             if (mat && 'emissiveIntensity' in mat) {
-              mat.emissiveIntensity = pulse;
+              mat.emissiveIntensity = headlightPulse;
             }
           }
         });
       }
+    }
+
+    // Advance static obstacle positions FIRST so ramp/rooftop support is 100% synchronized before collision checks
+    for (let i = 0; i < this.activeObstacles.length; i++) {
+      const obs = this.activeObstacles[i];
+      if (!obs.managedByTraffic) {
+        obs.z += this.currentSpeed * dt;
+        obs.mesh.position.z = obs.z;
+      }
+    }
+
+    // Re-sync walkable ramp/vehicle roof elevation AFTER advancing obstacle Z (eliminates 1-frame ramp/roof desync!)
+    if (!isFlying && this.flightDescentTimer <= 0) {
+      const syncedFloorY = computeSupportFloorY(
+        { x: this.playerX, y: this.playerY, z: 0 },
+        this.activeObstacles
+      );
+      if (syncedFloorY > this.currentFloorY) {
+        this.currentFloorY = syncedFloorY;
+        if (this.playerY < syncedFloorY && this.playerVy <= 2.5) {
+          this.playerY = syncedFloorY;
+          if (this.playerVy < 0) this.playerVy = 0;
+          this.playerChar.root.position.y = this.playerY;
+        }
+      }
+    }
+
+    for (let i = this.activeObstacles.length - 1; i >= 0; i--) {
+      const obs = this.activeObstacles[i];
+      const spec = OBSTACLE_SPECS[obs.kind];
 
       if (!obs.passed && obs.z > spec.length * 0.5 + 2.0) {
         obs.passed = true;
@@ -3176,6 +4069,7 @@ export class GameEngine {
         })
       ) {
         obs.nearMissed = true;
+        if (this.autoplayBotEnabled) this.autoplayNearMisses += 1;
         this.nearMissCooldown = 0.55;
         this.moralState.valuesScore += NEAR_MISS_BONUS_VALUES;
         this.coinPulseId += 1;
@@ -3313,13 +4207,16 @@ export class GameEngine {
         }
       }
 
-      if (obs.z > spec.length * 0.5 + 16) {
+      // Only despawn static obstacles here; TrafficManager despawns moving vehicles at >= 30m behind player (A7)!
+      if (!obs.managedByTraffic && obs.z > spec.length * 0.5 + 16) {
         this.entityGroup.remove(obs.mesh);
         this.obstaclePool.release(obs.kind, obs.mesh);
         this.activeObstacles.splice(i, 1);
       }
     }
-    // Throttle «مركبة قادمة!» warning so it appears at most once every 4 seconds with lane arrow
+
+    // A8: Real-vehicle warnings ONLY from TrafficManager strictly within 1.2–3.0 s predicted contact time (zero ghosts!)
+    const warnings = this.trafficManager.getRealVehicleWarnings(this.currentSpeed);
     if (this.activeVehicleWarningTimer > 0) {
       this.activeVehicleWarningTimer = Math.max(0, this.activeVehicleWarningTimer - dt);
       if (this.activeVehicleWarningTimer <= 0) {
@@ -3334,7 +4231,10 @@ export class GameEngine {
         this.elapsedTime - this.lastVehicleWarningS >=
           GAME_TUNING.readability.vehicleWarningCooldownS
       ) {
-        this.activeVehicleWarning = nearest;
+        this.activeVehicleWarning = {
+          lane: nearest.lane,
+          distance: Math.round(nearest.distance),
+        };
         this.activeVehicleWarningTimer =
           GAME_TUNING.readability.vehicleWarningDurationS;
         this.lastVehicleWarningS = this.elapsedTime;
@@ -3343,8 +4243,15 @@ export class GameEngine {
         this.activeVehicleWarning !== null &&
         this.activeVehicleWarning.lane === nearest.lane
       ) {
-        this.activeVehicleWarning = nearest;
+        this.activeVehicleWarning = {
+          lane: nearest.lane,
+          distance: Math.round(nearest.distance),
+        };
       }
+    } else if (this.activeVehicleWarning !== null) {
+      // Immediately drop warning once no real TrafficManager vehicle is inside [1.2s, 3.0s]
+      this.activeVehicleWarning = null;
+      this.activeVehicleWarningTimer = 0;
     }
     this.vehicleWarnings = this.activeVehicleWarning
       ? [this.activeVehicleWarning]
@@ -3588,45 +4495,59 @@ export class GameEngine {
    */
   private updateProximityReadabilityFade(dt: number): void {
     const fadeBlend = 1 - Math.exp(-14 * dt);
+    const camZ = this.camera.position.z;
+    const nearFadeDist = MOTION_CONFIG.cameraAndVfx.nearPlaneFadeDistanceM;
 
-    // 1. Semi-transparent (~35% opacity) large side vehicles overlapping center screen / player lane
+    // 1. Semi-transparent (~35% opacity) large side vehicles & 3.0m near-plane fade on vehicles/gates
     const vStartZ = GAME_TUNING.readability.vehicleFadeStartZ;
     const vEndZ = GAME_TUNING.readability.vehicleFadeEndZ;
     const vOverlapW = GAME_TUNING.readability.vehicleFadeOverlapWidth;
     const vOpacity = GAME_TUNING.readability.vehicleFadeOpacity;
     for (let i = 0; i < this.activeObstacles.length; i++) {
       const obs = this.activeObstacles[i];
-      if (!obs.mesh.userData?.isLargeVehicle || !obs.mesh.userData.fadeMats) continue;
-      const inDepthWindow = obs.z > vStartZ && obs.z < vEndZ;
-      const isSideOrBehindPlayer = obs.lane !== this.targetLane || obs.z > 0.35;
-      const overlapsCenterOrPlayer =
-        Math.abs(obs.x - this.playerX) <= vOverlapW || Math.abs(obs.x) <= vOverlapW;
-      const shouldFade = inDepthWindow && isSideOrBehindPlayer && overlapsCenterOrPlayer;
-      const goal = shouldFade ? vOpacity : 1.0;
-      const curr = (obs.mesh.userData.currentFadeOpacity as number | undefined) ?? 1.0;
-      if (Math.abs(curr - goal) < 0.01) continue;
-      const next = curr + (goal - curr) * fadeBlend;
-      const finalOp = Math.abs(next - goal) < 0.015 ? goal : next;
-      obs.mesh.userData.currentFadeOpacity = finalOp;
-      const mats = obs.mesh.userData.fadeMats as THREE.Material[];
-      for (let m = 0; m < mats.length; m++) {
-        const mat = mats[m];
-        const baseTrans = Boolean(mat.userData?.baseTransparent);
-        const baseDepth = mat.userData?.baseDepthWrite ?? true;
-        mat.transparent = finalOp < 0.99 || baseTrans;
-        mat.depthWrite = finalOp < 0.99 ? false : baseDepth;
-        mat.opacity = finalOp;
+      const spec = OBSTACLE_SPECS[obs.kind];
+      const distToCamera = Math.abs(camZ - obs.z) - spec.length * 0.5;
+      const inNearPlane = distToCamera < nearFadeDist;
+
+      if (obs.mesh.userData?.fadeMats) {
+        const isLarge = Boolean(obs.mesh.userData.isLargeVehicle);
+        const inDepthWindow = obs.z > vStartZ && obs.z < vEndZ;
+        const isSideOrBehindPlayer = obs.lane !== this.targetLane || obs.z > 0.35;
+        const overlapsCenterOrPlayer =
+          Math.abs(obs.x - this.playerX) <= vOverlapW || Math.abs(obs.x) <= vOverlapW;
+        const shouldSideFade =
+          isLarge && inDepthWindow && isSideOrBehindPlayer && overlapsCenterOrPlayer;
+        const nearPlaneAlpha = inNearPlane
+          ? THREE.MathUtils.clamp(distToCamera / nearFadeDist, 0.14, 1.0)
+          : 1.0;
+        const goal = Math.min(shouldSideFade ? vOpacity : 1.0, nearPlaneAlpha);
+        const curr = (obs.mesh.userData.currentFadeOpacity as number | undefined) ?? 1.0;
+        if (Math.abs(curr - goal) >= 0.01) {
+          const next = curr + (goal - curr) * fadeBlend;
+          const finalOp = Math.abs(next - goal) < 0.015 ? goal : next;
+          obs.mesh.userData.currentFadeOpacity = finalOp;
+          const mats = obs.mesh.userData.fadeMats as THREE.Material[];
+          for (let m = 0; m < mats.length; m++) {
+            const mat = mats[m];
+            const baseTrans = Boolean(mat.userData?.baseTransparent);
+            const baseDepth = mat.userData?.baseDepthWrite ?? true;
+            mat.transparent = finalOp < 0.99 || baseTrans;
+            mat.depthWrite = finalOp < 0.99 ? false : baseDepth;
+            mat.opacity = finalOp;
+          }
+        }
       }
     }
 
-    // 2. Fade overhead bridges/archways gently when they pass right in front of the camera
+    // 2. Fade overhead bridges/archways gently within 3.0m of camera near plane or readability window
     const bStartZ = GAME_TUNING.readability.bridgeFadeStartZ;
     const bEndZ = GAME_TUNING.readability.bridgeFadeEndZ;
     const bOpacity = GAME_TUNING.readability.bridgeFadeOpacity;
     for (let s = 0; s < this.segments.length; s++) {
       const seg = this.segments[s];
       const segZ = seg.position.z;
-      const nearCamera = segZ > bStartZ && segZ < bEndZ;
+      const nearCamera =
+        (segZ > bStartZ && segZ < bEndZ) || Math.abs(camZ - segZ) <= nearFadeDist + 1.5;
       for (let c = 0; c < seg.children.length; c++) {
         const child = seg.children[c];
         if (!child.userData?.isOverheadDecor || !child.userData.fadeMats) continue;
@@ -3868,10 +4789,13 @@ export class GameEngine {
       this.vibrateDevice(55);
       this.playerChar.triggerHitFlash();
       this.emitVfx(this.playerX, 0.9, 0, 0x2dd4bf, 18, 4.8, 3.8, 1.0);
-      // Subway-Surfers-style shockwave clears immediate obstacles so runner glides onward safely
+      // Subway-Surfers-style shockwave clears immediate obstacles & nearby TrafficManager vehicles
+      this.trafficManager.clearRange(-6, 24, (v) => {
+        if (v.visualRef) this.releaseActiveObstacle(v.visualRef);
+      });
       for (let j = this.activeObstacles.length - 1; j >= 0; j--) {
         const nearby = this.activeObstacles[j];
-        if (nearby.z > -24 && nearby.z < 6) {
+        if (!nearby.managedByTraffic && nearby.z > -24 && nearby.z < 6) {
           this.entityGroup.remove(nearby.mesh);
           this.obstaclePool.release(nearby.kind, nearby.mesh);
           this.activeObstacles.splice(j, 1);
@@ -3900,9 +4824,15 @@ export class GameEngine {
       this.playerChar.triggerHitFlash();
       this.emitVfx(this.playerX, this.playerY + 1.1, 0, 0x38bdf8, 22, 5.2, 4.2, 1.15);
       this.emitVfx(this.playerX, this.playerY + 1.15, 0, 0xfef08a, 12, 4.4, 3.6, 0.95);
+      this.trafficManager.clearRange(-6, SHIELD_CLEAR_RANGE, (v) => {
+        if (v.visualRef) {
+          this.emitVfx(v.visualRef.x, 1.1, v.visualRef.z, 0x38bdf8, 6, 3.2, 2.8, 0.78);
+          this.releaseActiveObstacle(v.visualRef);
+        }
+      });
       for (let j = this.activeObstacles.length - 1; j >= 0; j--) {
         const nearby = this.activeObstacles[j];
-        if (isWithinShieldClearRange(nearby.z, SHIELD_CLEAR_RANGE)) {
+        if (!nearby.managedByTraffic && isWithinShieldClearRange(nearby.z, SHIELD_CLEAR_RANGE)) {
           this.emitVfx(nearby.x, 1.1, nearby.z, 0x38bdf8, 6, 3.2, 2.8, 0.78);
           this.entityGroup.remove(nearby.mesh);
           this.obstaclePool.release(nearby.kind, nearby.mesh);
@@ -4249,27 +5179,63 @@ export class GameEngine {
         }
       },
       onFlipApex: () => {
-        // Tiny celebratory sparkle burst at the apex of a 360° flip
+        // Celebratory sparkle burst + «أداء مميز» +5 Values toast at the apex of flip/spin variants
         this.emitVfx(
           this.playerX,
           this.playerY + 1.05,
           0,
-          0xfef08a,
-          6,
+          this.activeJumpVariant === 'J5' ? 0xf9a8d4 : 0xfef08a,
+          7,
+          2.4,
           2.2,
-          2.1,
-          0.52
+          0.56
         );
+        this.awardStuntStyleBonus(this.activeJumpVariant);
+      },
+      onRollDust: () => {
+        // Layered roll ground dust ring + trailing kinetic sparks during tumble checkpoints
+        const isDive = this.activeRollVariant === 'R3';
+        const isBarrel = this.activeRollVariant === 'R2';
+        this.emitDustRing(
+          this.playerX,
+          this.playerY + 0.08,
+          0.16,
+          isDive ? 0.98 : 0.78,
+          isDive ? 8 : 6,
+          isDive ? 0xfef3c7 : isBarrel ? 0xbae6fd : 0xe2ddd2
+        );
+        this.emitVfx(
+          this.playerX,
+          this.playerY + 0.2,
+          0.22,
+          isBarrel ? 0x7dd3fc : 0xfde047,
+          3,
+          2.2,
+          1.4,
+          0.38
+        );
+      },
+      onSlideSpark: () => {
+        // Crisp friction sparks + ground dust streak during slides & rapid rolls
+        this.emitVfx(this.playerX, this.playerY + 0.09, 0.28, 0xfde047, 3, 2.3, 1.35, 0.4);
+        this.emitVfx(this.playerX, this.playerY + 0.07, 0.34, 0xf8fafc, 2, 1.6, 0.9, 0.32);
+      },
+      onRollSpringPop: () => {
+        // B2 R1 spring-up pop audio cue at roll completion
+        this.audio.playSpringPop(false);
       },
     });
   }
 
   /**
-   * Smooth, jitter-free Rear-View Camera:
+   * Smooth, jitter-free Rear-View Camera with MOTION_CONFIG Jump/Roll responses:
    * - Camera Z is ALWAYS >= 2.9m behind the runner (runner's face never appears).
-   * - Lowered pitch/horizon framing keeps sky <= 30% of viewport height (including green_park).
-   * - Gentle banking roll when steering or rolling, smooth jump/land vertical tracking,
-   *   and impact-only shake respecting `settings.reduceCameraShake`.
+   * - Normal jump: 0% camera Y follow of jump arc (tracks floor/rooftops cleanly);
+   *   Super jump: 60% camera Y follow.
+   * - Jump takeoff: +2° FOV boost returning smoothly at landing.
+   * - Landing dip: -4% H recovering in 0.15s.
+   * - Roll dip: -5% H (-7% H for R3 Dive Roll) + pullback 0.48m (>=85% model visible) + ±3° tilt.
+   * - Overhead barrier/tunnel ceiling clamp keeps camera cleanly below overhead geometry.
    */
   private updateCamera(dt: number): void {
     const isPortrait = this.camera.aspect < 0.85;
@@ -4279,43 +5245,74 @@ export class GameEngine {
     const parkOffsetY =
       this.currentZoneDef.id === 'green_park' ? camCfg.parkLookYOffset : 0;
 
-    this.camLandDip *= Math.exp(-11 * dt);
+    // 0.15s smooth camera dip & pullback recovery (A1 & B1)
+    const dipRecoverRate = 3.0 / Math.max(0.05, MOTION_CONFIG.jump.landingCameraRecoverS);
+    this.camLandDip *= Math.exp(-dipRecoverRate * dt);
+    const rollRecoverRate = 3.0 / Math.max(0.05, MOTION_CONFIG.roll.cameraRecoverS);
+    if (!this.isSliding) {
+      this.rollCamDip *= Math.exp(-rollRecoverRate * dt);
+      this.rollCamPullBack *= Math.exp(-rollRecoverRate * dt);
+    }
+    const isAirborne = this.playerY > this.currentFloorY + 0.08 && !isFlying;
+    if (!isAirborne) {
+      this.jumpFovBoost *= Math.exp(-12.0 * dt);
+    }
+
     const launchFrac = this.launchSeqTimer > 0 ? this.launchSeqTimer / 0.95 : 0;
     const launchEase = launchFrac * launchFrac;
-    const landDipOffset = reduceShake ? this.camLandDip * 0.2 : this.camLandDip * 0.6;
+    const landDipOffset = reduceShake ? this.camLandDip * 0.25 : this.camLandDip;
+    const activeRollDip = reduceShake ? this.rollCamDip * 0.35 : this.rollCamDip;
 
-    // Dynamic Subway Surfers camera rig: 40% lateral follow + smooth rooftop elevation (baseY + playerY * 0.55)
+    // A2: Normal jump follows 0% of jump height above floor; Super jump follows 60%
+    const jumpHeightAboveFloor = Math.max(0, this.playerY - this.currentFloorY);
+    const jumpFollowFactor = this.activeJumpWasSuper
+      ? MOTION_CONFIG.jump.superCameraFollowY
+      : MOTION_CONFIG.jump.normalCameraFollowY;
+    const camTrackY = isFlying
+      ? this.playerY * 0.72
+      : this.currentFloorY * camCfg.roofFollowFactorY +
+        jumpHeightAboveFloor * jumpFollowFactor;
+
     let targetX = this.playerX * camCfg.laneSwayFactor;
     let targetY =
       (isFlying ? camCfg.flightHeight : camCfg.baseHeight) +
-      this.playerY * (isFlying ? 0.72 : camCfg.roofFollowFactorY) -
-      (this.isSliding ? 0.42 : 0) -
+      camTrackY -
+      activeRollDip -
       landDipOffset -
       launchEase * 0.45;
     let targetZ =
       (isPortrait ? camCfg.baseDistancePortrait : camCfg.baseDistanceDesktop) +
-      (isFlying ? 0.65 : 0) -
+      (isFlying ? 0.65 : 0) +
+      this.rollCamPullBack -
       launchEase * 0.8;
     let lookX = this.playerX * 0.44;
-    const elevatedSightBoost = !isFlying && this.playerY > 0.35 ? this.playerY * 0.48 : this.playerY * 0.36;
+    const elevatedSightBoost = isFlying
+      ? this.playerY * 0.7
+      : this.currentFloorY * 0.48 + jumpHeightAboveFloor * (this.activeJumpWasSuper ? 0.45 : 0.14);
     let lookY =
       (isFlying ? 1.45 : camCfg.lookY + parkOffsetY) +
-      (isFlying ? this.playerY * 0.7 : elevatedSightBoost) -
-      (this.isSliding ? 0.28 : 0) -
+      elevatedSightBoost -
+      activeRollDip * 0.65 -
       landDipOffset * 0.4;
     let lookZ: number =
-      camCfg.lookZ - (!isFlying && this.playerY > 0.35 ? Math.min(4.2, this.playerY * 1.35) : 0);
+      camCfg.lookZ -
+      (!isFlying && this.currentFloorY > 0.35 ? Math.min(4.2, this.currentFloorY * 1.35) : 0);
 
     if (this.gameState === 'title') {
       if (this.isCustomizeCamera) {
-        const sway = Math.sin(this.elapsedTime * 0.55) * 0.52;
-        targetX = 0.65 + sway;
-        targetY = 1.52;
-        targetZ = 3.45;
+        const sway = Math.sin(this.elapsedTime * 0.65) * 0.035;
+        const targetYaw = this.getCustomizeTurntableYaw(this.customizePreviewAngle) + sway;
+        const yawLerp = 1 - Math.exp(-16 * dt);
+        this.playerChar.root.rotation.y +=
+          (targetYaw - this.playerChar.root.rotation.y) * yawLerp;
+        targetX = 0;
+        targetY = 1.46;
+        targetZ = isPortrait ? 3.2 : 2.98;
         lookX = 0;
-        lookY = 0.68;
-        lookZ = -0.5;
+        lookY = 0.72;
+        lookZ = 0;
       } else {
+        this.playerChar.root.rotation.y = 0;
         targetX = Math.sin(this.elapsedTime * 0.35) * 0.35;
         targetY = 2.88;
         targetZ = isPortrait ? 6.6 : 5.55;
@@ -4328,7 +5325,6 @@ export class GameEngine {
       this.gameState === 'second_chance' ||
       this.gameState === 'gameover'
     ) {
-      // Gentle, limited-intensity ease-in/out crash zoom framing (never jarring or clipping)
       if (this.shadowConsumedCrash) {
         targetX = this.playerX * 0.78 + 0.42;
         targetY = 2.35;
@@ -4352,12 +5348,29 @@ export class GameEngine {
       }
     }
 
+    // Section C: Clamp camera Y smoothly beneath overhead barriers/tunnels so camera never clips inside geometry!
+    if (this.gameState === 'playing' || this.gameState === 'recovering') {
+      const margin = MOTION_CONFIG.cameraAndVfx.overheadClearanceMarginM;
+      for (const obs of this.activeObstacles) {
+        if (obs.kind !== 'overhead_barrier' && obs.kind !== 'low_tunnel') continue;
+        const spec = OBSTACLE_SPECS[obs.kind];
+        const halfLen = spec.length * 0.5 + 1.6;
+        if (Math.abs(obs.z - this.camPos.z) <= halfLen && Math.abs(obs.x - targetX) <= 2.4) {
+          const ceilingBottomY = spec.minY ?? 1.25;
+          const maxCamY = Math.max(1.15, ceilingBottomY + 0.55 - margin);
+          if (targetY > maxCamY) {
+            targetY = maxCamY;
+          }
+        }
+      }
+    }
+
     const isCrashCam =
       this.gameState === 'crashing' ||
       this.gameState === 'second_chance' ||
       this.gameState === 'gameover';
     const posDampX = 1 - Math.exp(-(isCrashCam ? 4.2 : 8.5) * dt);
-    const posDampY = 1 - Math.exp(-(isCrashCam ? 4.2 : 9.0) * dt);
+    const posDampY = 1 - Math.exp(-(isCrashCam ? 4.2 : 9.5) * dt);
     const lookDamp = 1 - Math.exp(-(isCrashCam ? 5.2 : 11.0) * dt);
 
     this.camPos.x += (targetX - this.camPos.x) * posDampX;
@@ -4383,7 +5396,7 @@ export class GameEngine {
     const shakeX = shake * (Math.random() * 2 - 1) * 0.28;
     const shakeY = shake * (Math.random() * 2 - 1) * 0.18;
 
-    // Dynamic FOV: smooth +3 to +5.5 deg speed widening + brief power-up start kick
+    // Dynamic FOV: speed widening + power-up surge + A2 jump takeoff +2° boost
     const baseFov = isPortrait ? camCfg.fovPortrait : camCfg.fovDesktop;
     const speedRatio =
       this.gameState === 'playing' || this.gameState === 'recovering'
@@ -4404,35 +5417,44 @@ export class GameEngine {
         : 0;
     const launchFovBoost = launchEase * 3.8;
     const targetFov =
-      baseFov + speedFovBoost + powerFovBoost + powerSurgeFov + launchFovBoost;
+      baseFov +
+      speedFovBoost +
+      powerFovBoost +
+      powerSurgeFov +
+      launchFovBoost +
+      this.jumpFovBoost;
     if (Math.abs(this.currentFov - targetFov) > 0.05) {
       this.currentFov +=
-        (targetFov - this.currentFov) * (1 - Math.exp(-5.8 * dt));
+        (targetFov - this.currentFov) * (1 - Math.exp(-7.5 * dt));
       this.camera.fov = this.currentFov;
       this.camera.updateProjectionMatrix();
     }
 
-    // Subtle smooth camera banking tilt on lane switches + roll tilt following PS1 forward somersault
+    // Subtle smooth camera banking tilt on lane switches + B1 roll ±3° tilt
     const isRolling = this.isSliding && !this.activePowerUps.has('hoverboard');
+    const rollTiltMaxRad = THREE.MathUtils.degToRad(MOTION_CONFIG.roll.cameraTiltDeg);
+    const rollTiltDir =
+      this.activeRollVariant === 'R2' ? this.lastLaneChangeDir : 1;
     const rollPhaseTilt = isRolling
       ? Math.sin(
           THREE.MathUtils.clamp(
-            1 - this.slideTimer / Math.max(0.01, PLAYER_PHYSICS.slideDuration),
+            this.rollElapsedS / Math.max(0.05, this.rollDurationS),
             0,
             1
           ) * Math.PI
         ) *
-        (reduceShake ? 0.015 : GAME_TUNING.roll.cameraTiltRad)
+        (reduceShake ? rollTiltMaxRad * 0.25 : rollTiltMaxRad) *
+        rollTiltDir
       : 0;
     const targetRoll =
       this.gameState === 'playing' || this.gameState === 'recovering'
         ? THREE.MathUtils.clamp(
             -this.lateralVel * (reduceShake ? 0.0012 : 0.003) + rollPhaseTilt,
-            -camCfg.laneRollMaxRad - 0.03,
-            camCfg.laneRollMaxRad + 0.03
+            -(camCfg.laneRollMaxRad + rollTiltMaxRad),
+            camCfg.laneRollMaxRad + rollTiltMaxRad
           )
         : 0;
-    this.camRoll += (targetRoll - this.camRoll) * (1 - Math.exp(-9.0 * dt));
+    this.camRoll += (targetRoll - this.camRoll) * (1 - Math.exp(-10.5 * dt));
 
     this.camera.position.set(
       this.camPos.x + shakeX,
@@ -4610,6 +5632,20 @@ export class GameEngine {
         this.multiplierIntroTimer > 0 && isPlayingActive && !this.tutorialActive,
       showChaserLabel: this.chaserLabelTimer > 0 && isPlayingActive,
       styleFlipToast: this.styleFlipToast,
+      debugTelemetry: {
+        seed: this.runSeed,
+        activeJumpVariant: this.playerChar.getActiveJumpVariant(),
+        activeRollVariant: this.playerChar.getActiveRollVariant(),
+        reactionTimeS: Number(computeReactionTime(this.currentSpeed).toFixed(2)),
+        activeMovingVehicles: this.trafficManager.getActiveCount(),
+        minVehicleGap: this.trafficManager.getCurrentMinGap(),
+        counters: { ...this.fairnessCounters },
+        overlayEnabled: this.debugOverlayEnabled,
+        autoplayEnabled: this.autoplayBotEnabled,
+        autoplaySpeedMult: this.autoplaySpeedMult,
+        autoplayElapsedS: Number(this.autoplayElapsedS.toFixed(1)),
+        autoplayNearMisses: this.autoplayNearMisses,
+      } satisfies DebugTelemetry,
     };
     this.callbacks.onHudUpdate(hud);
   }
@@ -4632,6 +5668,14 @@ export class GameEngine {
     this.x2PopupTex?.dispose();
     this.x2PopupTex = null;
     this.x2CoinPopups = [];
+    this.debugOverlayGroup.traverse((obj) => {
+      if (obj instanceof THREE.Line || obj instanceof THREE.LineSegments) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+        else obj.material.dispose();
+      }
+    });
+    this.scene.remove(this.debugOverlayGroup);
     this.skyDome.geometry.dispose();
     this.skyDomeMat.dispose();
     this.audio.dispose();

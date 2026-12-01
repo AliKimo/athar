@@ -39,6 +39,57 @@ export type PlayerActionState =
   | 'recovering'
   | 'gameover';
 
+export type JumpVariant = 'J1' | 'J2' | 'J3' | 'J4' | 'J5' | 'J6' | 'J7' | 'J8' | 'J9';
+
+export type RollVariant = 'R1' | 'R2' | 'R3' | 'R4' | 'R5';
+
+export type GridCellType =
+  | 'empty'
+  | 'coin'
+  | 'low'
+  | 'overhead'
+  | 'fullBlock'
+  | 'ramp'
+  | 'pit';
+
+export interface FairnessCounters {
+  OVERLAP_RESOLVED: number;
+  SPAWN_REJECTED: number;
+  UNFAIR_PATTERN_REJECTED: number;
+  CHUNK_RETRIES: number;
+}
+
+export interface FairnessSelfTestResult {
+  rowsTested: number;
+  unsolvableRows: number;
+  vehicleOverlaps: number;
+  frustumSpawns: number;
+  minObservedGap: number;
+  requiredMinGap: number;
+  minObservedReactionTime: number;
+  requiredMinReactionTime: number;
+  overlapResolvedCounter: number;
+  spawnRejectedCounter: number;
+  unfairPatternRejectedCounter: number;
+  chunkRetriesCounter: number;
+  passed: boolean;
+}
+
+export interface DebugTelemetry {
+  seed: number;
+  counters: FairnessCounters;
+  reactionTimeS: number;
+  activeMovingVehicles: number;
+  minVehicleGap: number | null;
+  activeJumpVariant: JumpVariant | null;
+  activeRollVariant: RollVariant | null;
+  overlayEnabled: boolean;
+  autoplayEnabled: boolean;
+  autoplaySpeedMult: number;
+  autoplayElapsedS: number;
+  autoplayNearMisses: number;
+}
+
 export type ObstacleKind =
   | 'low_barrier'
   | 'construction_barrier'
@@ -208,9 +259,11 @@ export type AccessoryStyle =
   | 'none'
   | 'sunglasses'
   | 'headband'
+  | 'medical_glasses'
   | 'low_cap'
   | 'sport_cap'
   | 'hood_up';
+export type CustomizePreviewAngle = 'front' | 'side' | 'rear';
 export type HoverboardStyle =
   | 'emerald_glide'
   | 'golden_sand'
@@ -379,6 +432,7 @@ export interface SaveData {
   completedMissions: string[];
   missionProgress: Record<string, number>;
   customization: CharacterCustomization;
+  characterAccessories?: Partial<Record<CharacterId, AccessoryStyle>>;
   settings: GameSettings;
   selectedTitleId: string | null;
 }
@@ -498,10 +552,15 @@ export interface HUDState {
   showMultiplierIntroHint?: boolean;
   /** One-time short label («المطارد») shown on the dark chaser's first appearance. */
   showChaserLabel?: boolean;
-  /** Subtle cosmetic style indicator shown briefly on acrobatic jump flips. */
+  /** Subtle cosmetic style indicator shown briefly on acrobatic jump flips/spins. */
   styleFlipToast?: {
     id: number;
     isBackflip: boolean;
+    labelAr?: string;
+    bonusValues?: number;
+    variant?: JumpVariant;
     timestamp: number;
   } | null;
+  /** Optional debug QA telemetry (only rendered when user toggles hidden debug panel via 1.5s Pause long-press). */
+  debugTelemetry?: DebugTelemetry;
 }

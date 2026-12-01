@@ -9,6 +9,7 @@ import {
   MAX_SPEED_MULTIPLIER,
   MISSIONS,
   MORAL_QUIZ_QUESTIONS,
+  MOTION_CONFIG,
   OBSTACLE_SPECS,
   PLAYER_PHYSICS,
   POSITIVE_MORAL_VALUES,
@@ -31,6 +32,7 @@ import type {
   DailyChallengeState,
   EnvironmentDef,
   EnvironmentId,
+  JumpVariant,
   LaneIndex,
   MissionDef,
   MoralCategory,
@@ -39,6 +41,7 @@ import type {
   ObstacleKind,
   PlayerStats,
   PowerUpType,
+  RollVariant,
   StageDef,
 } from './types';
 
@@ -701,33 +704,43 @@ export function computeSupportFloorY(
 
     const oHalfW = spec.width * 0.48;
     const oHalfD = spec.length * 0.5;
-    if (Math.abs(player.x - obs.x) > oHalfW + PLAYER_PHYSICS.playerHalfWidth * 0.65) {
+    if (Math.abs(player.x - obs.x) > oHalfW + PLAYER_PHYSICS.playerHalfWidth * 0.9) {
       continue;
     }
 
     const relZ = player.z - obs.z;
-    if (relZ < -oHalfD - 0.35 || relZ > oHalfD + 0.35) {
+    if (relZ < -oHalfD - 0.35 || relZ > oHalfD + 0.65) {
       continue;
     }
 
     if (obs.kind === 'bus_with_ramp' && spec.rampLength) {
       const rampStartZ = oHalfD;
       const rampEndZ = oHalfD - spec.rampLength;
-      if (relZ >= rampEndZ && relZ <= rampStartZ + 0.35) {
+      if (relZ >= rampEndZ - 0.55 && relZ <= rampStartZ + 0.65) {
         const t = Math.max(0, Math.min(1, (rampStartZ - relZ) / spec.rampLength));
         const rampY = t * spec.roofY;
-        // Smoothly elevate groundY from 0 to roofY when ascending the ramp without teleporting up sheer walls
-        if (player.y >= rampY - 0.35) {
+        // Forgiving ramp ascent: carries the runner smoothly up the inclined ramp even at high speed or mid-ramp entry
+        if (player.y >= rampY - 1.35) {
           maxFloor = Math.max(maxFloor, rampY);
         }
-      } else if (relZ < rampEndZ && relZ >= -oHalfD - 0.35) {
-        // Strict rooftop support: ONLY stand on vehicle roof when player.y >= roofY - 0.25 (zero teleport!)
+      } else if (relZ >= rampEndZ - 1.65 && relZ < rampEndZ - 0.55) {
+        // Seamless ramp-top-to-roof transition lip (prevents clipping bus forehead after climbing ramp)
+        if (player.y >= spec.roofY - 0.85) {
+          maxFloor = Math.max(maxFloor, spec.roofY);
+        }
+      } else if (relZ < rampEndZ - 1.65 && relZ >= -oHalfD - 0.35) {
+        // Rooftop running surface
         if (player.y >= spec.roofY - 0.25) {
           maxFloor = Math.max(maxFloor, spec.roofY);
         }
       }
+    } else if (obs.kind === 'parked_vehicle') {
+      // Low sedan hood/roof: jumping onto a sedan (roofY 1.72m) smoothly mounts the roof from hood height (>= 1.20m)
+      if (player.y >= spec.roofY - 0.52) {
+        maxFloor = Math.max(maxFloor, spec.roofY);
+      }
     } else {
-      // Strict rooftop support: ONLY stand on vehicle roof when player.y >= roofY - 0.25 (zero teleport!)
+      // Strict tall bus/truck rooftop support: ONLY stand on vehicle roof when player.y >= roofY - 0.25 (zero teleport!)
       if (player.y >= spec.roofY - 0.25) {
         maxFloor = Math.max(maxFloor, spec.roofY);
       }
@@ -863,21 +876,31 @@ export function checkObstacleCollision(
     return false;
   }
 
-  // Bus ramp inclined front entry smoothly elevates player to roof
+  // Bus ramp inclined front entry + top lip transition smoothly elevates player to roof without crashing
   if (obstacle.kind === 'bus_with_ramp' && spec.rampLength) {
     const relZ = player.z - obstacle.z;
     const rampStartZ = spec.length * 0.5;
     const rampEndZ = rampStartZ - spec.rampLength;
-    if (relZ >= rampEndZ - 0.25 && relZ <= rampStartZ + 0.35) {
+    const roofH = spec.roofY ?? spec.height;
+    if (relZ >= rampEndZ - 0.65 && relZ <= rampStartZ + 0.65) {
       const t = Math.max(0, Math.min(1, (rampStartZ - relZ) / spec.rampLength));
-      const rampY = t * (spec.roofY ?? spec.height);
-      if (pBottom >= rampY - 0.35) {
+      const rampY = t * roofH;
+      if (pBottom >= rampY - 1.35) {
+        return false;
+      }
+    } else if (relZ >= rampEndZ - 1.65 && relZ < rampEndZ - 0.65) {
+      if (pBottom >= roofH - 0.85) {
         return false;
       }
     }
   }
 
-  // Strict vehicle rooftop split: ONLY safe above roofY - 0.25; below that is a real collision!
+  // Low parked sedan car allows clean roof mounting from hood height (>= roofY - 0.52)
+  if (obstacle.kind === 'parked_vehicle' && spec.roofY && pBottom >= spec.roofY - 0.52) {
+    return false;
+  }
+
+  // Strict tall vehicle rooftop split: ONLY safe above roofY - 0.25; below that is a real collision!
   if (spec.roofY && pBottom >= spec.roofY - 0.25) {
     return false;
   }
@@ -2571,5 +2594,310 @@ export function evaluateHoverboardStance(
     boardPivotX,
   };
 }
+
+// ============================================================================
+// STUNT JUMP & ROLL MOTION HELPERS (MOTION_CONFIG — A1..A5, B1..B4)
+// ============================================================================
+
+export interface JumpKinematicsResult {
+  v0: number;
+  gravityUp: number;
+  gravityDown: number;
+  ascentS: number;
+  descentS: number;
+}
+
+/**
+ * A1: Computes asymmetric jump kinematics (v0, g_up, g_down) from desired peak height H
+ * and total airtime T with g_down = descentRatio * g_up and apex hang duration.
+ */
+export function computeJumpKinematicsFromHeightAndTime(
+  heightM: number,
+  totalAirtimeS: number,
+  descentRatio: number = MOTION_CONFIG.jump.descentGravityRatio,
+  apexHangS: number = MOTION_CONFIG.jump.apexHangS
+): JumpKinematicsResult {
+  const safeH = Math.max(0.2, heightM);
+  const ballisticT = Math.max(0.2, totalAirtimeS - Math.max(0, apexHangS));
+  const ratio = Math.max(1.0, descentRatio);
+  // t_up / t_down = sqrt(g_down / g_up) = sqrt(ratio)
+  const sqrtR = Math.sqrt(ratio);
+  const descentS = ballisticT / (1 + sqrtR);
+  const ascentS = ballisticT - descentS;
+  const gravityUp = (2 * safeH) / (ascentS * ascentS);
+  const gravityDown = gravityUp * ratio;
+  const v0 = gravityUp * ascentS;
+  return { v0, gravityUp, gravityDown, ascentS, descentS };
+}
+
+export type JumpVariantContext = 'normal' | 'low_obstacle' | 'super' | 'spring';
+
+export function isJumpVariantAllowedForAirtime(
+  variant: JumpVariant,
+  predictedAirtimeS: number,
+  isSuperJump: boolean
+): boolean {
+  const cfg = MOTION_CONFIG.jump;
+  switch (variant) {
+    case 'J4':
+      return predictedAirtimeS >= cfg.airtimeMinJ4;
+    case 'J5':
+      return predictedAirtimeS >= cfg.airtimeMinJ5;
+    case 'J6':
+      return predictedAirtimeS >= cfg.airtimeMinJ6;
+    case 'J7':
+      return predictedAirtimeS >= cfg.airtimeMinJ7;
+    case 'J9':
+      return isSuperJump && predictedAirtimeS >= cfg.airtimeMinJ9;
+    default:
+      return true;
+  }
+}
+
+/**
+ * A3–A4: Weighted stunt jump variant selector enforcing airtime gates, super-only J9,
+ * Spring Jump (J1/J3), and max 2 consecutive repeats.
+ */
+export function selectJumpVariant(params: {
+  context: JumpVariantContext;
+  predictedAirtimeS: number;
+  lastVariant: JumpVariant | null;
+  consecutiveCount: number;
+  rng?: () => number;
+}): { variant: JumpVariant; nextConsecutiveCount: number } {
+  const rand = params.rng ?? Math.random;
+  const cfg = MOTION_CONFIG.jump;
+  const isSuper = params.context === 'super';
+
+  if (params.context === 'spring') {
+    let chosen: JumpVariant = rand() < 0.5 ? 'J1' : 'J3';
+    if (
+      params.lastVariant === chosen &&
+      params.consecutiveCount >= cfg.maxConsecutiveRepeats
+    ) {
+      chosen = chosen === 'J1' ? 'J3' : 'J1';
+    }
+    return {
+      variant: chosen,
+      nextConsecutiveCount:
+        params.lastVariant === chosen ? params.consecutiveCount + 1 : 1,
+    };
+  }
+
+  const table: Partial<Record<JumpVariant, number>> =
+    params.context === 'super'
+      ? cfg.weightsSuper
+      : params.context === 'low_obstacle'
+      ? cfg.weightsLowObstacle
+      : cfg.weightsNormal;
+
+  const entries = (Object.entries(table) as [JumpVariant, number][]).filter(
+    ([variant, weight]) =>
+      weight > 0 &&
+      isJumpVariantAllowedForAirtime(variant, params.predictedAirtimeS, isSuper)
+  );
+
+  // Filter out lastVariant if it already hit maxConsecutiveRepeats (2)
+  let pool = entries;
+  if (
+    params.lastVariant &&
+    params.consecutiveCount >= cfg.maxConsecutiveRepeats
+  ) {
+    const withoutRepeat = entries.filter(([v]) => v !== params.lastVariant);
+    if (withoutRepeat.length > 0) {
+      pool = withoutRepeat;
+    }
+  }
+
+  if (pool.length === 0) {
+    const fallback: JumpVariant =
+      params.lastVariant === 'J1' &&
+      params.consecutiveCount >= cfg.maxConsecutiveRepeats
+        ? 'J2'
+        : 'J1';
+    return {
+      variant: fallback,
+      nextConsecutiveCount:
+        params.lastVariant === fallback ? params.consecutiveCount + 1 : 1,
+    };
+  }
+
+  let totalWeight = 0;
+  for (const [, w] of pool) totalWeight += w;
+  let roll = rand() * totalWeight;
+  let chosen: JumpVariant = pool[pool.length - 1][0];
+  for (const [variant, w] of pool) {
+    roll -= w;
+    if (roll <= 0) {
+      chosen = variant;
+      break;
+    }
+  }
+
+  return {
+    variant: chosen,
+    nextConsecutiveCount:
+      params.lastVariant === chosen ? params.consecutiveCount + 1 : 1,
+  };
+}
+
+/**
+ * A4: True for acrobatic flip/spin jump variants that grant «أداء مميز» +5 Values on completion.
+ */
+export function isStyleBonusJumpVariant(variant: JumpVariant | null): boolean {
+  return (
+    variant === 'J4' ||
+    variant === 'J5' ||
+    variant === 'J6' ||
+    variant === 'J9'
+  );
+}
+
+/**
+ * Smooth monotonic 360° horizontal spin curve (0 -> 1) for J4 Spin & Salute:
+ * - Zero start/end angular velocity for silky launch & landing alignment.
+ * - Gracefully lingers around 0.5 (180°, facing the camera) so the mid-air salute is clearly visible.
+ */
+export function evaluateSaluteSpinProgress(
+  rawProgress: number,
+  lingerStrength: number = MOTION_CONFIG.jump.saluteSpinLingerStrength
+): number {
+  const t = Math.max(0, Math.min(1, rawProgress));
+  const s = t * t * (3 - 2 * t);
+  const k = Math.max(0, Math.min(0.85, lingerStrength));
+  return Math.max(0, Math.min(1, s + (k / (2 * Math.PI)) * Math.sin(2 * Math.PI * s)));
+}
+
+/**
+ * Smooth arm-raise envelope (0 -> 1 -> 0) peaking cleanly while facing the camera (~180°)
+ * during J4 360° Spin & Salute so the hand rises briskly to salute and returns before touchdown.
+ */
+export function evaluateSaluteArmEnvelope(rawProgress: number): number {
+  const t = Math.max(0, Math.min(1, rawProgress));
+  if (t <= 0.1 || t >= 0.92) return 0;
+  if (t < 0.34) {
+    const u = (t - 0.1) / 0.24;
+    return u * u * (3 - 2 * u);
+  }
+  if (t <= 0.68) {
+    return 1;
+  }
+  const u = (0.92 - t) / 0.24;
+  return u * u * (3 - 2 * u);
+}
+
+/**
+ * B2–B3: Contextual roll variant selector enforcing R1..R5 rules & max 2 consecutive repeats.
+ */
+export function selectRollVariant(params: {
+  isAirborne: boolean;
+  fromSupermanDive?: boolean;
+  timeSinceLaneChangeS: number;
+  overheadBarrierTravelS: number;
+  bufferedAtLanding: boolean;
+  lastVariant: RollVariant | null;
+  consecutiveCount: number;
+  rng?: () => number;
+}): { variant: RollVariant; durationS: number; nextConsecutiveCount: number } {
+  const cfg = MOTION_CONFIG.roll;
+  const rand = params.rng ?? Math.random;
+
+  let chosen: RollVariant;
+  if (params.isAirborne || params.fromSupermanDive) {
+    chosen = 'R3';
+  } else if (params.overheadBarrierTravelS >= cfg.r4OverheadBarrierMinTravelS) {
+    chosen = 'R4';
+  } else if (params.timeSinceLaneChangeS <= cfg.r2LaneChangeWindowS) {
+    chosen = 'R2';
+  } else if (params.bufferedAtLanding) {
+    chosen = 'R5';
+  } else {
+    chosen = rand() < cfg.r5DefaultChance ? 'R5' : 'R1';
+    if (
+      params.lastVariant === chosen &&
+      params.consecutiveCount >= cfg.maxConsecutiveRepeats
+    ) {
+      chosen = chosen === 'R1' ? 'R5' : 'R1';
+    }
+  }
+
+  const durationS =
+    chosen === 'R4'
+      ? cfg.r4DurationS
+      : chosen === 'R5'
+      ? cfg.r5DurationS
+      : chosen === 'R3'
+      ? cfg.r3ContinueRollS
+      : cfg.totalDurationS;
+
+  return {
+    variant: chosen,
+    durationS,
+    nextConsecutiveCount:
+      params.lastVariant === chosen ? params.consecutiveCount + 1 : 1,
+  };
+}
+
+/**
+ * B4: True when a Roll -> Jump swipe happens in the last 30% of the roll,
+ * cancelling into a +10% Spring Jump (J1 or J3).
+ */
+export function isSpringJumpCancelWindow(
+  rollElapsedS: number,
+  rollDurationS: number
+): boolean {
+  if (rollDurationS <= 0) return false;
+  const progress = rollElapsedS / rollDurationS;
+  return progress >= 1 - MOTION_CONFIG.chaining.rollToJumpLastFraction && progress <= 1.05;
+}
+
+/**
+ * B4: True when a Jump -> Roll swipe occurs during the last 0.15 s of descent,
+ * triggering an instant R3 Dive Roll with zero landing squash.
+ */
+export function isJumpToRollWindow(
+  playerVy: number,
+  heightAboveFloor: number,
+  gravityDown: number = PLAYER_PHYSICS.gravityDown
+): boolean {
+  if (playerVy >= 0 || heightAboveFloor <= 0.01) return false;
+  // Solve 0.5*g*t^2 + |vy|*t - h = 0 for remaining descent time t
+  const vDown = Math.abs(playerVy);
+  const disc = vDown * vDown + 2 * Math.max(1, gravityDown) * heightAboveFloor;
+  const timeToLand = (-vDown + Math.sqrt(disc)) / Math.max(1, gravityDown);
+  return timeToLand <= MOTION_CONFIG.chaining.jumpToRollLastDescentS;
+}
+
+/**
+ * Computes exact ground-anchored local Y, scale, and opacity for the player's contact shadow.
+ * Keeps the shadow strictly locked on floorY + 0.025 regardless of jump height!
+ */
+export function computeGroundShadowTransform(
+  heightAboveFloor: number,
+  rootScale: number = 1.02
+): { localY: number; scale: number; opacity: number } {
+  const h = Math.max(0, heightAboveFloor);
+  const safeScale = Math.max(0.1, rootScale);
+  const localY = (-h + 0.025) / safeScale;
+  const shrink = Math.max(0.42, 1 - h * 0.16);
+  const opacity = Math.max(0.16, 0.78 - h * 0.15);
+  return { localY, scale: shrink, opacity };
+}
+
+/**
+ * Computes subtle vertical COM pivot lift during pitch/roll rotations so head & feet
+ * never clip beneath the floor plane during flips or rolls.
+ */
+export function computeRotationPivotLift(
+  pitchRad: number,
+  rollRad: number,
+  maxLiftM: number = 0.24
+): number {
+  const sinP = Math.abs(Math.sin(pitchRad));
+  const sinR = Math.abs(Math.sin(rollRad));
+  const combined = Math.min(1, Math.max(sinP, sinR * 0.85));
+  return combined * maxLiftM;
+}
+
 
 

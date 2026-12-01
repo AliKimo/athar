@@ -62,10 +62,21 @@ import {
   OPENING_WARMUP_DISTANCE_M,
   overlapsSafeLandingZone,
   pickQuizQuestionForRun,
+  computeGroundShadowTransform,
+  computeJumpKinematicsFromHeightAndTime,
+  computeRotationPivotLift,
+  evaluateSaluteArmEnvelope,
+  evaluateSaluteSpinProgress,
+  isJumpToRollWindow,
+  isJumpVariantAllowedForAirtime,
+  isSpringJumpCancelWindow,
+  isStyleBonusJumpVariant,
   pickSuggestedMoralValue,
   predictJumpAirtime,
+  selectJumpVariant,
   selectLaneSweepCoins,
   selectObstaclePattern,
+  selectRollVariant,
   shiftLane,
   shortestAngleDelta,
   shouldMagnetAttract,
@@ -83,11 +94,13 @@ import {
   BASE_START_SPEED,
   CHARACTER_PRESETS,
   DAILY_CHALLENGES,
+  FAIRNESS_CONFIG,
   GAME_TUNING,
   GHAFLA_OUTRUN_DURATION_S,
   getCharacterPreset,
   MAX_SPEED_MULTIPLIER,
   MORAL_QUIZ_QUESTIONS,
+  MOTION_CONFIG,
   NEGATIVE_MORAL_VALUES,
   OBSTACLE_SPECS,
   PLAYER_PHYSICS,
@@ -100,13 +113,23 @@ import {
   SHOP_ITEMS,
   SPAWNABLE_POWERUPS,
 } from './config';
+import { TrafficManager } from './TrafficManager';
+import {
+  FairnessDirector,
+  computeDifficultyBudgetFor100m,
+  computeReactionTime,
+  createSeededRng,
+  runFairnessSelfTest,
+  validateChunkSolvability,
+  type ValidatorRow,
+} from './FairnessValidator';
 import { createDefaultSave, SaveManager } from './SaveManager';
 import {
   OBSTACLE_PATTERNS,
   OPENING_OBSTACLE_PATTERNS,
   type PatternPrimaryAction,
 } from './patterns';
-import type { PlayerStats } from './types';
+import type { FairnessCounters, JumpVariant, PlayerStats, RollVariant } from './types';
 
 test('lane system strictly clamps within three lanes (-1, 0, 1)', () => {
   assert.equal(clampLane(-5), -1);
@@ -504,19 +527,21 @@ test('three playable character presets match Mohammed, Omar, and Ali designs', (
   );
 
   const mohammed = getCharacterPreset('mohammed');
-  assert.equal(mohammed.customization.primaryColor, '#d92626');
+  assert.equal(mohammed.customization.primaryColor, '#c82218');
+  assert.equal(mohammed.customization.pantsColor, '#1d4db0');
+  assert.equal(mohammed.customization.shoeColor, '#c82218');
   assert.equal(mohammed.customization.accessory, 'sunglasses');
   assert.equal(mohammed.customization.outfitStyle, 'short_sleeve_tee');
 
   const omar = getCharacterPreset('omar');
-  assert.equal(omar.customization.primaryColor, '#f2d61b');
+  assert.equal(omar.customization.primaryColor, '#e6be16');
   assert.equal(omar.customization.accessory, 'headband');
   assert.equal(omar.customization.hairStyle, 'curly_short');
 
   const ali = getCharacterPreset('ali');
-  assert.equal(ali.customization.primaryColor, '#2083d6');
+  assert.equal(ali.customization.primaryColor, '#1d76d8');
   assert.equal(ali.customization.accessory, 'low_cap');
-  assert.equal(ali.customization.pantsColor, '#c9b28a');
+  assert.equal(ali.customization.pantsColor, '#cbb692');
 });
 
 test('biomechanical human sprint gait produces spine counter-torsion, heel-kick recovery, and toe-off drive', () => {
@@ -797,24 +822,26 @@ test('jump flip rules trigger always on super jumps and obstacle clears, ~28% ra
   assert.equal(obstacleRes.shouldFlip, true);
   assert.equal(obstacleRes.direction, 1);
 
-  // Random chance ~28% on regular jumps
+  // Unobstructed regular jumps stay normal (no unprompted flips without obstacle)
   assert.equal(
     shouldTriggerJumpFlip({
       hasHoverboard: false,
       isHighJump: false,
+      clearingObstacle: false,
       previousWasFlip: false,
       rng: () => 0.15,
     }),
-    true
+    false
   );
   assert.equal(
     shouldTriggerJumpFlip({
       hasHoverboard: false,
       isHighJump: false,
+      clearingObstacle: true,
       previousWasFlip: false,
       rng: () => 0.55,
     }),
-    false
+    true
   );
 
   // Occasional ~10% backflip on high/obstacle flips
@@ -1484,7 +1511,7 @@ test('P1/P2 tuning invariants: 16->30 m/s ramp over ~70s, asymmetric snappy jump
 
 test('Subway Surfers jump-cancel fast-drop (-48) queues slide on landing and crisp slide shrinks hitbox by 55%', () => {
   assert.equal(PLAYER_PHYSICS.fastDropForce, -48.0);
-  assert.equal(PLAYER_PHYSICS.slideDuration, 0.62);
+  assert.equal(PLAYER_PHYSICS.slideDuration, 0.65);
   // 55% height reduction: 1.62 * 0.45 = 0.729 -> 0.73
   assert.ok(
     Math.abs(PLAYER_PHYSICS.slidingHeight - PLAYER_PHYSICS.standingHeight * 0.45) < 0.01
@@ -1863,7 +1890,480 @@ test('continuous jump pose phases sum to 1.0 without snaps and landing absorptio
   assert.equal(evaluateLandingAbsorption(1), 0);
 });
 
+test('MOTION_CONFIG stunt jump/roll variant rules, chaining windows, and ground shadow math', () => {
+  // Normal jump kinematics produce ~0.9s airtime (ballistic + apexHangS) and positive v0/gravities
+  const kin = computeJumpKinematicsFromHeightAndTime(
+    2.65,
+    MOTION_CONFIG.jump.normalAirtimeS
+  );
+  assert.ok(kin.v0 > 0 && kin.gravityUp > 0 && kin.gravityDown > 0);
+  assert.ok(
+    Math.abs(kin.ascentS + kin.descentS + MOTION_CONFIG.jump.apexHangS - MOTION_CONFIG.jump.normalAirtimeS) < 0.001
+  );
+  const predicted = predictJumpAirtime(kin.v0, kin.gravityUp, kin.gravityDown);
+  assert.ok(
+    predicted >= 0.82 && predicted <= 0.96,
+    `Expected ~${MOTION_CONFIG.jump.normalAirtimeS}s airtime, got ${predicted}`
+  );
 
+  // Airtime gates for acrobatic jump variants & super-only J9
+  assert.equal(isJumpVariantAllowedForAirtime('J4', MOTION_CONFIG.jump.airtimeMinJ4 - 0.05, false), false);
+  assert.equal(isJumpVariantAllowedForAirtime('J4', MOTION_CONFIG.jump.airtimeMinJ4 + 0.05, false), true);
+  assert.equal(isJumpVariantAllowedForAirtime('J5', MOTION_CONFIG.jump.airtimeMinJ5 - 0.05, false), false);
+  assert.equal(isJumpVariantAllowedForAirtime('J5', MOTION_CONFIG.jump.airtimeMinJ5 + 0.05, false), true);
+  assert.equal(isJumpVariantAllowedForAirtime('J6', MOTION_CONFIG.jump.airtimeMinJ6 - 0.05, false), false);
+  assert.equal(isJumpVariantAllowedForAirtime('J6', MOTION_CONFIG.jump.airtimeMinJ6 + 0.05, false), true);
+  assert.equal(isJumpVariantAllowedForAirtime('J7', MOTION_CONFIG.jump.airtimeMinJ7 - 0.05, false), false);
+  assert.equal(isJumpVariantAllowedForAirtime('J7', MOTION_CONFIG.jump.airtimeMinJ7 + 0.05, false), true);
+  assert.equal(isJumpVariantAllowedForAirtime('J9', MOTION_CONFIG.jump.airtimeMinJ9 + 0.1, false), false, 'J9 requires super jump');
+  assert.equal(isJumpVariantAllowedForAirtime('J9', MOTION_CONFIG.jump.airtimeMinJ9 + 0.1, true), true);
 
+  // Max 2 consecutive repeats enforced on jump selector
+  const rng = createSeededRng(42);
+  let lastJ: 'J1' | 'J2' | 'J3' | 'J4' | 'J5' | 'J6' | 'J7' | 'J8' | 'J9' | null = null;
+  let streakJ = 0;
+  for (let i = 0; i < 60; i++) {
+    const pick = selectJumpVariant({
+      context: 'normal',
+      predictedAirtimeS: 0.92,
+      lastVariant: lastJ,
+      consecutiveCount: streakJ,
+      rng,
+    });
+    assert.ok(pick.nextConsecutiveCount <= MOTION_CONFIG.jump.maxConsecutiveRepeats);
+    lastJ = pick.variant;
+    streakJ = pick.nextConsecutiveCount;
+  }
 
+  // Style bonus applies only to acrobatic flip/spin variants
+  assert.equal(isStyleBonusJumpVariant('J4'), true);
+  assert.equal(isStyleBonusJumpVariant('J5'), true);
+  assert.equal(isStyleBonusJumpVariant('J6'), true);
+  assert.equal(isStyleBonusJumpVariant('J9'), true);
+  assert.equal(isStyleBonusJumpVariant('J1'), false);
+  assert.equal(isStyleBonusJumpVariant('J2'), false);
 
+  // Contextual roll selection: airborne -> R3, long overhead (>1.2s) -> R4, recent lane change (<=0.20s) -> R2, buffered -> R5
+  assert.equal(
+    selectRollVariant({
+      isAirborne: true,
+      timeSinceLaneChangeS: 1,
+      overheadBarrierTravelS: 0,
+      bufferedAtLanding: false,
+      lastVariant: null,
+      consecutiveCount: 0,
+    }).variant,
+    'R3'
+  );
+  assert.equal(
+    selectRollVariant({
+      isAirborne: false,
+      timeSinceLaneChangeS: 1,
+      overheadBarrierTravelS: 1.4,
+      bufferedAtLanding: false,
+      lastVariant: null,
+      consecutiveCount: 0,
+    }).variant,
+    'R4'
+  );
+  assert.equal(
+    selectRollVariant({
+      isAirborne: false,
+      timeSinceLaneChangeS: 0.12,
+      overheadBarrierTravelS: 0,
+      bufferedAtLanding: false,
+      lastVariant: null,
+      consecutiveCount: 0,
+    }).variant,
+    'R2'
+  );
+  assert.equal(
+    selectRollVariant({
+      isAirborne: false,
+      timeSinceLaneChangeS: 1,
+      overheadBarrierTravelS: 0,
+      bufferedAtLanding: true,
+      lastVariant: null,
+      consecutiveCount: 0,
+    }).variant,
+    'R5'
+  );
+
+  // Chaining windows: Roll->Jump last 30% & Jump->Roll last 0.15s of descent
+  assert.equal(isSpringJumpCancelWindow(0.2, 0.65), false);
+  assert.equal(isSpringJumpCancelWindow(0.5, 0.65), true);
+  assert.equal(isJumpToRollWindow(5, 0.4), false); // still ascending
+  assert.equal(isJumpToRollWindow(-12, 0.5), true); // ~0.04s to land <= 0.15s
+  assert.equal(isJumpToRollWindow(-4, 2.5), false); // > 0.15s to land
+
+  // Ground shadow stays pinned at floor regardless of jump height & pivot lift stays non-negative
+  const groundLow = computeGroundShadowTransform(0, 1.02);
+  const groundHigh = computeGroundShadowTransform(3.0, 1.02);
+  assert.ok(Math.abs(groundLow.localY * 1.02 - 0.025) < 0.001);
+  assert.ok(Math.abs(groundHigh.localY * 1.02 + 3.0 - 0.025) < 0.001);
+  assert.ok(groundHigh.scale < groundLow.scale && groundHigh.opacity < groundLow.opacity);
+  assert.equal(computeRotationPivotLift(0, 0), 0);
+  assert.ok(computeRotationPivotLift(Math.PI * 0.5, 0) > 0.2);
+});
+
+test('TrafficManager enforces far-only spawning, car-following headway, zero overlaps, real warnings, and revive clearance', () => {
+  const counters = {
+    CHUNK_REJECTED: 0,
+    UNFAIR_PATTERN_REJECTED: 0,
+    CHUNK_RETRIES: 0,
+    FALLBACK_USED: 0,
+    OVERLAP_RESOLVED: 0,
+    SPAWN_REJECTED: 0,
+  };
+  const tm = new TrafficManager(counters, createSeededRng(77));
+  const farDist = 110;
+
+  // Far-only spawn places vehicle at >= farDist + 20
+  const first = tm.trySpawnVehicle({
+    lane: 0,
+    kind: 'moving_vehicle',
+    cameraFarOrFogEnd: farDist,
+  });
+  assert.equal(first.spawned, true);
+  assert.ok(first.vehicle && first.vehicle.s >= farDist + FAIRNESS_CONFIG.traffic.spawnBeyondFarExtraM);
+  assert.equal(tm.getFrustumSpawnViolations(), 0);
+
+  // Immediate second spawn in same lane is rejected by cooldown
+  const second = tm.trySpawnVehicle({
+    lane: 0,
+    kind: 'moving_vehicle',
+    cameraFarOrFogEnd: farDist,
+  });
+  assert.equal(second.spawned, false);
+  assert.equal(second.reason, 'cooldown');
+  assert.ok(counters.SPAWN_REJECTED >= 1);
+
+  // Advance time past cooldown (using <=0.1s substeps as TrafficManager clamps dt to 0.1s), spawn follower, simulate 140 frames
+  for (let step = 0; step < 50; step++) {
+    tm.update(0.05, 22);
+  }
+  const follower = tm.trySpawnVehicle({
+    lane: 0,
+    kind: 'moving_bus',
+    cameraFarOrFogEnd: farDist,
+  });
+  assert.equal(follower.spawned, true);
+
+  let warningSawRealVehicle = false;
+  for (let i = 0; i < 140; i++) {
+    tm.update(1 / 30, 22);
+    assert.equal(tm.countActiveOverlaps(), 0, 'Vehicles must never overlap');
+    const warnings = tm.getRealVehicleWarnings(22);
+    if (warnings.length > 0) {
+      warningSawRealVehicle = true;
+      assert.equal(warnings[0].lane, 0);
+    }
+  }
+  assert.equal(warningSawRealVehicle, true, 'Real approaching vehicle must trigger 1.2–3.0s warning');
+
+  // Revive clearance removes any vehicle within 40m ahead
+  tm.reset();
+  const near = tm.trySpawnVehicle({
+    lane: -1,
+    kind: 'moving_vehicle',
+    cameraFarOrFogEnd: 10, // spawns at 30m (inside 40m revive clear window)
+  });
+  assert.equal(near.spawned, true);
+  const cleared = tm.clearAheadOnRevive(FAIRNESS_CONFIG.grace.reviveClearVehiclesAheadM);
+  assert.equal(cleared, 1);
+  assert.equal(tm.getActiveCount(), 0);
+});
+
+test('FairnessValidator, FairnessDirector, and 10,000-row self-test guarantee zero unsolvable rows and zero traffic overlaps', () => {
+  // Reaction time scales linearly 1.6s -> 1.2s and never drops below 1.2s
+  const tStart = computeReactionTime(GAME_TUNING.speed.baseStartSpeed);
+  const tMax = computeReactionTime(GAME_TUNING.speed.maxSpeed);
+  const tOver = computeReactionTime(GAME_TUNING.speed.maxSpeed + 20);
+  assert.ok(Math.abs(tStart - FAIRNESS_CONFIG.validator.reactionTimeStartS) < 0.001);
+  assert.ok(Math.abs(tMax - FAIRNESS_CONFIG.validator.reactionTimeMaxSpeedS) < 0.001);
+  assert.ok(tOver >= FAIRNESS_CONFIG.validator.reactionTimeMinS);
+
+  // 100m difficulty budget scales from 6 -> 14 over 1500m
+  assert.equal(computeDifficultyBudgetFor100m(0), FAIRNESS_CONFIG.validator.budgetStart);
+  assert.equal(computeDifficultyBudgetFor100m(1500), FAIRNESS_CONFIG.validator.budgetMax);
+
+  // All-blocked row is rejected as unsolvable
+  const blockedRows: ValidatorRow[] = [
+    {
+      s: 45,
+      cells: { [-1]: 'fullBlock', [0]: 'fullBlock', [1]: 'fullBlock' },
+      obstacleKinds: { [-1]: 'parked_bus', [0]: 'parked_bus', [1]: 'parked_bus' },
+      isBreather: false,
+      difficultyCost: 6,
+      dominantAction: 'lane',
+    },
+  ];
+  const blockedCheck = validateChunkSolvability(blockedRows, 24, {
+    lane: 0,
+    lastAction: 'none',
+    lockoutUntilS: 0,
+    lastLaneChangeT: -10,
+    lastLaneChangeDir: 0,
+  });
+  assert.equal(blockedCheck.solvable, false);
+
+  // Forced 0.9s zig-zag (lane 0 -> lane 1 -> lane 0 within < 0.9s) is rejected
+  const zigZagRows: ValidatorRow[] = [
+    {
+      s: 20,
+      cells: { [-1]: 'fullBlock', [0]: 'fullBlock', [1]: 'empty' },
+      obstacleKinds: { [-1]: 'parked_bus', [0]: 'parked_bus', [1]: null },
+      isBreather: false,
+      difficultyCost: 4,
+      dominantAction: 'lane',
+    },
+    {
+      s: 32, // 12m at 24 m/s = 0.5s (< 0.9s zig-zag rule)
+      cells: { [-1]: 'empty', [0]: 'fullBlock', [1]: 'fullBlock' },
+      obstacleKinds: { [-1]: null, [0]: 'parked_bus', [1]: 'parked_bus' },
+      isBreather: false,
+      difficultyCost: 4,
+      dominantAction: 'lane',
+    },
+  ];
+  const zigCheck = validateChunkSolvability(zigZagRows, 24, {
+    lane: 0,
+    lastAction: 'none',
+    lockoutUntilS: 0,
+    lastLaneChangeT: -10,
+    lastLaneChangeDir: 0,
+  });
+  assert.equal(zigCheck.solvable, false);
+
+  // FairnessDirector produces solvable chunks with lane-mode exclusivity (static vs traffic)
+  const counters = {
+    CHUNK_REJECTED: 0,
+    UNFAIR_PATTERN_REJECTED: 0,
+    CHUNK_RETRIES: 0,
+    FALLBACK_USED: 0,
+    OVERLAP_RESOLVED: 0,
+    SPAWN_REJECTED: 0,
+  };
+  const director = new FairnessDirector(counters, createSeededRng(101));
+  const chunk = director.generateValidatedChunk({
+    startS: 50,
+    rowCount: 3,
+    distanceM: 250,
+    playerSpeed: 26,
+    startState: {
+      lane: 0,
+      lastAction: 'none',
+      lockoutUntilS: 0,
+      lastLaneChangeT: -10,
+      lastLaneChangeDir: 0,
+    },
+    dynamicVehicles: [],
+    trafficEnabled: true,
+  });
+  assert.ok(chunk.rows.length > 0 && chunk.path.length === chunk.rows.length);
+  for (const row of chunk.rows) {
+    for (const lane of [-1, 0, 1] as const) {
+      if (chunk.laneModes[lane] === 'traffic') {
+        assert.equal(
+          row.obstacleKinds[lane],
+          null,
+          'Traffic-mode lane must never contain static obstacles in the same chunk (A6)'
+        );
+      }
+    }
+  }
+
+  // Full 10,000-row headless self-test (C3)
+  const report = runFairnessSelfTest(10000, 2026);
+  assert.equal(report.rowsTested, 10000);
+  assert.equal(report.unsolvableRows, 0, 'Self-test must have 0 unsolvable rows');
+  assert.equal(report.vehicleOverlaps, 0, 'Self-test must have 0 vehicle overlaps');
+  assert.equal(report.frustumSpawns, 0, 'Self-test must have 0 frustum spawns');
+  assert.equal(report.passed, true, '10,000-row fairness self-test must pass');
+});
+
+test('per-character eye-hiding accessory persistence saves headband, sunglasses, medical_glasses, low_cap, and none independently per character', () => {
+  let save = createDefaultSave();
+  assert.equal(save.customization.characterId, 'mohammed');
+  assert.equal(save.characterAccessories?.mohammed, 'sunglasses');
+  assert.equal(save.characterAccessories?.omar, 'headband');
+  assert.equal(save.characterAccessories?.ali, 'low_cap');
+
+  // Updating Mohammed to opaque medical_glasses must not alter Omar or Ali
+  save = SaveManager.updateCustomization(save, { accessory: 'medical_glasses' });
+  assert.equal(save.customization.accessory, 'medical_glasses');
+  assert.equal(save.characterAccessories?.mohammed, 'medical_glasses');
+  assert.equal(save.characterAccessories?.omar, 'headband');
+  assert.equal(save.characterAccessories?.ali, 'low_cap');
+
+  // Switching to Omar restores Omar's headband and keeps Mohammed's medical_glasses
+  save = SaveManager.selectCharacter(save, 'omar');
+  assert.equal(save.customization.characterId, 'omar');
+  assert.equal(save.customization.accessory, 'headband');
+  assert.equal(save.characterAccessories?.mohammed, 'medical_glasses');
+
+  // Setting Omar to low_cap, then switching to Ali keeps Ali's low_cap independently
+  save = SaveManager.updateCustomization(save, { accessory: 'low_cap' });
+  assert.equal(save.characterAccessories?.omar, 'low_cap');
+
+  save = SaveManager.selectCharacter(save, 'ali');
+  assert.equal(save.customization.characterId, 'ali');
+  assert.equal(save.customization.accessory, 'low_cap');
+
+  // Setting Ali to none persists none for Ali only
+  save = SaveManager.updateCustomization(save, { accessory: 'none' });
+  assert.equal(save.customization.accessory, 'none');
+  assert.equal(save.characterAccessories?.ali, 'none');
+
+  // Switching back to Mohammed restores Mohammed's saved medical_glasses
+  save = SaveManager.selectCharacter(save, 'mohammed');
+  assert.equal(save.customization.accessory, 'medical_glasses');
+
+  // Switching back to Omar restores Omar's saved low_cap
+  save = SaveManager.selectCharacter(save, 'omar');
+  assert.equal(save.customization.accessory, 'low_cap');
+});
+
+test('J4 360-degree spin and salute lingers facing camera at 180°, peaks salute arm cleanly, and triggers occasionally on normal jumps', () => {
+  assert.equal(evaluateSaluteSpinProgress(0), 0);
+  assert.ok(Math.abs(evaluateSaluteSpinProgress(0.5) - 0.5) < 1e-6);
+  assert.equal(evaluateSaluteSpinProgress(1), 1);
+
+  // Strictly monotonic across [0, 1] with slower angular speed facing camera at 0.5 than during turn-in at 0.25
+  let prev = -1;
+  for (let i = 0; i <= 40; i++) {
+    const p = evaluateSaluteSpinProgress(i / 40);
+    assert.ok(p >= prev - 1e-9, `Spin progress must never reverse at step ${i}`);
+    prev = p;
+  }
+  const midSpeed =
+    evaluateSaluteSpinProgress(0.55) - evaluateSaluteSpinProgress(0.45);
+  const turnInSpeed =
+    evaluateSaluteSpinProgress(0.3) - evaluateSaluteSpinProgress(0.2);
+  assert.ok(
+    midSpeed < turnInSpeed,
+    `Expected camera-facing linger around 180° (midSpeed=${midSpeed.toFixed(4)} < turnInSpeed=${turnInSpeed.toFixed(4)})`
+  );
+
+  // Salute arm envelope is 0 at launch/landing and 1.0 during camera-facing salute beat
+  assert.equal(evaluateSaluteArmEnvelope(0), 0);
+  assert.equal(evaluateSaluteArmEnvelope(0.5), 1);
+  assert.equal(evaluateSaluteArmEnvelope(1), 0);
+
+  // Normal jump airtime (~0.70s) allows J4 and occasionally selects it without spamming
+  const normalAir = predictJumpAirtime(
+    PLAYER_PHYSICS.jumpVelocity,
+    PLAYER_PHYSICS.gravity,
+    PLAYER_PHYSICS.gravityDown,
+    MOTION_CONFIG.jump.apexHangS
+  );
+  assert.equal(isJumpVariantAllowedForAirtime('J4', normalAir, false), true);
+
+  let seed = 42;
+  const rng = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  let j4Count = 0;
+  let last: 'J1' | 'J2' | 'J3' | 'J4' | 'J5' | 'J6' | 'J7' | 'J8' | 'J9' | null = null;
+  let streak = 0;
+  for (let i = 0; i < 200; i++) {
+    const res = selectJumpVariant({
+      context: 'normal',
+      predictedAirtimeS: normalAir,
+      lastVariant: last,
+      consecutiveCount: streak,
+      rng,
+    });
+    if (res.variant === 'J4') j4Count++;
+    last = res.variant;
+    streak = res.nextConsecutiveCount;
+  }
+  assert.ok(
+    j4Count >= 18 && j4Count <= 80,
+    `Expected J4 spin-and-salute to occur occasionally on normal jumps, got ${j4Count}/200`
+  );
+});
+
+test('all road vehicles stay stationary in gameplay when movingVehiclesEnabled is false', () => {
+  assert.equal(
+    FAIRNESS_CONFIG.traffic.movingVehiclesEnabled,
+    false,
+    'Moving vehicles must be disabled so all cars/buses/trucks stay stationary'
+  );
+  const director = new FairnessDirector(
+    {
+      UNFAIR_PATTERN_REJECTED: 0,
+      CHUNK_RETRIES: 0,
+      OVERLAP_RESOLVED: 0,
+      SPAWN_REJECTED: 0,
+    },
+    createSeededRng(12345)
+  );
+  const chunk = director.generateValidatedChunk({
+    startS: 40,
+    rowCount: 12,
+    playerSpeed: 20,
+    distanceM: 500,
+    startState: {
+      lane: 0,
+      lastAction: 'none',
+      lockoutUntilS: 0,
+      lastLaneChangeT: -10,
+      lastLaneChangeDir: 0,
+    },
+    dynamicVehicles: [],
+    trafficEnabled: FAIRNESS_CONFIG.traffic.movingVehiclesEnabled,
+  });
+  for (const row of chunk.rows) {
+    for (const lane of [-1, 0, 1] as const) {
+      const kind = row.obstacleKinds[lane];
+      assert.notEqual(kind, 'moving_vehicle');
+      assert.notEqual(kind, 'moving_bus');
+      assert.notEqual(kind, 'moving_truck');
+    }
+  }
+});
+
+test('bus_with_ramp climbing & ramp-to-roof transition never collide at high speed and parked_vehicle roof mounts cleanly', () => {
+  const rampBus = { kind: 'bus_with_ramp' as const, x: 0, z: -8.5 };
+  let playerY = 0;
+
+  // Simulate stepping across the entire ramp & bus roof at 30 m/s with coarse 50ms frames (1.5m/frame!)
+  for (let step = 0; step < 16; step++) {
+    rampBus.z += 1.5; // Obstacle advances toward player at z = 0
+    const floorY = computeSupportFloorY({ x: 0, y: playerY, z: 0 }, [rampBus]);
+    if (floorY > playerY) {
+      playerY = floorY;
+    }
+    const collided = checkObstacleCollision(
+      { x: 0, y: playerY, z: 0, isSliding: false },
+      rampBus
+    );
+    assert.equal(
+      collided,
+      false,
+      `Must smoothly climb bus_with_ramp without colliding at step=${step}, obsZ=${rampBus.z.toFixed(2)}, playerY=${playerY.toFixed(2)}`
+    );
+  }
+  assert.ok(
+    playerY >= OBSTACLE_SPECS.bus_with_ramp.roofY! - 0.05,
+    'Runner must reach full bus rooftop height after climbing ramp'
+  );
+
+  // Low parked sedan (roofY 1.72) mounts cleanly when jumping above hood height (1.25m)
+  const sedan = { kind: 'parked_vehicle' as const, x: 0, z: 0 };
+  assert.equal(
+    computeSupportFloorY({ x: 0, y: 1.25, z: 0 }, [sedan]),
+    OBSTACLE_SPECS.parked_vehicle.roofY
+  );
+  assert.equal(
+    checkObstacleCollision({ x: 0, y: 1.25, z: 0, isSliding: false }, sedan),
+    false
+  );
+  // Running at ground level into a parked sedan still collides
+  assert.equal(
+    checkObstacleCollision({ x: 0, y: 0, z: 0, isSliding: false }, sedan),
+    true
+  );
+});

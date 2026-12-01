@@ -19,6 +19,309 @@ import type {
 } from './types';
 
 /**
+ * Procedural Stunt Jump & Roll Motion Configuration (MOTION_CONFIG).
+ * Every timing, height ratio, weight, camera response, and chaining constant
+ * is exposed here for instant tuning. All rotations apply strictly to the
+ * visual root about the hips center-of-mass (COM) without altering hitboxes.
+ */
+export const MOTION_CONFIG = {
+  general: {
+    /** Reference standing character height H in world meters. */
+    characterHeightM: 1.62,
+    /** Center-of-mass (hips) height as a fraction of standing height H. */
+    comHeightRatio: 0.54,
+    /** Minimum animation crossfade blend duration between states (seconds). */
+    crossfadeMinS: 0.06,
+    /** Maximum animation crossfade blend duration between states (seconds). */
+    crossfadeMaxS: 0.1,
+    /** Input buffer window allowing jump/roll swipes up to 0.12 s before valid. */
+    inputBufferS: 0.12,
+    /** Coyote time allowing jumps up to 0.08 s after leaving a ledge/roof. */
+    coyoteTimeS: 0.08,
+    /** Pause button long-press duration (seconds) to toggle the hidden QA debug panel. */
+    debugLongPressS: 1.5,
+  },
+  jump: {
+    /** Phase 1: pre-jump anticipation crouch duration (seconds). */
+    anticipationS: 0.08,
+    /** Phase 1: vertical anticipation squash (-12% Y). */
+    anticipationSquashY: -0.12,
+    /** Phase 2: launch extension duration (seconds). */
+    takeoffS: 0.06,
+    /** Phase 2: vertical takeoff stretch (+8% Y). */
+    takeoffStretchY: 0.08,
+    /** Target normal jump total airtime reference (seconds). */
+    normalAirtimeS: 0.9,
+    /** Target super jump total airtime reference (seconds). */
+    superAirtimeS: 1.4,
+    /** Idealized ascent share of airborne time (~40%). */
+    ascentFraction: 0.4,
+    /** Idealized descent share of airborne time (~60%). */
+    descentFraction: 0.6,
+    /** Phase 4: apex hang duration with reduced gravity (seconds). */
+    apexHangS: 0.08,
+    /** Gravity multiplier applied during apex hang window (0..1). */
+    apexGravityScale: 0.42,
+    /** Ratio g_down / g_up so descent is snappier than ascent (~1.5x). */
+    descentGravityRatio: 1.5,
+    /** Phase 6: landing squash duration (seconds). */
+    landingSquashS: 0.1,
+    /** Phase 6: vertical landing squash (-14% Y). */
+    landingSquashY: -0.14,
+    /** Phase 6: subtle downward camera dip on landing (-4% of H). */
+    landingCameraDipRatioH: 0.04,
+    /** Camera recovery time after landing dip (seconds). */
+    landingCameraRecoverS: 0.15,
+    /** Phase 7: smooth spring recovery back into run cycle (seconds). */
+    recoveryS: 0.1,
+    /** Jump height presets expressed in multiples of character height H. */
+    heightNormalH: 1.5,
+    heightLongH: 1.8,
+    heightSuperH: 3.0,
+    /** Always-on golden foot glow duration at takeoff (seconds). */
+    takeoffGlowS: 0.15,
+    /** Warm golden foot takeoff glow hex color. */
+    takeoffGlowColor: '#ffd466',
+    /** Minimum & maximum tiny sparkle stars spawned near jump apex. */
+    apexSparkleMin: 3,
+    apexSparkleMax: 6,
+    /** Temporary FOV boost (+2 deg) on jump takeoff, returning smoothly at landing. */
+    takeoffFovBoostDeg: 2.0,
+    /** Vertical camera follow ratio on normal jumps (0 = grounded horizon stability). */
+    normalCameraFollowY: 0.0,
+    /** Vertical camera follow ratio on super jumps (60% of player elevation). */
+    superCameraFollowY: 0.6,
+    /** Minimum predicted airtime gates (seconds) per acrobatic jump variant. */
+    airtimeMinJ4: 0.62,
+    airtimeMinJ5: 0.8,
+    airtimeMinJ6: 0.8,
+    airtimeMinJ7: 1.0,
+    airtimeMinJ9: 1.2,
+    /** J4 360° Spin & Salute: linger strength around 180° (0..0.85) so the player clearly sees the salute facing the camera. */
+    saluteSpinLingerStrength: 0.72,
+    /** J4 360° Spin & Salute: subtle greeting wave cycles during the salute beat. */
+    saluteWaveCycles: 1.5,
+    /** J1 Standard Spread arm abduction angle (degrees) and forward torso lean (degrees). */
+    spreadArmAngleDeg: 60,
+    spreadLeanDeg: 8,
+    /** J3 Star Jump peak X-pose hold duration (seconds). */
+    starJumpHoldS: 0.15,
+    /** J5 Back Flip rotation completion duration (seconds). */
+    backflipDurationS: 0.45,
+    /** Fraction of total airtime by which flips must complete so runner lands upright. */
+    flipFinishFraction: 0.85,
+    /** J8 Cannonball Tuck peak tuck hold duration (seconds). */
+    cannonballTuckS: 0.3,
+    /** Maximum consecutive repeats allowed for the exact same jump variant. */
+    maxConsecutiveRepeats: 2,
+    /** Weighted variant selection tables (percentages) per jump context. */
+    weightsNormal: {
+      J1: 29,
+      J2: 18,
+      J3: 12,
+      J4: 18,
+      J5: 10,
+      J6: 8,
+      J8: 5,
+    },
+    weightsLowObstacle: {
+      J2: 32,
+      J5: 25,
+      J6: 25,
+      J4: 18,
+    },
+    weightsSuper: {
+      J5: 22,
+      J6: 18,
+      J7: 18,
+      J9: 16,
+      J3: 12,
+      J4: 14,
+    },
+    /** Optional cosmetic style bonus on completed flips/spins (J4, J5, J6, J9). */
+    styleBonusEnabled: true,
+    /** Bonus «رصيد القيم» awarded on completed flip/spin. */
+    styleBonusValues: 5,
+    /** Arabic toast label shown on completed flip/spin. */
+    styleBonusLabelAr: 'أداء مميز',
+  },
+  roll: {
+    /** Total roll duration (seconds): 0.08 entry + 0.45 tumble + 0.12 spring-up. */
+    totalDurationS: 0.65,
+    /** Entry crouch/tuck duration (seconds). */
+    entryS: 0.08,
+    /** Core tumble/slide phase duration (seconds). */
+    tumbleS: 0.45,
+    /** Spring-up recovery phase duration (seconds). */
+    springUpS: 0.12,
+    /** Duration (seconds) the low hitbox stays active during roll (>= 0.55 s). */
+    lowHitboxDurationS: 0.56,
+    /** Low hitbox height as a ratio of standing height H (~0.45 H). */
+    lowHitboxHeightRatio: 0.45,
+    /** Camera vertical dip during standard roll (-5% of H). */
+    cameraDipRatioH: 0.05,
+    /** Stronger camera vertical dip on airborne Dive Roll R3 (-7% of H). */
+    diveCameraDipRatioH: 0.07,
+    /** Slight camera pull-back (meters) during rolls so >= 85% of model remains visible. */
+    cameraPullBackM: 0.48,
+    /** Camera recovery time after roll dip (seconds). */
+    cameraRecoverS: 0.15,
+    /** Subtle camera roll tilt during rolls (±3 degrees). */
+    cameraTiltDeg: 3.0,
+    /** Minimum fraction of character model height kept inside viewport during rolls. */
+    minModelVisibleRatio: 0.85,
+    /** R1 Forward Somersault spring-up hop height (+10% of H). */
+    r1SpringUpHopRatioH: 0.1,
+    /** R1 Forward Somersault rotation angles (degrees) triggering ground dust puffs. */
+    r1DustAnglesDeg: [0, 120, 240] as readonly number[],
+    /** R2 Side Barrel Roll triggers when a lane change occurred within this window (seconds). */
+    r2LaneChangeWindowS: 0.2,
+    /** R3 Dive Roll fast-fall gravity multiplier (~2.5x normal gravity). */
+    r3FastFallGravityMult: 2.5,
+    /** R3 Dive Roll ground roll continuation duration after impact (seconds). */
+    r3ContinueRollS: 0.45,
+    /** R4 Low Slide total duration (seconds) for long overhead barriers (> 1.2 s travel). */
+    r4DurationS: 0.7,
+    /** Minimum overhead barrier travel duration (seconds) that triggers R4 Low Slide. */
+    r4OverheadBarrierMinTravelS: 1.2,
+    /** R5 Quick Roll compact duration (seconds). */
+    r5DurationS: 0.45,
+    /** Default probability (20%) to pick R5 Quick Roll on normal flat ground. */
+    r5DefaultChance: 0.2,
+    /** Maximum consecutive repeats allowed for the exact same roll variant. */
+    maxConsecutiveRepeats: 2,
+  },
+  chaining: {
+    /** Jump -> Roll within last 0.15 s of descent cancels landing squash straight into R3 Dive Roll. */
+    jumpToRollLastDescentS: 0.15,
+    /** Roll -> Jump within last 30% of roll cancels into a Spring Jump. */
+    rollToJumpLastFraction: 0.3,
+    /** Spring Jump vertical height bonus (+10%). */
+    springJumpHeightBoostRatio: 0.1,
+  },
+  cameraAndVfx: {
+    /** Distance (meters) from camera near-plane where bridges, gates, and vehicles alpha-fade. */
+    nearPlaneFadeDistanceM: 3.0,
+    /** Minimum vertical clearance kept below overhead structures so camera never clips inside geometry. */
+    overheadClearanceMarginM: 0.42,
+    /** Mobile particle pool cap for smooth 60 FPS performance. */
+    mobileParticleCap: 68,
+  },
+} as const;
+
+/**
+ * Traffic Integrity, Solvability Validator & QA Configuration (FAIRNESS_CONFIG).
+ * Controls TrafficManager car-following/headway, BFS chunk solvability checks,
+ * dynamic reaction time scaling, 100 m difficulty budgets, and grace periods.
+ */
+export const FAIRNESS_CONFIG = {
+  traffic: {
+    /** Global switch for oncoming moving vehicles. Set to false to keep all road vehicles 100% stationary. */
+    movingVehiclesEnabled: false,
+    /** Allowed per-lane speed variation (±10% around lane base speed). */
+    speedVariationFraction: 0.1,
+    /** Time headway (seconds) for car-following: headway = max(minGap, speed * headwayTimeS). */
+    headwayTimeS: 1.2,
+    /** Minimum bumper-to-bumper gap between consecutive vehicles in the same lane (world units). */
+    minGap: 12.0,
+    /** Extra buffer beyond camera far/fog distance before spawning a moving vehicle (world units). */
+    spawnBeyondFarExtraM: 20.0,
+    /** Minimum distance behind player before despawning a moving vehicle (world units). */
+    despawnBehindPlayerM: 30.0,
+    /** Earliest predicted contact time (seconds) that triggers «مركبة قادمة!» warning. */
+    warningMaxTimeS: 3.0,
+    /** Latest predicted contact time (seconds) that keeps «مركبة قادمة!» warning active. */
+    warningMinTimeS: 1.2,
+    /** Fixed base speed band (m/s) per lane so vehicles in a lane stay consistent. */
+    laneBaseSpeeds: {
+      [-1]: 11.2,
+      [0]: 13.0,
+      [1]: 10.4,
+    } as Record<-1 | 0 | 1, number>,
+    /** Fixed travel direction per lane (+1 = oncoming toward player along +Z). */
+    laneDirections: {
+      [-1]: 1,
+      [0]: 1,
+      [1]: 1,
+    } as Record<-1 | 0 | 1, 1 | -1>,
+    /** Hard cap on simultaneous active TrafficManager vehicles. */
+    maxActiveVehicles: 12,
+    /** Smooth deceleration rate (1/s) when a follower approaches a leader's headway. */
+    smoothBrakeRate: 9.0,
+    /** Minimum spawn cooldown (seconds) between moving vehicle spawns on the same lane. */
+    perLaneSpawnCooldownS: 2.2,
+  },
+  validator: {
+    /** Number of lanes in the grid model. */
+    laneCount: 3,
+    /** Maximum number of fullBlock lanes permitted in any single row. */
+    maxFullBlockPerRow: 2,
+    /** Minimum time required to shift 1 lane safely (seconds). */
+    laneShiftOneS: 0.25,
+    /** Minimum time required to shift 2 lanes safely (seconds). */
+    laneShiftTwoS: 0.5,
+    /** Post-jump action lockout buffer added to airtime (seconds). */
+    jumpLockoutExtraS: 0.1,
+    /** Base roll action duration for lockout calculation (seconds). */
+    rollLockoutS: 0.65,
+    /** Post-roll action lockout buffer (seconds). */
+    rollLockoutExtraS: 0.1,
+    /** Minimum recovery gap (seconds) between two different action types after lockout ends. */
+    differentActionGapS: 0.3,
+    /** Window (seconds) prohibiting forced double lane-change zig-zags (L->R->L or R->L->R). */
+    zigzagWindowS: 0.9,
+    /** Maximum generation retries per chunk before falling back to a coins-only safe chunk. */
+    maxRetriesPerChunk: 5,
+    /** Reaction time T at starting run speed (seconds) — lively cadence while staying super fair. */
+    reactionTimeStartS: 1.12,
+    /** Reaction time T at maximum run speed (seconds). */
+    reactionTimeMaxSpeedS: 0.92,
+    /** Absolute minimum reaction time floor (seconds). */
+    reactionTimeMinS: 0.9,
+    /** Maximum consecutive obstacle rows requiring the exact same action (jump / roll / lane-change). */
+    maxConsecutiveSameAction: 2,
+    /** Minimum obstacle rows before inserting a coins-only breather row. */
+    breatherMinRows: 6,
+    /** Maximum obstacle rows before inserting a coins-only breather row. */
+    breatherMaxRows: 9,
+    /** Rolling window distance (meters) for the difficulty budget. */
+    budgetWindowM: 100,
+    /** Starting difficulty point budget per 100 m (supports dense, engaging endless-runner flow). */
+    budgetStart: 14,
+    /** Maximum difficulty point budget per 100 m reached at budgetRampDistanceM. */
+    budgetMax: 24,
+    /** Distance (meters) over which difficulty budget ramps linearly from budgetStart to budgetMax. */
+    budgetRampDistanceM: 1500,
+    /** Difficulty point weights per obstacle pattern element. */
+    budgetCosts: {
+      low: 1,
+      overhead: 1,
+      singleLaneBlock: 1,
+      twoLaneBlock: 2,
+      comboExtra: 1,
+    },
+  },
+  grace: {
+    /** Obstacle-free grace period at the start of every run (seconds). */
+    runStartGraceS: 3.0,
+    /** Obstacle-free grace period immediately after a revive (seconds). */
+    reviveGraceS: 3.0,
+    /** Distance ahead (world units) cleared of all moving vehicles upon revive. */
+    reviveClearVehiclesAheadM: 40.0,
+    /** Distance ahead (world units) kept empty of static obstacles upon revive. */
+    reviveEmptyTrackAheadM: 25.0,
+  },
+  qa: {
+    /** Number of rows validated during the headless fairness self-test. */
+    selfTestRows: 10000,
+    /** Default simulation speed multiplier for the QA autoplay bot. */
+    autoplayDefaultSpeedMult: 4.0,
+    /** Stress-test duration target for the QA autoplay bot (seconds). */
+    autoplayStressTargetS: 300,
+  },
+} as const;
+
+/**
  * Consolidated Gameplay & Feel Tuning Constants for ATHAR (أثر).
  * All speeds, durations, cooldowns, spawn cadences, FOV, lean angles,
  * camera offsets, readability fades, and VFX budgets live here.
@@ -86,37 +389,37 @@ export const GAME_TUNING = {
   },
   physics: {
     jumpVelocity: 14.4,
-    /** Super-jump upward velocity while «قفزات التواضع» (high_jump) is active — noticeably higher & longer. */
-    highJumpVelocity: 21.6,
+    /** Super-jump upward velocity while «قفزات التواضع» (high_jump) is active (~3.0 H, ~1.4s airtime). */
+    highJumpVelocity: 15.8,
     hoverboardJumpVelocity: 15.6,
     doubleJumpVelocity: 13.0,
     maxJumps: 1,
     /** Upward gravity during jump ascent (m/s^2). */
     gravityUp: 42.0,
-    /** Stronger downward gravity on descent so jumps feel crisp and snappy, never floaty. */
-    gravityDown: 58.0,
+    /** Stronger downward gravity on descent (g_down = 1.5 * g_up) so jumps feel crisp and snappy. */
+    gravityDown: 63.0,
     /** Brief apex hang window (seconds) of reduced gravity near peak of jump. */
-    apexHangTimeS: 0.065,
+    apexHangTimeS: MOTION_CONFIG.jump.apexHangS,
     /** Vertical velocity band (|vy| m/s) where smooth ascent-to-descent gravity transition & apex hang apply. */
     apexVyThreshold: 2.8,
     /** Smooth transition half-band (m/s) across vy = 0 blending ascent gravity into descent gravity without snaps. */
     apexTransitionBandVy: 3.8,
     /** Gravity multiplier applied smoothly at the exact apex (vy = 0) for natural hang feel (0..1). */
-    apexGravityFactor: 0.42,
+    apexGravityFactor: MOTION_CONFIG.jump.apexGravityScale,
     /** Fixed physics sub-step (s) ensuring identical jump arcs & timing across 20/30/60/120 FPS. */
     fixedSubstepDt: 1 / 120,
     /** Cap on physics sub-steps per rendered frame to prevent spiral-of-death during tab stalls. */
     maxSubstepsPerFrame: 8,
-    /** Super-jump upward gravity (m/s^2) for longer, loftier Jump-Shoes arc. */
-    highJumpGravityUp: 31.0,
-    /** Super-jump downward gravity (m/s^2) — snappy descent after high arc. */
-    highJumpGravityDown: 45.0,
-    /** Fast-fall gravity when swiping down mid-air. */
-    fastFallGravity: 108.0,
+    /** Super-jump upward gravity (m/s^2) tuned for 3.0 H height & ~1.4s airtime. */
+    highJumpGravityUp: 25.6,
+    /** Super-jump downward gravity (m/s^2) — 1.5x ascent gravity for snappy landing. */
+    highJumpGravityDown: 38.4,
+    /** Fast-fall gravity when swiping down mid-air (2.5x normal gravity). */
+    fastFallGravity: 105.0,
     /** Immediate downward velocity applied on airborne Jump-Cancel / Fast-Drop. */
     fastDropForce: -48.0,
-    /** Crisp forward roll / low-hitbox duration (seconds, 0.6-0.7s). */
-    slideDuration: 0.62,
+    /** Crisp forward roll / low-hitbox duration (seconds, 0.65 s per MOTION_CONFIG). */
+    slideDuration: MOTION_CONFIG.roll.totalDurationS,
     /** Smooth exponential Lerp rate for rapid ground & mid-air lane switching. */
     laneSwitchLerpRate: 17.5,
     /** Slightly snappier exponential Lerp rate while riding «زلاجة بر الوالدين». */
@@ -1349,19 +1652,19 @@ export const CHARACTER_PRESETS: CharacterPresetDef[] = [
     descAr: 'فنيلة حمراء وجينز · نظارة شمسية',
     descEn: 'Red tee & blue jeans · Sunglasses',
     portraitPosition: '94% 14%',
-    badgeHex: '#d92626',
+    badgeHex: '#c82218',
     customization: {
       characterId: 'mohammed',
-      skinColor: '#cfa07a',
-      hairColor: '#2c1e16',
+      skinColor: '#e4ad84',
+      hairColor: '#2d1a0f',
       hairStyle: 'short_combed',
-      shirtStripeColor: '#f5f5f5',
-      cuffColor: '#f5f5f5',
+      shirtStripeColor: '#f8fafc',
+      cuffColor: '#f8fafc',
       outfitStyle: 'short_sleeve_tee',
-      primaryColor: '#d92626',
-      accentColor: '#d92626',
-      pantsColor: '#244c8c',
-      shoeColor: '#f2f2f2',
+      primaryColor: '#c82218',
+      accentColor: '#c82218',
+      pantsColor: '#1d4db0',
+      shoeColor: '#c82218',
       backpack: 'none',
       accessory: 'sunglasses',
       hoverboardStyle: 'emerald_glide',
@@ -1378,15 +1681,15 @@ export const CHARACTER_PRESETS: CharacterPresetDef[] = [
     customization: {
       characterId: 'omar',
       skinColor: '#7a4c32',
-      hairColor: '#141212',
+      hairColor: '#121113',
       hairStyle: 'curly_short',
       shirtStripeColor: null,
-      cuffColor: '#181a1f',
+      cuffColor: '#1c2026',
       outfitStyle: 'short_sleeve_tee',
-      primaryColor: '#f2d61b',
-      accentColor: '#181a1f',
-      pantsColor: '#1f2329',
-      shoeColor: '#f2f2f2',
+      primaryColor: '#e6be16',
+      accentColor: '#1c2026',
+      pantsColor: '#1b1f26',
+      shoeColor: '#f4f4f5',
       backpack: 'none',
       accessory: 'headband',
       hoverboardStyle: 'golden_sand',
@@ -1396,22 +1699,22 @@ export const CHARACTER_PRESETS: CharacterPresetDef[] = [
     id: 'ali',
     ar: 'علي',
     en: 'Ali',
-    descAr: 'فنيلة زرقاء وبنطال بيج · قبعة منخفضة',
-    descEn: 'Blue tee & beige pants · Low cap',
+    descAr: 'قميص أزرق وبنطال بيج · قبعة منخفضة',
+    descEn: 'Blue polo & beige cargo · Low cap',
     portraitPosition: '94% 90%',
-    badgeHex: '#2083d6',
+    badgeHex: '#1d76d8',
     customization: {
       characterId: 'ali',
-      skinColor: '#ebd0be',
-      hairColor: '#4a3525',
+      skinColor: '#e6bfa3',
+      hairColor: '#523522',
       hairStyle: 'cap_tucked',
-      shirtStripeColor: '#f5f5f5',
-      cuffColor: '#f5f5f5',
+      shirtStripeColor: '#f8fafc',
+      cuffColor: '#f8fafc',
       outfitStyle: 'short_sleeve_tee',
-      primaryColor: '#2083d6',
-      accentColor: '#2083d6',
-      pantsColor: '#c9b28a',
-      shoeColor: '#f2f2f2',
+      primaryColor: '#1d76d8',
+      accentColor: '#1d76d8',
+      pantsColor: '#cbb692',
+      shoeColor: '#f4f6f8',
       backpack: 'none',
       accessory: 'low_cap',
       hoverboardStyle: 'sapphire_aero',
