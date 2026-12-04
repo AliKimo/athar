@@ -7,6 +7,7 @@ import type {
   EnvironmentDef,
   EnvironmentId,
   GameSettings,
+  HoverboardSkinDef,
   MissionDef,
   MoralQuizQuestion,
   MoralValueDef,
@@ -15,7 +16,10 @@ import type {
   PowerUpDef,
   PowerUpType,
   ShopItemDef,
+  SkillUpgradeLevels,
   StageDef,
+  StoreConsumableDef,
+  UpgradeableSkillId,
 } from './types';
 
 /**
@@ -180,15 +184,19 @@ export const MOTION_CONFIG = {
     r3FastFallGravityMult: 2.5,
     /** R3 Dive Roll ground roll continuation duration after impact (seconds). */
     r3ContinueRollS: 0.45,
-    /** R4 Low Slide total duration (seconds) for long overhead barriers (> 1.2 s travel). */
-    r4DurationS: 0.7,
+    /** R4 Low Slide (classic original roll) duration (seconds). */
+    r4DurationS: 0.65,
     /** Minimum overhead barrier travel duration (seconds) that triggers R4 Low Slide. */
     r4OverheadBarrierMinTravelS: 1.2,
     /** R5 Quick Roll compact duration (seconds). */
     r5DurationS: 0.45,
-    /** Default probability (20%) to pick R5 Quick Roll on normal flat ground. */
+    /** Default probability (20%) to pick R5 Quick Roll within acrobatic roll selection. */
     r5DefaultChance: 0.2,
-    /** Maximum consecutive repeats allowed for the exact same roll variant. */
+    /** Balanced probability (50%) to pick classic original low slide/roll (R4) vs acrobatic roll on flat ground. */
+    classicSlideChance: 0.5,
+    /** Visual effect intensity multiplier for roll trails, vortex, sparks, and dust (subtler & cleaner). */
+    vfxIntensityScale: 0.58,
+    /** Maximum consecutive repeats allowed for the exact same roll style/variant. */
     maxConsecutiveRepeats: 2,
   },
   chaining: {
@@ -272,26 +280,28 @@ export const FAIRNESS_CONFIG = {
     zigzagWindowS: 0.9,
     /** Maximum generation retries per chunk before falling back to a coins-only safe chunk. */
     maxRetriesPerChunk: 5,
-    /** Reaction time T at starting run speed (seconds) — lively cadence while staying super fair. */
-    reactionTimeStartS: 1.12,
+    /** Reaction time T at starting run speed (seconds) — brisk, fair cadence with zero dead gaps. */
+    reactionTimeStartS: 1.04,
     /** Reaction time T at maximum run speed (seconds). */
-    reactionTimeMaxSpeedS: 0.92,
+    reactionTimeMaxSpeedS: 0.9,
     /** Absolute minimum reaction time floor (seconds). */
-    reactionTimeMinS: 0.9,
+    reactionTimeMinS: 0.88,
+    /** Maximum random spacing jitter (seconds) added above min reaction distance for uniform rhythm. */
+    regularSpacingJitterMaxS: 0.03,
     /** Maximum consecutive obstacle rows requiring the exact same action (jump / roll / lane-change). */
     maxConsecutiveSameAction: 2,
-    /** Minimum obstacle rows before inserting a coins-only breather row. */
-    breatherMinRows: 6,
-    /** Maximum obstacle rows before inserting a coins-only breather row. */
-    breatherMaxRows: 9,
+    /** Minimum obstacle rows before inserting a single coins-only breather row. */
+    breatherMinRows: 9,
+    /** Maximum obstacle rows before inserting a single coins-only breather row. */
+    breatherMaxRows: 12,
     /** Rolling window distance (meters) for the difficulty budget. */
     budgetWindowM: 100,
-    /** Starting difficulty point budget per 100 m (supports dense, engaging endless-runner flow). */
-    budgetStart: 14,
+    /** Starting difficulty point budget per 100 m (supports steady, engaging fair obstacles without empty deserts). */
+    budgetStart: 24,
     /** Maximum difficulty point budget per 100 m reached at budgetRampDistanceM. */
-    budgetMax: 24,
+    budgetMax: 36,
     /** Distance (meters) over which difficulty budget ramps linearly from budgetStart to budgetMax. */
-    budgetRampDistanceM: 1500,
+    budgetRampDistanceM: 1800,
     /** Difficulty point weights per obstacle pattern element. */
     budgetCosts: {
       low: 1,
@@ -304,12 +314,16 @@ export const FAIRNESS_CONFIG = {
   grace: {
     /** Obstacle-free grace period at the start of every run (seconds). */
     runStartGraceS: 3.0,
-    /** Obstacle-free grace period immediately after a revive (seconds). */
-    reviveGraceS: 3.0,
-    /** Distance ahead (world units) cleared of all moving vehicles upon revive. */
-    reviveClearVehiclesAheadM: 40.0,
-    /** Distance ahead (world units) kept empty of static obstacles upon revive. */
-    reviveEmptyTrackAheadM: 25.0,
+    /** Revive resumes from the exact loss position without wiping ahead track; shield protects the player. */
+    reviveGraceS: 0.0,
+    /** Duration (seconds) of «درع التوكل» granted automatically when reviving after a loss. */
+    reviveShieldDurationS: 8.0,
+    /** Immediate contact clear margin (world units) around the exact collided obstacle on revive. */
+    reviveImmediateClearMarginM: 3.0,
+    /** Legacy clearance constant retained for compatibility (moving vehicles are disabled). */
+    reviveClearVehiclesAheadM: 4.0,
+    /** Minimal immediate track clearance (world units) around the player body on revive. */
+    reviveEmptyTrackAheadM: 3.0,
   },
   qa: {
     /** Number of rows validated during the headless fairness self-test. */
@@ -330,12 +344,12 @@ export const GAME_TUNING = {
   speed: {
     /** Opening running speed in m/s (~16 m/s). */
     baseStartSpeed: 16.0,
-    /** Top controllable running speed in m/s (~30 m/s). */
-    maxSpeed: 30.0,
-    /** Distance (m) over which speed ramps smoothly from 16 -> 30 m/s (~70s run). */
-    rampDistanceM: 1580,
+    /** Top controllable running speed in m/s (extended gradual climb to 36 m/s). */
+    maxSpeed: 36.0,
+    /** Distance (m) over which speed ramps gradually from 16 -> 36 m/s over extended runs. */
+    rampDistanceM: 3200,
     /** Target ramp duration reference in seconds. */
-    rampTargetSeconds: 70,
+    rampTargetSeconds: 120,
     /** Accessibility slower training pace multiplier. */
     trainingFactor: 0.78,
     /** Forward speed boost during «طيران الإخلاص» flight. */
@@ -356,10 +370,14 @@ export const GAME_TUNING = {
     spacingM: 2.5,
     /** Maximum target time gap (seconds) between coin lines during normal running. */
     maxGapSeconds: 2.6,
+    /** Probability (10%) that a validated track row spawns a «رصيد القيم» coin stream. */
+    groundRowSpawnRate: 0.1,
     /** Fixed value per coin without 2x power-up. */
     baseValue: 1,
-    /** Fixed value per coin with «مضاعفة الصدقة ×2» active. */
+    /** Fixed value per coin with «دبل الصدقة» active on single un-paired coins. */
     multiplierValue: 2,
+    /** Lateral half-offset (m) placing left & right parallel coin columns inside the same lane during «دبل الصدقة». */
+    doubleCharityOffsetX: 0.54,
   },
   powerUps: {
     /** Minimum elapsed run time (s) before the first power-up can spawn (15-20s window). */
@@ -563,12 +581,12 @@ export const GAME_TUNING = {
     highSpeedTrailMinRatio: 0.62,
   },
   readability: {
-    /** Semi-transparent (~35% opacity) fade for large side vehicles overlapping center screen / player lane. */
-    vehicleFadeOpacity: 0.35,
-    /** Longitudinal window (Z in world space) where side vehicles fade for player/lane readability. */
+    /** All vehicles remain 100% solid and opaque (never fading or turning transparent on approach). */
+    vehicleFadeOpacity: 1.0,
+    /** Longitudinal window (Z in world space) kept for tuning compatibility. */
     vehicleFadeStartZ: -20.0,
     vehicleFadeEndZ: 4.8,
-    /** Lateral overlap half-width (m) around the center / player's lane triggering side-vehicle transparency. */
+    /** Lateral overlap half-width (m) kept for tuning compatibility. */
     vehicleFadeOverlapWidth: 3.55,
     /** Opacity for overhead bridges/arches as they pass near the camera. */
     bridgeFadeOpacity: 0.26,
@@ -882,9 +900,9 @@ export const OBSTACLE_SPECS: Record<ObstacleKind, ObstacleSpec> = {
 export const POWERUP_DEFS: Record<PowerUpType, PowerUpDef> = {
   high_jump: {
     type: 'high_jump',
-    ar: 'قفزات التواضع',
+    ar: 'نطّات التواضع',
     en: 'Humility High Jump',
-    descAr: 'التواضع يرفعك بقفزات عالية لتجاوز الحافلات والعقبات',
+    descAr: 'التواضع برفعك بنطات عالية عشان تتخطى اللواري والعقبات',
     descEn: 'Humility unlocks super-high jumps over buses and barriers',
     duration: GAME_TUNING.powerUps.durations.high_jump,
     color: '#a855f7',
@@ -894,7 +912,7 @@ export const POWERUP_DEFS: Record<PowerUpType, PowerUpDef> = {
     type: 'shield',
     ar: 'حماية التوكل',
     en: 'Tawakkul Shield',
-    descAr: 'التوكل يفعّل درع الحماية لامتصاص اصطدام واحد',
+    descAr: 'التوكل بشغّل ليك درع حماية وبمتص صدمة واحدة',
     descEn: 'Trust in God activates a protective shield against one crash',
     duration: GAME_TUNING.powerUps.durations.shield,
     color: '#38bdf8',
@@ -904,7 +922,7 @@ export const POWERUP_DEFS: Record<PowerUpType, PowerUpDef> = {
     type: 'magnet',
     ar: 'مغناطيس الصاحب الصالح',
     en: 'Good Companion Magnet',
-    descAr: 'الصاحب الصالح يجذب كل النقاط الرباعية وبوابات الخير إليك',
+    descAr: 'الصاحب الصالح بجرّ ليك كل القيم السمحة',
     descEn: 'Good Companion pulls all quad points & positive gates to you',
     duration: GAME_TUNING.powerUps.durations.magnet,
     color: '#10b981',
@@ -914,7 +932,7 @@ export const POWERUP_DEFS: Record<PowerUpType, PowerUpDef> = {
     type: 'flight',
     ar: 'طيران الإخلاص',
     en: 'Sincerity Flight',
-    descAr: 'الإخلاص يجعلك تطير عالياً فوق العقبات وتجمع النقاط السماوية',
+    descAr: 'الإخلاص بخليك تطير عالي فوق العقبات',
     descEn: 'Sincerity lifts you into safe sky flight with bonus quad trails',
     duration: GAME_TUNING.powerUps.durations.flight,
     color: '#fbbf24',
@@ -922,9 +940,9 @@ export const POWERUP_DEFS: Record<PowerUpType, PowerUpDef> = {
   },
   hoverboard: {
     type: 'hoverboard',
-    ar: 'زلاجة بر الوالدين',
+    ar: 'لوح بر الوالدين',
     en: 'Parents Agile Board',
-    descAr: 'بر الوالدين يمنحك زلاجة بتحكم أسرع وحماية تصادم فورية',
+    descAr: 'بر الوالدين بدّيك لوح بتحكم أسرع وحماية فورية من التصادم',
     descEn: 'Honoring Parents mounts an agile hoverboard with crash guard',
     duration: GAME_TUNING.powerUps.durations.hoverboard,
     color: '#2dd4bf',
@@ -942,9 +960,9 @@ export const POWERUP_DEFS: Record<PowerUpType, PowerUpDef> = {
   },
   score_multiplier: {
     type: 'score_multiplier',
-    ar: 'مضاعفة الصدقة ×2',
+    ar: 'دبل الصدقة',
     en: 'Charity 2× Points',
-    descAr: 'الصدقة تضاعف كل النقاط الرباعية وبوابات القيم مرتين',
+    descAr: 'الصدقة بتدبّل ليك النقاط',
     descEn: 'Charity doubles every quad point and value gate earned',
     duration: GAME_TUNING.powerUps.durations.score_multiplier,
     color: '#d4af37',
@@ -1040,30 +1058,30 @@ export const RUN_ZONE_SEQUENCE: EnvironmentId[] = [
 export const ENVIRONMENTS: EnvironmentDef[] = [
   {
     id: 'modern_urban',
-    ar: 'شارع المدينة',
-    en: 'City Avenue',
-    descAr: 'شارع حضري مشرق ومرتّب بزخارف هندسية معاصرة',
-    descEn: 'Bright modern avenue with subtle contemporary geometric accents',
+    ar: 'كورنيش النيل - الخرطوم',
+    en: 'Khartoum Nile Corniche',
+    descAr: 'شارع النيل بالخرطوم بين سوق أم درمان والعمارة السودانية وإطلالة النيل الأزرق وجسر توتي',
+    descEn: 'Khartoum Nile Corniche with Omdurman market stalls, Sudanese architecture, and Tuti Bridge',
     unlockDistance: 0,
     unlockLabelAr: 'متاح من البداية',
     unlockLabelEn: 'Unlocked by default',
-    skyColor: 0x45b8f5,
-    fogColor: 0x8ad6fa,
-    fogNear: 56,
-    fogFar: 192,
-    sunColor: 0xfff5d6,
-    sunIntensity: 2.65,
-    hemiSky: 0x5cc5ff,
-    hemiGround: 0x615548,
-    hemiIntensity: 1.15,
+    skyColor: 0x3da6f7,
+    fogColor: 0x9cd8fc,
+    fogNear: 68,
+    fogFar: 215,
+    sunColor: 0xfff3cf,
+    sunIntensity: 2.8,
+    hemiSky: 0x6ecaff,
+    hemiGround: 0x9c7852,
+    hemiIntensity: 1.2,
     accentHex: '#10b981',
   },
   {
     id: 'traditional_souq',
-    ar: 'السوق الملوّن',
-    en: 'Colorful Souq',
-    descAr: 'سوق نظيف ومشرق بمظلات قماشية ملونة وأقواس هندسية دافئة',
-    descEn: 'Clean colorful market with woven awnings and warm geometric arches',
+    ar: 'سوق أم درمان الكبير',
+    en: 'Omdurman Grand Souq',
+    descAr: 'دكاكين سوق أم درمان العريق بلوحاته العربية وشوالات الكركديه وجلسات الشاي والزينة السودانية',
+    descEn: 'Historic Omdurman market stalls, Arabic signage, hibiscus spice sacks, and Sudanese tea corners',
     unlockDistance: 0,
     unlockLabelAr: 'متاح من البداية',
     unlockLabelEn: 'Unlocked by default',
@@ -1080,10 +1098,10 @@ export const ENVIRONMENTS: EnvironmentDef[] = [
   },
   {
     id: 'green_park',
-    ar: 'الحديقة العامة',
-    en: 'Public Park',
-    descAr: 'ممشى أخضر هادئ تحيط به الأشجار المورقة وأحواض الزهور',
-    descEn: 'Lush public park lined with leafy trees and geometric planters',
+    ar: 'حديقة المقرن وغابة السنط',
+    en: 'Al-Muqran & Sunut Park',
+    descAr: 'ظلال أشجار السنط والنخيل عند ملتقى النيلين مع جلسات العنقريب والجبنة ومراكب الفلوكة',
+    descEn: 'Shaded Sunut acacias and palms at the Nile confluence with angareeb tea corners and feluccas',
     unlockDistance: 500,
     unlockLabelAr: 'يفتح عند قطع 500 متر إجمالاً',
     unlockLabelEn: 'Unlocks at 500m total distance',
@@ -1100,10 +1118,10 @@ export const ENVIRONMENTS: EnvironmentDef[] = [
   },
   {
     id: 'school_campus',
-    ar: 'ساحة المدرسة',
-    en: 'School Courtyard',
-    descAr: 'منطقة تعليمية مشرقة بمبانٍ حجرية دافئة وأروقة معرفية ومنصات تظليل',
-    descEn: 'Bright educational campus with sandstone halls, geometric lattices, and shaded walkways',
+    ar: 'جامعة الخرطوم',
+    en: 'University of Khartoum',
+    descAr: 'أروقة ومباني جامعة الخرطوم العريقة بالطوب الأحمر والأقواس السودانية وأشجار النيم الظليلة',
+    descEn: 'Historic University of Khartoum red-brick arches, shaded neem avenues, and courtyards',
     unlockDistance: 1000,
     unlockLabelAr: 'يفتح عند قطع 1,000 متر إجمالاً',
     unlockLabelEn: 'Unlocks at 1,000m total distance',
@@ -1120,10 +1138,10 @@ export const ENVIRONMENTS: EnvironmentDef[] = [
   },
   {
     id: 'night_city',
-    ar: 'الطريق الليلي الهادئ',
-    en: 'Quiet Night Road',
-    descAr: 'طريق ليلي هادئ بإضاءة دافئة وفوانيس هندسية مضاءة',
-    descEn: 'Tranquil evening road illuminated by warm geometric street lanterns',
+    ar: 'ليالي الخرطوم',
+    en: 'Khartoum Nile Nights',
+    descAr: 'أمسية دافئة على كورنيش النيل بأضواء جسر توتي وفوانيس السوق ونسيم الخرطوم الليلي',
+    descEn: 'Warm Khartoum Nile evening glowing with Tuti Bridge lights and Omdurman lanterns',
     unlockDistance: 1500,
     unlockLabelAr: 'يفتح عند قطع 1,500 متر إجمالاً',
     unlockLabelEn: 'Unlocks at 1,500m total distance',
@@ -1140,10 +1158,10 @@ export const ENVIRONMENTS: EnvironmentDef[] = [
   },
   {
     id: 'desert_road',
-    ar: 'الطريق الصحراوي',
-    en: 'Desert Horizon Road',
-    descAr: 'طريق مفتوح تحيط به الكثبان الذهبية الهادئة',
-    descEn: 'Open desert highway framed by warm golden dunes',
+    ar: 'أهرامات البجراوية - مروي',
+    en: 'Meroe Pyramids Road',
+    descAr: 'طريق الشمال الذهبي بين الكثبان الرملية وأهرامات البجراوية وحضارة كوش النوبية الأصيلة',
+    descEn: 'Golden northern highway past the Meroe royal pyramids and Nubian desert dunes',
     unlockDistance: 2200,
     unlockLabelAr: 'يفتح عند قطع 2,200 متر إجمالاً',
     unlockLabelEn: 'Unlocks at 2,200m total distance',
@@ -1160,10 +1178,10 @@ export const ENVIRONMENTS: EnvironmentDef[] = [
   },
   {
     id: 'old_city',
-    ar: 'المدينة التاريخية',
-    en: 'Historic Quarter',
-    descAr: 'طراز معماري حجري أصيل بأقواس ومشربيات خشبية',
-    descEn: 'Authentic sandstone quarter with classic wooden mashrabiya',
+    ar: 'أم درمان التراثية',
+    en: 'Historic Omdurman',
+    descAr: 'أحياء أم درمان التاريخية بعمارتها الطينية الأصيلة وأبواب الحوش والمشربيات الخشبية',
+    descEn: 'Historic Omdurman mudbrick quarters, courtyard gates, and carved wooden mashrabiya',
     unlockDistance: 2800,
     unlockLabelAr: 'يفتح عند قطع 2,800 متر إجمالاً',
     unlockLabelEn: 'Unlocks at 2,800m total distance',
@@ -1180,10 +1198,10 @@ export const ENVIRONMENTS: EnvironmentDef[] = [
   },
   {
     id: 'future_city',
-    ar: 'مدينة المستقبل',
-    en: 'Future City',
-    descAr: 'عمارة مستقبلية متوازنة بزخارف هندسية مضيئة',
-    descEn: 'Balanced modern skyline with geometric illuminated trim',
+    ar: 'الخرطوم الحديثة',
+    en: 'Modern Khartoum Skyline',
+    descAr: 'أفق الخرطوم المعاصر بإطلالة نيلية مضيئة وزخارف هندسية سودانية حديثة',
+    descEn: 'Contemporary Khartoum skyline glowing along the Nile with modern Sudanese geometric trim',
     unlockDistance: 3500,
     unlockLabelAr: 'يفتح عند قطع 3,500 متر إجمالاً',
     unlockLabelEn: 'Unlocks at 3,500m total distance',
@@ -1420,6 +1438,86 @@ export const SHOP_ITEMS: ShopItemDef[] = [
   },
 ];
 
+// -----------------------------------------------------------------------------
+// ATHAR IN-GAME STORE: Skill Duration Upgrades, Consumables & 3D Hoverboard Skins
+// -----------------------------------------------------------------------------
+export const SKILL_UPGRADE_MAX_LEVEL = 5;
+export const SKILL_UPGRADE_BONUS_PER_LEVEL_S = 1.5;
+export const SKILL_UPGRADE_COSTS: readonly number[] = [1000, 2000, 3500, 5500, 8000];
+
+export const UPGRADEABLE_SKILLS: readonly UpgradeableSkillId[] = [
+  'magnet',
+  'shield',
+  'flight',
+  'high_jump',
+  'score_multiplier',
+  'hoverboard',
+];
+
+export const DEFAULT_SKILL_UPGRADES: SkillUpgradeLevels = {
+  magnet: 0,
+  shield: 0,
+  flight: 0,
+  high_jump: 0,
+  score_multiplier: 0,
+  hoverboard: 0,
+};
+
+export const HEADSTART_WINDOW_S = 6.0;
+export const HEADSTART_BASE_DURATION_S = 5.5;
+export const MAX_TICKET_REVIVES_PER_RUN = 3;
+
+export const STORE_CONSUMABLES: StoreConsumableDef[] = [
+  {
+    id: 'hoverboard_1',
+    kind: 'hoverboard',
+    quantity: 1,
+    priceValues: 1000,
+    ar: 'شحن لوح بر الوالدين',
+    en: 'Hoverboard Charge',
+    descAr: 'شغّل اللوح وإنت بتجري عشان تتحكم أسرع وتحمي نفسك فوراً من أي صدمة',
+    descEn: 'Activate mid-run for agile control and instant one-hit crash protection',
+    accentHex: '#2dd4bf',
+  },
+  {
+    id: 'headstart_1',
+    kind: 'headstart',
+    quantity: 1,
+    priceValues: 1500,
+    ar: 'قومة صاروخية',
+    en: 'Rocket Headstart',
+    descAr: 'اطلع في أول المشوار بطيران',
+    descEn: 'Launch at run start into a safe high-speed sky flight with bonus points',
+    accentHex: '#fbbf24',
+  },
+  {
+    id: 'revive_ticket_1',
+    kind: 'revive_ticket',
+    quantity: 1,
+    priceValues: 2000,
+    ar: 'تذكرة محاولة تانية',
+    en: 'Extra Revive Ticket',
+    descAr: 'من غير سؤال ولا يخصموا من رصيدك',
+    descEn: 'Instant in-place revive with 8s Tawakkul Shield, no quiz or Values cost',
+    accentHex: '#38bdf8',
+  },
+];
+
+export const HOVERBOARD_SKINS: HoverboardSkinDef[] = [
+  {
+    id: 'board_sapphire_aero',
+    style: 'sapphire_aero',
+    ar: 'أزرق الياقوت',
+    en: 'Sapphire Aero',
+    descAr: 'هيكل ياقوتي انسيابي بخطوط سماوية عالية الوضوح',
+    descEn: 'Aerodynamic sapphire deck with crisp sky-blue trim rails',
+    priceValues: 0,
+    deckHex: '#1e3a5f',
+    trimHex: '#38bdf8',
+    glowHex: '#7dd3fc',
+  },
+];
+
 // Daily Login Reward paid directly into unified «رصيد القيم»
 export const DAILY_REWARD_SCHEDULE = [
   { day: 1, values: 30 },
@@ -1576,15 +1674,15 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   },
   {
     id: 'ach_azimah',
-    ar: 'صاحب العزيمة',
+    ar: 'صاحب الهمة',
     en: 'Steadfast Resolve',
     descAr: 'اقطع 1,500 متر في جولة واحدة',
     descEn: 'Reach 1,500m in a single run',
     metric: 'best_distance',
     target: 1500,
-    rewardAr: 'لقب صاحب العزيمة',
+    rewardAr: 'لقب صاحب الهمة',
     rewardEn: 'Title: Steadfast Resolve',
-    unlockTitleAr: 'صاحب العزيمة',
+    unlockTitleAr: 'صاحب الهمة',
     unlockTitleEn: 'Steadfast Resolve',
   },
   {
@@ -1649,8 +1747,24 @@ export const CHARACTER_PRESETS: CharacterPresetDef[] = [
     id: 'mohammed',
     ar: 'محمد',
     en: 'Mohammed',
-    descAr: 'فنيلة حمراء وجينز · نظارة شمسية',
-    descEn: 'Red tee & blue jeans · Sunglasses',
+    valueAr: 'الصدق',
+    valueEn: 'Honesty',
+    descAr: 'جلابية سودانية بيضاء · عمامة سودانية',
+    descEn: 'White Sudanese Jalabiya · Sudanese Imma',
+    suggestedValues: [
+      {
+        titleAr: 'الصدق',
+        titleEn: 'Honesty',
+        descAr: 'قول الحق والوضوح في التعامل',
+        descEn: 'Speaking truth with clarity',
+      },
+      {
+        titleAr: 'الأمانة',
+        titleEn: 'Trust',
+        descAr: 'حفظ الحقوق وأداء الواجب بإخلاص',
+        descEn: 'Keeping promises faithfully',
+      },
+    ],
     portraitPosition: '94% 14%',
     badgeHex: '#c82218',
     customization: {
@@ -1661,21 +1775,38 @@ export const CHARACTER_PRESETS: CharacterPresetDef[] = [
       shirtStripeColor: '#f8fafc',
       cuffColor: '#f8fafc',
       outfitStyle: 'short_sleeve_tee',
-      primaryColor: '#c82218',
+      primaryColor: '#f8fafc',
       accentColor: '#c82218',
-      pantsColor: '#1d4db0',
-      shoeColor: '#c82218',
+      pantsColor: '#f8fafc',
+      shoeColor: '#1b1f26',
       backpack: 'none',
-      accessory: 'sunglasses',
-      hoverboardStyle: 'emerald_glide',
+      accessory: 'imma',
+      accessoryColor: '#f8fafc',
+      hoverboardStyle: 'sapphire_aero',
     },
   },
   {
     id: 'omar',
     ar: 'عمر',
     en: 'Omar',
-    descAr: 'فنيلة صفراء وبنطال أسود · لفافة سوداء',
-    descEn: 'Yellow tee & black pants · Black headband',
+    valueAr: 'الصبر',
+    valueEn: 'Patience',
+    descAr: 'زي عالله سوداني فضفاض · عصابة سوداء',
+    descEn: 'Loose Sudanese Alallah & Wide Sirwal · Black Headband',
+    suggestedValues: [
+      {
+        titleAr: 'الصبر',
+        titleEn: 'Patience',
+        descAr: 'الثبات عند الشدائد',
+        descEn: 'Steadfastness in hardship',
+      },
+      {
+        titleAr: 'العفو',
+        titleEn: 'Forgiveness',
+        descAr: 'التسامح عند المقدرة',
+        descEn: 'Grace when able to respond',
+      },
+    ],
     portraitPosition: '94% 52%',
     badgeHex: '#eab308',
     customization: {
@@ -1685,22 +1816,39 @@ export const CHARACTER_PRESETS: CharacterPresetDef[] = [
       hairStyle: 'curly_short',
       shirtStripeColor: null,
       cuffColor: '#1c2026',
-      outfitStyle: 'short_sleeve_tee',
-      primaryColor: '#e6be16',
+      outfitStyle: 'athletic_jacket',
+      primaryColor: '#f8fafc',
       accentColor: '#1c2026',
-      pantsColor: '#1b1f26',
-      shoeColor: '#f4f4f5',
+      pantsColor: '#cbb692',
+      shoeColor: '#f4f6f8',
       backpack: 'none',
       accessory: 'headband',
-      hoverboardStyle: 'golden_sand',
+      accessoryColor: '#181a1f',
+      hoverboardStyle: 'sapphire_aero',
     },
   },
   {
     id: 'ali',
     ar: 'علي',
     en: 'Ali',
-    descAr: 'قميص أزرق وبنطال بيج · قبعة منخفضة',
-    descEn: 'Blue polo & beige cargo · Low cap',
+    valueAr: 'الإحسان',
+    valueEn: 'Kindness',
+    descAr: 'جلابية وسديري مطرز · طاقية سودانية',
+    descEn: 'Jalabiya & Embroidered Sadiriya · Sudanese Tagia',
+    suggestedValues: [
+      {
+        titleAr: 'الإحسان',
+        titleEn: 'Excellence',
+        descAr: 'إتقان العمل وبذل الخير للناس',
+        descEn: 'Doing good with care and grace',
+      },
+      {
+        titleAr: 'الكرم',
+        titleEn: 'Generosity',
+        descAr: 'العطاء ومساعدة الآخرين بطيب نفس',
+        descEn: 'Giving freely to help others',
+      },
+    ],
     portraitPosition: '94% 90%',
     badgeHex: '#1d76d8',
     customization: {
@@ -1710,13 +1858,14 @@ export const CHARACTER_PRESETS: CharacterPresetDef[] = [
       hairStyle: 'cap_tucked',
       shirtStripeColor: '#f8fafc',
       cuffColor: '#f8fafc',
-      outfitStyle: 'short_sleeve_tee',
-      primaryColor: '#1d76d8',
+      outfitStyle: 'runner_vest',
+      primaryColor: '#188862',
       accentColor: '#1d76d8',
-      pantsColor: '#cbb692',
-      shoeColor: '#f4f6f8',
+      pantsColor: '#f8fafc',
+      shoeColor: '#c82218',
       backpack: 'none',
-      accessory: 'low_cap',
+      accessory: 'tagia',
+      accessoryColor: '#f8fafc',
       hoverboardStyle: 'sapphire_aero',
     },
   },
@@ -1730,31 +1879,43 @@ export function getCharacterPreset(id?: CharacterId | string): CharacterPresetDe
 
 export const COSMETIC_COLORS = {
   primary: [
-    { id: 'crimson', hex: '#d92626', ar: 'أحمر رياضي', en: 'Athletic Red' },
-    { id: 'sun_yellow', hex: '#f2d61b', ar: 'أصفر مشرق', en: 'Bright Yellow' },
-    { id: 'royal_blue', hex: '#2083d6', ar: 'أزرق ملكي', en: 'Royal Blue' },
-    { id: 'slate', hex: '#1e3a4c', ar: 'كحلي داكن', en: 'Deep Navy' },
-    { id: 'emerald', hex: '#145346', ar: 'زمردي هادئ', en: 'Deep Emerald' },
-    { id: 'charcoal', hex: '#2b3036', ar: 'رمادي فحمي', en: 'Charcoal' },
+    { id: 'crimson', hex: '#c82218', ar: 'أحمر رياضي', en: 'Athletic Red' },
+    { id: 'sun_yellow', hex: '#e6be16', ar: 'أصفر مشرق', en: 'Bright Yellow' },
+    { id: 'royal_blue', hex: '#1d76d8', ar: 'أزرق ملكي', en: 'Royal Blue' },
+    { id: 'emerald', hex: '#188862', ar: 'أخضر زمردي', en: 'Emerald' },
+    { id: 'charcoal', hex: '#2e343e', ar: 'رمادي فحمي', en: 'Charcoal' },
+    { id: 'pure_white', hex: '#f8fafc', ar: 'أبيض ناصع', en: 'Crisp White' },
   ],
   accent: [
-    { id: 'red_trim', hex: '#d92626', ar: 'أحمر', en: 'Red' },
+    { id: 'red_trim', hex: '#c82218', ar: 'أحمر', en: 'Red' },
     { id: 'black_trim', hex: '#181a1f', ar: 'أسود', en: 'Black' },
-    { id: 'blue_trim', hex: '#2083d6', ar: 'أزرق', en: 'Blue' },
+    { id: 'blue_trim', hex: '#1d76d8', ar: 'أزرق', en: 'Blue' },
     { id: 'gold', hex: '#d4af37', ar: 'ذهبي', en: 'Gold' },
     { id: 'mint', hex: '#34d399', ar: 'أخضر نعناعي', en: 'Emerald Mint' },
   ],
   pants: [
-    { id: 'denim', hex: '#244c8c', ar: 'جينز أزرق', en: 'Blue Jeans' },
-    { id: 'dark_slate', hex: '#1f2329', ar: 'أسود رياضي', en: 'Athletic Black' },
-    { id: 'beige', hex: '#c9b28a', ar: 'بيج', en: 'Beige' },
-    { id: 'stone', hex: '#474b4f', ar: 'رمادي صخري', en: 'Stone Gray' },
+    { id: 'pure_white_pants', hex: '#f8fafc', ar: 'أبيض ناصع', en: 'Crisp White' },
+    { id: 'denim', hex: '#1d4db0', ar: 'جينز أزرق', en: 'Blue Jeans' },
+    { id: 'dark_slate', hex: '#1b1f26', ar: 'أسود رياضي', en: 'Athletic Black' },
+    { id: 'beige', hex: '#cbb692', ar: 'بيج', en: 'Beige' },
+    { id: 'navy', hex: '#243c73', ar: 'كحلي داكن', en: 'Deep Navy' },
+    { id: 'olive', hex: '#596b3d', ar: 'زيتوني', en: 'Olive' },
   ],
   shoes: [
-    { id: 'white_clean', hex: '#f2f2f2', ar: 'أبيض رياضي', en: 'Crisp White' },
-    { id: 'graphite', hex: '#262b30', ar: 'غرافيت', en: 'Graphite' },
-    { id: 'emerald_run', hex: '#0f766e', ar: 'زمردي', en: 'Teal Runner' },
-    { id: 'ochre', hex: '#b45309', ar: 'عنبري', en: 'Ochre' },
+    { id: 'crimson_shoe', hex: '#c82218', ar: 'أحمر رياضي', en: 'Athletic Red' },
+    { id: 'white_clean', hex: '#f4f6f8', ar: 'أبيض رياضي', en: 'Crisp White' },
+    { id: 'graphite', hex: '#1b1f26', ar: 'أسود غرافيت', en: 'Graphite Black' },
+    { id: 'blue_shoe', hex: '#2575e6', ar: 'أزرق رياضي', en: 'Sport Blue' },
+    { id: 'gold_shoe', hex: '#eab308', ar: 'أصفر ذهبي', en: 'Golden Yellow' },
+    { id: 'emerald_run', hex: '#198b66', ar: 'زمردي', en: 'Emerald Runner' },
+  ],
+  accessory: [
+    { id: 'pure_white', hex: '#f8fafc', ar: 'أبيض ناصع', en: 'Crisp White' },
+    { id: 'jet_black', hex: '#181a1f', ar: 'أسود داكن', en: 'Jet Black' },
+    { id: 'crimson', hex: '#c82218', ar: 'أحمر', en: 'Crimson Red' },
+    { id: 'emerald', hex: '#188862', ar: 'أخضر نيلي', en: 'Nile Emerald' },
+    { id: 'royal_navy', hex: '#1d4db0', ar: 'أزرق كحلي', en: 'Royal Navy' },
+    { id: 'gold', hex: '#d4af37', ar: 'ذهبي', en: 'Gold' },
   ],
 };
 

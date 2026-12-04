@@ -69,6 +69,35 @@ export class WorldBuilder {
   private readonly obstacleShadowMat: THREE.MeshBasicMaterial;
   private readonly slideClearanceMat: THREE.MeshStandardMaterial;
   private readonly skylineMat: THREE.MeshStandardMaterial;
+  // Authentic Sudanese / Khartoum visual identity shared materials
+  private readonly blackYellowCurbMat: THREE.MeshStandardMaterial;
+  private readonly souqAwningMat: THREE.MeshStandardMaterial;
+  private readonly wovenBasketMat: THREE.MeshStandardMaterial;
+  private readonly sudaneseTextileMat: THREE.MeshStandardMaterial;
+  private readonly nileWaterMat: THREE.MeshStandardMaterial;
+  private readonly sudaneseWallMotifMat: THREE.MeshStandardMaterial;
+  private readonly sudaneseAdobeMat: THREE.MeshStandardMaterial;
+  private readonly terracottaPotMat: THREE.MeshStandardMaterial;
+  private readonly sailWhiteMat: THREE.MeshStandardMaterial;
+  private readonly rosaCreamMat: THREE.MeshPhysicalMaterial;
+  private readonly rosaGreenMat: THREE.MeshPhysicalMaterial;
+  private readonly yellowPlateMat: THREE.MeshStandardMaterial;
+  private readonly sudaneseFlagMat: THREE.MeshStandardMaterial;
+  private readonly angareebMat: THREE.MeshStandardMaterial;
+  private readonly rakshaYellowMat: THREE.MeshPhysicalMaterial;
+  private readonly rakshaCanopyMat: THREE.MeshStandardMaterial;
+  private readonly jabanaMat: THREE.MeshStandardMaterial;
+  private readonly sudaneseDoorBlueMat: THREE.MeshStandardMaterial;
+  private readonly redBrickMat: THREE.MeshStandardMaterial;
+  private readonly boksWhiteMat: THREE.MeshPhysicalMaterial;
+  private readonly boksStripeMat: THREE.MeshStandardMaterial;
+  private readonly hibiscusMat: THREE.MeshStandardMaterial;
+  private readonly peanutMat: THREE.MeshStandardMaterial;
+  private readonly sesameMat: THREE.MeshStandardMaterial;
+  private readonly shopSignMats: THREE.MeshStandardMaterial[] = [];
+  private readonly routeBoardMats: THREE.MeshStandardMaterial[] = [];
+  private readonly highwaySignMats: THREE.MeshStandardMaterial[] = [];
+  private readonly spiceSackMats: THREE.MeshStandardMaterial[] = [];
   private x2BadgeTex: THREE.CanvasTexture | null = null;
 
   constructor(textures: ProceduralTextures) {
@@ -174,17 +203,17 @@ export class WorldBuilder {
       metalness: 0.5,
     });
 
-    // Shared gleaming 3D Real-Gold Coin collectible («رصيد القيم»)
-    this.coinDiscGeo = new THREE.CylinderGeometry(0.37, 0.37, 0.088, 28);
+    // Shared gleaming 3D Real-Gold Coin collectible («رصيد القيم») with bold 5-point star relief
+    this.coinDiscGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.1, 28);
     this.coinDiscGeo.rotateX(Math.PI / 2);
 
-    this.coinRimGeo = new THREE.TorusGeometry(0.352, 0.042, 10, 28);
-    this.coinEmblemGeo = new THREE.BoxGeometry(0.22, 0.22, 0.106);
+    this.coinRimGeo = new THREE.TorusGeometry(0.38, 0.048, 10, 28);
+    this.coinEmblemGeo = new THREE.BoxGeometry(0.2, 0.2, 0.115);
 
     // Crisp 4-point anime star glint shape
     const starShape = new THREE.Shape();
-    const outerR = 0.135;
-    const innerR = 0.026;
+    const outerR = 0.14;
+    const innerR = 0.028;
     for (let i = 0; i < 8; i++) {
       const ang = (i * Math.PI) / 4;
       const r = i % 2 === 0 ? outerR : innerR;
@@ -195,9 +224,9 @@ export class WorldBuilder {
     }
     starShape.closePath();
     this.coinGlintGeo = new THREE.ShapeGeometry(starShape);
-    this.coinFlashRingGeo = new THREE.RingGeometry(0.28, 0.44, 24);
+    this.coinFlashRingGeo = new THREE.RingGeometry(0.3, 0.48, 24);
 
-    // Procedural Vibrant Sunny-Yellow face + crisp recessed groove bump map
+    // Procedural Vibrant 24k Golden Star Coin face (matches reference images!)
     const faceCanvas = document.createElement('canvas');
     faceCanvas.width = 256;
     faceCanvas.height = 256;
@@ -205,51 +234,84 @@ export class WorldBuilder {
     const fcx = 128;
     const fcy = 128;
 
-    const baseGrad = fctx.createLinearGradient(28, 18, 228, 238);
-    baseGrad.addColorStop(0, '#fffde0');
-    baseGrad.addColorStop(0.26, '#fff176');
-    baseGrad.addColorStop(0.55, '#fde047');
-    baseGrad.addColorStop(0.82, '#facc15');
-    baseGrad.addColorStop(1, '#fef08a');
+    const baseGrad = fctx.createLinearGradient(22, 16, 232, 240);
+    baseGrad.addColorStop(0, '#fff7b0');
+    baseGrad.addColorStop(0.28, '#ffe047');
+    baseGrad.addColorStop(0.62, '#fbbf24');
+    baseGrad.addColorStop(0.88, '#f59e0b');
+    baseGrad.addColorStop(1, '#fde047');
     fctx.fillStyle = baseGrad;
     fctx.fillRect(0, 0, 256, 256);
 
-    // Subtle radial sunny sheen rays
-    fctx.save();
-    fctx.translate(fcx, fcy);
-    for (let i = 0; i < 36; i++) {
-      fctx.rotate((Math.PI * 2) / 36);
-      fctx.fillStyle =
-        i % 2 === 0 ? 'rgba(255, 254, 235, 0.16)' : 'rgba(202, 138, 4, 0.08)';
+    // Beveled inner recessed coin dish
+    fctx.strokeStyle = 'rgba(180, 95, 6, 0.65)';
+    fctx.lineWidth = 12;
+    fctx.beginPath();
+    fctx.arc(fcx, fcy, 102, 0, Math.PI * 2);
+    fctx.stroke();
+
+    fctx.strokeStyle = 'rgba(255, 251, 214, 0.92)';
+    fctx.lineWidth = 5;
+    fctx.beginPath();
+    fctx.arc(fcx, fcy, 93, 0, Math.PI * 2);
+    fctx.stroke();
+
+    // Nubian Sudanese embossed outer diamond bead ring around the golden star
+    for (let di = 0; di < 12; di++) {
+      const da = (di / 12) * Math.PI * 2;
+      const dx = fcx + Math.cos(da) * 80;
+      const dy = fcy + Math.sin(da) * 80;
+      fctx.fillStyle = di % 2 === 0 ? 'rgba(180, 83, 9, 0.72)' : 'rgba(255, 251, 214, 0.85)';
       fctx.beginPath();
-      fctx.moveTo(0, 0);
-      fctx.lineTo(126, -7);
-      fctx.lineTo(126, 7);
+      fctx.moveTo(dx, dy - 6);
+      fctx.lineTo(dx + 5, dy);
+      fctx.lineTo(dx, dy + 6);
+      fctx.lineTo(dx - 5, dy);
       fctx.closePath();
       fctx.fill();
     }
-    fctx.restore();
 
-    // Soft warm-yellow recessed ring groove for crisp face-to-rim definition
-    fctx.strokeStyle = 'rgba(202, 138, 4, 0.52)';
-    fctx.lineWidth = 9;
-    fctx.beginPath();
-    fctx.arc(fcx, fcy, 100, 0, Math.PI * 2);
-    fctx.stroke();
-
-    // Bright pale-yellow inner chamfer highlight ring
-    fctx.strokeStyle = 'rgba(255, 253, 219, 0.88)';
+    // Bold embossed 5-point golden star emblem in center (matching reference coins!)
+    const drawFiveStar = (
+      ctx2d: CanvasRenderingContext2D,
+      cx: number,
+      cy: number,
+      rOut: number,
+      rIn: number
+    ) => {
+      ctx2d.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const a = -Math.PI / 2 + (i * Math.PI) / 5;
+        const r = i % 2 === 0 ? rOut : rIn;
+        const sx = cx + Math.cos(a) * r;
+        const sy = cy + Math.sin(a) * r;
+        if (i === 0) ctx2d.moveTo(sx, sy);
+        else ctx2d.lineTo(sx, sy);
+      }
+      ctx2d.closePath();
+    };
+    // Star drop bevel shadow
+    drawFiveStar(fctx, fcx + 4, fcy + 5, 62, 28);
+    fctx.fillStyle = 'rgba(161, 78, 4, 0.55)';
+    fctx.fill();
+    // Bright raised star face
+    drawFiveStar(fctx, fcx, fcy, 62, 28);
+    const starGrad = fctx.createLinearGradient(fcx - 50, fcy - 55, fcx + 50, fcy + 55);
+    starGrad.addColorStop(0, '#fffde4');
+    starGrad.addColorStop(0.5, '#fde047');
+    starGrad.addColorStop(1, '#f59e0b');
+    fctx.fillStyle = starGrad;
+    fctx.fill();
+    fctx.strokeStyle = '#d97706';
     fctx.lineWidth = 4;
-    fctx.beginPath();
-    fctx.arc(fcx, fcy, 92, 0, Math.PI * 2);
     fctx.stroke();
 
-    // Soft diagonal sheen sweep across the yellow face
-    const sheenGrad = fctx.createLinearGradient(44, 22, 186, 174);
+    // Glossy diagonal specular sheen sweep
+    const sheenGrad = fctx.createLinearGradient(40, 20, 190, 180);
     sheenGrad.addColorStop(0, 'rgba(255,255,255,0)');
-    sheenGrad.addColorStop(0.45, 'rgba(255,254,230,0.32)');
-    sheenGrad.addColorStop(0.55, 'rgba(255,255,255,0.48)');
-    sheenGrad.addColorStop(0.66, 'rgba(255,254,230,0.14)');
+    sheenGrad.addColorStop(0.45, 'rgba(255,254,230,0.28)');
+    sheenGrad.addColorStop(0.54, 'rgba(255,255,255,0.48)');
+    sheenGrad.addColorStop(0.65, 'rgba(255,254,230,0.12)');
     sheenGrad.addColorStop(1, 'rgba(255,255,255,0)');
     fctx.fillStyle = sheenGrad;
     fctx.fillRect(0, 0, 256, 256);
@@ -267,33 +329,31 @@ export class WorldBuilder {
     bctx.strokeStyle = '#303030';
     bctx.lineWidth = 6;
     bctx.beginPath();
-    bctx.arc(64, 64, 50, 0, Math.PI * 2);
+    bctx.arc(64, 64, 51, 0, Math.PI * 2);
     bctx.stroke();
-    bctx.strokeStyle = '#e5e5e5';
-    bctx.lineWidth = 4;
-    bctx.beginPath();
-    bctx.arc(64, 64, 44, 0, Math.PI * 2);
-    bctx.stroke();
+    drawFiveStar(bctx, 64, 64, 32, 14);
+    bctx.fillStyle = '#efefef';
+    bctx.fill();
     this.coinBumpTex = new THREE.CanvasTexture(bumpCanvas);
 
     this.coinGoldMat = new THREE.MeshPhysicalMaterial({
-      color: 0xfff05a,
+      color: 0xffea4f,
       map: this.coinFaceTex,
       bumpMap: this.coinBumpTex,
-      bumpScale: 0.026,
-      emissive: 0xca9a04,
-      emissiveIntensity: 0.28,
-      roughness: 0.24,
-      metalness: 0.34,
-      clearcoat: 0.65,
-      clearcoatRoughness: 0.14,
+      bumpScale: 0.032,
+      emissive: 0xd98a04,
+      emissiveIntensity: 0.34,
+      roughness: 0.2,
+      metalness: 0.38,
+      clearcoat: 0.78,
+      clearcoatRoughness: 0.12,
     });
     this.coinEdgeMat = new THREE.MeshStandardMaterial({
-      color: 0xfacc15,
-      emissive: 0xa16207,
-      emissiveIntensity: 0.18,
-      roughness: 0.3,
-      metalness: 0.32,
+      color: 0xf59e0b,
+      emissive: 0xb45309,
+      emissiveIntensity: 0.24,
+      roughness: 0.26,
+      metalness: 0.4,
     });
     this.coinRimMat = new THREE.MeshStandardMaterial({
       color: 0xeab308,
@@ -379,10 +439,207 @@ export class WorldBuilder {
 
     // Atmospheric low-detail distant skyline silhouette material (3rd depth layer)
     this.skylineMat = new THREE.MeshStandardMaterial({
-      color: 0x6f8fa8,
-      roughness: 0.92,
+      color: 0x8ea7bf,
+      roughness: 0.88,
+      metalness: 0.06,
+    });
+
+    // Authentic Sudanese / Khartoum Corniche & Souq shared materials
+    this.blackYellowCurbMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.getBlackYellowCurbTexture(),
+      roughness: 0.68,
       metalness: 0.05,
     });
+    this.souqAwningMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.getSouqAwningTexture(),
+      roughness: 0.82,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    });
+    this.wovenBasketMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.getWovenBasketTexture(),
+      roughness: 0.86,
+      metalness: 0.02,
+    });
+    this.sudaneseTextileMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.getSudaneseTextileTexture(),
+      roughness: 0.82,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    });
+    this.nileWaterMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.getNileWaterTexture(),
+      roughness: 0.22,
+      metalness: 0.16,
+      envMapIntensity: 0.9,
+    });
+    this.sudaneseWallMotifMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.getSudaneseWallMotifTexture(),
+      roughness: 0.82,
+      metalness: 0.03,
+    });
+    this.sudaneseAdobeMat = new THREE.MeshStandardMaterial({
+      color: 0xe3b37d,
+      roughness: 0.86,
+      metalness: 0.02,
+      bumpMap: stoneBump,
+      bumpScale: 0.04,
+    });
+    this.terracottaPotMat = new THREE.MeshStandardMaterial({
+      color: 0xba5b32,
+      roughness: 0.78,
+      metalness: 0.04,
+    });
+    this.sailWhiteMat = new THREE.MeshStandardMaterial({
+      color: 0xfbf8f0,
+      roughness: 0.76,
+      metalness: 0.0,
+      side: THREE.DoubleSide,
+    });
+    this.rosaCreamMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf6f0de,
+      roughness: 0.28,
+      metalness: 0.18,
+      clearcoat: 0.75,
+      clearcoatRoughness: 0.16,
+    });
+    this.rosaGreenMat = new THREE.MeshPhysicalMaterial({
+      color: 0x168043,
+      roughness: 0.26,
+      metalness: 0.25,
+      clearcoat: 0.8,
+      clearcoatRoughness: 0.15,
+    });
+    this.yellowPlateMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      emissive: 0x92400e,
+      emissiveIntensity: 0.25,
+      roughness: 0.35,
+      metalness: 0.18,
+    });
+    this.sudaneseFlagMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.getSudaneseFlagTexture(),
+      roughness: 0.72,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    });
+    this.angareebMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.getAngareebWeaveTexture(),
+      roughness: 0.88,
+      metalness: 0.0,
+    });
+    this.rakshaYellowMat = new THREE.MeshPhysicalMaterial({
+      color: 0xfacc15,
+      roughness: 0.24,
+      metalness: 0.22,
+      clearcoat: 0.82,
+      clearcoatRoughness: 0.14,
+    });
+    this.rakshaCanopyMat = new THREE.MeshStandardMaterial({
+      color: 0x161a20,
+      roughness: 0.82,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
+    });
+    this.jabanaMat = new THREE.MeshStandardMaterial({
+      color: 0x2a1c16,
+      roughness: 0.32,
+      metalness: 0.14,
+    });
+    this.sudaneseDoorBlueMat = new THREE.MeshStandardMaterial({
+      color: 0x146c7a,
+      roughness: 0.62,
+      metalness: 0.08,
+    });
+    this.redBrickMat = new THREE.MeshStandardMaterial({
+      color: 0xa1412d,
+      roughness: 0.86,
+      metalness: 0.03,
+      bumpMap: stoneBump,
+      bumpScale: 0.04,
+    });
+    this.boksWhiteMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf8fafc,
+      roughness: 0.24,
+      metalness: 0.16,
+      clearcoat: 0.84,
+      clearcoatRoughness: 0.14,
+    });
+    this.boksStripeMat = new THREE.MeshStandardMaterial({
+      color: 0xc42026,
+      roughness: 0.36,
+      metalness: 0.18,
+    });
+    this.hibiscusMat = new THREE.MeshStandardMaterial({
+      color: 0x8f1132,
+      roughness: 0.92,
+      metalness: 0.0,
+    });
+    this.peanutMat = new THREE.MeshStandardMaterial({
+      color: 0xd49b54,
+      roughness: 0.9,
+      metalness: 0.0,
+    });
+    this.sesameMat = new THREE.MeshStandardMaterial({
+      color: 0xf3deb6,
+      roughness: 0.88,
+      metalness: 0.0,
+    });
+
+    for (let i = 0; i < 8; i++) {
+      const signMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: textures.getSudaneseShopSignTexture(i),
+        emissive: 0x221a0e,
+        emissiveIntensity: 0.18,
+        roughness: 0.4,
+        metalness: 0.08,
+      });
+      this.shopSignMats.push(signMat);
+      this.sharedMaterials.push(signMat);
+    }
+    for (let i = 0; i < 6; i++) {
+      const routeMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: textures.getSudaneseRouteBoardTexture(i),
+        emissive: 0x14331d,
+        emissiveIntensity: 0.26,
+        roughness: 0.34,
+        metalness: 0.06,
+      });
+      this.routeBoardMats.push(routeMat);
+      this.sharedMaterials.push(routeMat);
+    }
+    for (let i = 0; i < 4; i++) {
+      const hMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: textures.getKhartoumHighwaySignTexture(i),
+        emissive: 0x0c2818,
+        emissiveIntensity: 0.22,
+        roughness: 0.38,
+        metalness: 0.08,
+      });
+      this.highwaySignMats.push(hMat);
+      this.sharedMaterials.push(hMat);
+    }
+    for (let i = 0; i < 3; i++) {
+      const sackMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: textures.getSpiceSackTexture(i),
+        roughness: 0.9,
+        metalness: 0.0,
+      });
+      this.spiceSackMats.push(sackMat);
+      this.sharedMaterials.push(sackMat);
+    }
 
     this.sharedMaterials.push(
       this.concreteMat,
@@ -412,7 +669,31 @@ export class WorldBuilder {
       this.coinHaloMat,
       this.obstacleShadowMat,
       this.slideClearanceMat,
-      this.skylineMat
+      this.skylineMat,
+      this.blackYellowCurbMat,
+      this.souqAwningMat,
+      this.wovenBasketMat,
+      this.sudaneseTextileMat,
+      this.nileWaterMat,
+      this.sudaneseWallMotifMat,
+      this.sudaneseAdobeMat,
+      this.terracottaPotMat,
+      this.sailWhiteMat,
+      this.rosaCreamMat,
+      this.rosaGreenMat,
+      this.yellowPlateMat,
+      this.sudaneseFlagMat,
+      this.angareebMat,
+      this.rakshaYellowMat,
+      this.rakshaCanopyMat,
+      this.jabanaMat,
+      this.sudaneseDoorBlueMat,
+      this.redBrickMat,
+      this.boksWhiteMat,
+      this.boksStripeMat,
+      this.hibiscusMat,
+      this.peanutMat,
+      this.sesameMat
     );
   }
 
@@ -472,13 +753,13 @@ export class WorldBuilder {
 
     // 1. Wide surrounding ground plane extending far beyond the boulevard so nothing floats in a void
     const groundColors: Record<EnvironmentId, number> = {
-      modern_urban: 0x5a6875,
-      traditional_souq: 0xc2986b,
+      modern_urban: 0xd6a976,
+      traditional_souq: 0xc99c6b,
       green_park: 0x2f7539,
-      school_campus: 0x6f9468,
+      school_campus: 0x869d6e,
       night_city: 0x101c2b,
-      desert_road: 0xd6ab76,
-      old_city: 0xb29977,
+      desert_road: 0xdcb17c,
+      old_city: 0xc49c6e,
       future_city: 0x121b26,
     };
     const wideGround = new THREE.Mesh(
@@ -511,29 +792,36 @@ export class WorldBuilder {
     roadMesh.receiveShadow = true;
     group.add(roadMesh);
 
-    // 3. Raised sidewalks & curbs flanking both sides
+    // 3. Raised warm sandstone Khartoum sidewalks & iconic black-and-yellow striped curbs
     const sidewalkColor =
       env === 'desert_road'
         ? 0xc49c6c
         : env === 'traditional_souq'
-        ? 0xd4b48a
+        ? 0xe2ba8c
         : env === 'old_city'
-        ? 0xc5ad8a
+        ? 0xd6b082
         : env === 'green_park'
-        ? 0x899482
+        ? 0xbba887
         : env === 'school_campus'
-        ? 0xd6cfc2
+        ? 0xdfcaaa
         : env === 'night_city' || env === 'future_city'
         ? 0x243447
-        : 0xb0aea8;
+        : 0xe6c397;
 
     const sidewalkMat = new THREE.MeshStandardMaterial({
       color: sidewalkColor,
-      roughness: 0.86,
-      metalness: 0.05,
+      roughness: 0.84,
+      metalness: 0.04,
       bumpMap: this.textures.getStoneBumpTexture(),
-      bumpScale: 0.025,
+      bumpScale: 0.028,
     });
+
+    const useBlackYellowCurb =
+      env === 'modern_urban' ||
+      env === 'traditional_souq' ||
+      env === 'school_campus' ||
+      env === 'old_city' ||
+      env === 'night_city';
 
     [-1, 1].forEach((side) => {
       const sw = new THREE.Mesh(
@@ -544,12 +832,12 @@ export class WorldBuilder {
       sw.receiveShadow = true;
       group.add(sw);
 
-      // Curb stone bevel
+      // Iconic Khartoum black-and-yellow painted curb stone (rotated/mapped cleanly along Z)
       const curb = new THREE.Mesh(
-        new THREE.BoxGeometry(0.28, 0.26, SEGMENT_LENGTH + 0.08),
-        this.concreteMat
+        new THREE.BoxGeometry(0.32, 0.27, SEGMENT_LENGTH + 0.08),
+        useBlackYellowCurb ? this.blackYellowCurbMat : this.concreteMat
       );
-      curb.position.set(side * (ROAD_WIDTH / 2 + 0.12), 0.13, 0);
+      curb.position.set(side * (ROAD_WIDTH / 2 + 0.14), 0.135, 0);
       curb.receiveShadow = true;
       group.add(curb);
     });
@@ -659,32 +947,70 @@ export class WorldBuilder {
     const tree = new THREE.Group();
     const scaleVar = 0.88 + ((variant * 37) % 5) * 0.065; // 0.88 .. 1.14 natural variety
     if (type === 'palm') {
-      const trunk = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.14, 0.24, 5.4, 8),
-        this.trunkMat
-      );
-      trunk.position.y = 2.7;
-      trunk.castShadow = true;
-      tree.add(trunk);
+      // Sculpted Khartoum Nile Date Palm (النخيل السوداني): ringed curved trunk + lush arched fronds + golden date clusters
+      const segCount = 5;
+      const trunkCurve = (variant % 2 === 0 ? 1 : -1) * 0.06;
+      for (let s = 0; s < segCount; s++) {
+        const rBot = 0.26 - s * 0.024;
+        const rTop = 0.23 - s * 0.022;
+        const seg = new THREE.Mesh(
+          new THREE.CylinderGeometry(rTop, rBot, 1.24, 9),
+          this.trunkMat
+        );
+        seg.position.set(s * s * trunkCurve * 0.45, 0.62 + s * 1.15, 0);
+        seg.rotation.z = -s * trunkCurve * 0.55;
+        tree.add(seg);
 
+        // Palm bark ring collar
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(rTop * 1.04, 0.025, 5, 10),
+          this.trunkMat
+        );
+        ring.rotation.x = Math.PI / 2;
+        ring.position.set(s * s * trunkCurve * 0.45, 1.15 + s * 1.15, 0);
+        tree.add(ring);
+      }
+
+      const crownX = (segCount - 1) * (segCount - 1) * trunkCurve * 0.45;
       const crownGroup = new THREE.Group();
-      crownGroup.position.y = 5.25;
+      crownGroup.position.set(crownX, 6.25, 0);
       crownGroup.userData.swayTarget = true;
       crownGroup.userData.swayPhase = variant * 1.17 + 0.4;
-      for (let i = 0; i < 6; i++) {
-        const angle = (i / 6) * Math.PI * 2 + (variant % 3) * 0.2;
-        const frond = new THREE.Mesh(
-          new THREE.BoxGeometry(0.48, 0.08, 2.2),
-          i % 2 === 0 ? this.foliageMatA : this.foliageMatB
+
+      // Golden hanging date bunches beneath the crown
+      for (let d = 0; d < 3; d++) {
+        const da = (d / 3) * Math.PI * 2 + 0.3;
+        const dates = new THREE.Mesh(
+          new THREE.SphereGeometry(0.18, 7, 6),
+          this.goldTrimMat
         );
-        frond.position.set(
-          Math.sin(angle) * 0.95,
-          0.05,
-          Math.cos(angle) * 0.95
-        );
-        frond.rotation.y = angle;
-        frond.rotation.x = 0.38;
-        crownGroup.add(frond);
+        dates.scale.set(0.85, 1.35, 0.85);
+        dates.position.set(Math.sin(da) * 0.3, -0.25, Math.cos(da) * 0.3);
+        crownGroup.add(dates);
+      }
+
+      // 10 lush two-segment arched date palm fronds (upper + drooping tip)
+      for (let i = 0; i < 10; i++) {
+        const angle = (i / 10) * Math.PI * 2 + (variant % 3) * 0.22;
+        const frondGroup = new THREE.Group();
+        frondGroup.rotation.y = angle;
+        const mat = i % 2 === 0 ? this.foliageMatA : this.foliageMatB;
+        const inner = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.07, 1.45), mat);
+        inner.position.set(0, 0.24, 0.72);
+        inner.rotation.x = -0.24;
+        frondGroup.add(inner);
+
+        const outer = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 1.48), mat);
+        outer.position.set(0, -0.05, 1.98);
+        outer.rotation.x = 0.48;
+        frondGroup.add(outer);
+
+        const tip = new THREE.Mesh(new THREE.ConeGeometry(0.21, 0.65, 5), mat);
+        tip.rotation.x = Math.PI * 0.72;
+        tip.position.set(0, -0.52, 2.75);
+        frondGroup.add(tip);
+
+        crownGroup.add(frondGroup);
       }
       tree.add(crownGroup);
     } else if (type === 'cypress') {
@@ -713,36 +1039,29 @@ export class WorldBuilder {
       crownGroup.add(crown2);
       tree.add(crownGroup);
     } else {
-      // Realistic broadleaf boulevard tree in dressed stone planter with multi-layer foliage
+      // Sculpted Khartoum Acacia / Neem Shade Tree (أشجار السنط والنيم) with wide picturesque umbrella canopy!
       const planter = new THREE.Mesh(
-        new THREE.BoxGeometry(1.65, 0.34, 1.65),
-        this.concreteMat
+        new THREE.CylinderGeometry(0.95, 1.05, 0.42, 10),
+        this.sudaneseAdobeMat
       );
-      planter.position.y = 0.17;
+      planter.position.y = 0.21;
       tree.add(planter);
 
-      const soil = new THREE.Mesh(
-        new THREE.BoxGeometry(1.38, 0.08, 1.38),
-        this.trunkMat
-      );
-      soil.position.y = 0.35;
-      tree.add(soil);
-
       const trunk = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.11, 0.21, 2.5, 9),
+        new THREE.CylinderGeometry(0.15, 0.26, 3.2, 9),
         this.trunkMat
       );
-      trunk.position.y = 1.45;
-      trunk.castShadow = true;
+      trunk.position.y = 1.75;
       tree.add(trunk);
 
-      // Primary limbs
+      // Spreading acacia limbs fanning into wide shade umbrella
       [
-        [-0.32, 2.35, 0.12, 0.45],
-        [0.34, 2.42, -0.14, -0.42],
+        [-0.65, 3.25, 0.22, 0.58],
+        [0.68, 3.32, -0.24, -0.56],
+        [0.12, 3.15, 0.52, -0.18],
       ].forEach(([bx, by, bz, rz]) => {
         const limb = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.055, 0.09, 1.1, 7),
+          new THREE.CylinderGeometry(0.065, 0.11, 1.55, 7),
           this.trunkMat
         );
         limb.position.set(bx, by, bz);
@@ -751,26 +1070,27 @@ export class WorldBuilder {
       });
 
       const crownGroup = new THREE.Group();
-      crownGroup.position.y = 2.6;
+      crownGroup.position.y = 3.65;
       crownGroup.userData.swayTarget = true;
       crownGroup.userData.swayPhase = variant * 0.93 + 2.1;
 
-      const clusters: [number, number, number, number][] = [
-        [0, 0.75, 0, 1.15],
-        [-0.72, 0.35, 0.38, 0.84],
-        [0.74, 0.45, -0.32, 0.88],
-        [-0.38, 0.95, -0.52, 0.78],
-        [0.42, 1.02, 0.46, 0.76],
-        [0.05, 1.45, -0.05, 0.72],
+      // Broad layered acacia/neem umbrella silhouette (matches large sunlit tree in BOTH reference images!)
+      const clusters: [number, number, number, number, number][] = [
+        [0, 0.72, 0, 1.85, 0.52],
+        [-1.35, 0.42, 0.45, 1.38, 0.54],
+        [1.42, 0.48, -0.35, 1.44, 0.52],
+        [-0.68, 0.88, -0.92, 1.25, 0.55],
+        [0.72, 0.92, 0.86, 1.22, 0.55],
+        [0.08, 1.28, -0.05, 1.28, 0.48],
       ];
-      clusters.forEach(([x, y, z, r], idx) => {
+      clusters.forEach(([x, y, z, r, sy], idx) => {
         const canopy = new THREE.Mesh(
           new THREE.IcosahedronGeometry(r, 1),
           (idx + variant) % 2 === 0 ? this.foliageMatA : this.foliageMatB
         );
         canopy.position.set(x, y, z);
-        canopy.rotation.set(idx * 0.7 + variant * 0.3, idx * 1.1, 0);
-        canopy.castShadow = true;
+        canopy.scale.set(1.18, sy, 1.12);
+        canopy.rotation.set(idx * 0.5 + variant * 0.25, idx * 0.9, 0);
         crownGroup.add(canopy);
       });
       tree.add(crownGroup);
@@ -856,10 +1176,13 @@ export class WorldBuilder {
         : [0xffffff, 0xf7eee0, 0xf2e5d2, 0xfaf3e8];
     const tintHex = tintPalette[variant % tintPalette.length];
 
-    // Ground plinth
+    const isSudaneseHeritage =
+      style === 'heritage_stone' || style === 'limestone_modern';
+
+    // Ground plinth (warm Khartoum ochre-sandstone for Sudanese facades)
     const plinth = new THREE.Mesh(
       new THREE.BoxGeometry(width + 0.3, 2.4, depth + 0.3),
-      this.concreteMat
+      isSudaneseHeritage ? this.sudaneseAdobeMat : this.concreteMat
     );
     plinth.position.y = 1.2;
     b.add(plinth);
@@ -868,8 +1191,8 @@ export class WorldBuilder {
     const shaftMat = new THREE.MeshStandardMaterial({
       color: tintHex,
       map: facadeTex,
-      roughness: style === 'glass_modern' || style === 'future_tower' ? 0.28 : 0.76,
-      metalness: style === 'glass_modern' || style === 'future_tower' ? 0.25 : 0.05,
+      roughness: style === 'glass_modern' || style === 'future_tower' ? 0.28 : 0.78,
+      metalness: style === 'glass_modern' || style === 'future_tower' ? 0.25 : 0.04,
     });
     const shaft = new THREE.Mesh(
       new THREE.BoxGeometry(width, height, depth),
@@ -883,52 +1206,66 @@ export class WorldBuilder {
     // Roof cornice / parapet
     const cornice = new THREE.Mesh(
       new THREE.BoxGeometry(width + 0.45, 0.55, depth + 0.45),
-      style === 'future_tower' ? this.darkSteelMat : this.concreteMat
+      style === 'future_tower'
+        ? this.darkSteelMat
+        : isSudaneseHeritage
+        ? this.sudaneseAdobeMat
+        : this.concreteMat
     );
     cornice.position.y = 2.4 + height + 0.25;
     b.add(cornice);
 
-    // Rooftop silhouette variety (stepped Arabic merlon parapet / ground arcade / Mashrabiya bay)
+    // Authentic Khartoum / Omdurman Sudanese facade details (Nubian stepped parapet, wooden spouts, painted Hosh doors, Arabic shop sign)
     if (arabicSide !== 0) {
       const roadFaceX = -arabicSide * (width * 0.5 + 0.16);
-      const sandTrimMat = new THREE.MeshStandardMaterial({
-        color: variant % 2 === 0 ? 0xd9c3a3 : 0x0f766e,
-        roughness: 0.65,
-        metalness: 0.1,
-      });
-      const goldTrimMat = new THREE.MeshStandardMaterial({
-        color: 0xd4af37,
-        roughness: 0.42,
-        metalness: 0.22,
-      });
-      const alcoveMat = new THREE.MeshStandardMaterial({
-        color: 0x1e293b,
-        roughness: 0.85,
-        metalness: 0.08,
-      });
+      const sandTrimMat = isSudaneseHeritage
+        ? this.sudaneseAdobeMat
+        : this.concreteMat;
+      const whitewashMat = this.sailWhiteMat;
+      const goldTrimMat = this.goldTrimMat;
 
-      // Stepped geometric merlon crenellations along the road-facing roofline
-      for (let mz = -depth * 0.38; mz <= depth * 0.38; mz += 2.6) {
+      // Stepped Nubian triangular roof crenellations (شرفات نوبية سودانية) along the roofline
+      const nubianTriGeo = new THREE.ConeGeometry(0.56, 0.92, 4);
+      for (let mz = -depth * 0.4; mz <= depth * 0.4; mz += 2.2) {
         const merlon = new THREE.Mesh(
-          new THREE.BoxGeometry(0.28, 0.78, 0.92),
-          sandTrimMat
+          nubianTriGeo,
+          variant % 2 === 0 ? whitewashMat : sandTrimMat
         );
-        merlon.position.set(roadFaceX, 2.4 + height + 0.78, mz);
+        merlon.rotation.y = Math.PI / 4;
+        merlon.position.set(roadFaceX, 2.4 + height + 0.88, mz);
         b.add(merlon);
       }
 
-      // Ground-floor Arabic arched arcade flush with the road-facing plinth
+      // Traditional projecting Sudanese wooden roof rainwater spouts (مرازيب خشبية)
+      for (let sz = -depth * 0.3; sz <= depth * 0.3; sz += depth * 0.3) {
+        const spout = new THREE.Mesh(
+          new THREE.BoxGeometry(0.95, 0.14, 0.16),
+          this.trunkMat
+        );
+        spout.position.set(roadFaceX - arabicSide * 0.35, 2.4 + height + 0.12, sz);
+        b.add(spout);
+      }
+
+      // Painted Sudanese geometric Nubian wall frieze band right above ground arcade
+      const friezeBand = new THREE.Mesh(
+        new THREE.BoxGeometry(0.18, 0.72, depth - 0.8),
+        this.sudaneseWallMotifMat
+      );
+      friezeBand.position.set(roadFaceX, 2.95, 0);
+      b.add(friezeBand);
+
+      // Ground-floor Omdurman arched arcade with authentic painted turquoise/wood Hosh doors (باب الحوش)
       const archGeo = new THREE.TorusGeometry(0.92, 0.13, 6, 12, Math.PI);
       for (let az = -depth * 0.3; az <= depth * 0.3; az += depth * 0.3) {
-        // Dark recessed archway interior
-        const alcove = new THREE.Mesh(
-          new THREE.BoxGeometry(0.14, 1.95, 1.84),
-          alcoveMat
+        const doorPanel = new THREE.Mesh(
+          new THREE.BoxGeometry(0.14, 1.98, 1.8),
+          Math.abs(Math.round(az) + variant) % 2 === 0
+            ? this.sudaneseDoorBlueMat
+            : this.trunkMat
         );
-        alcove.position.set(roadFaceX + arabicSide * 0.04, 1.0, az);
-        b.add(alcove);
+        doorPanel.position.set(roadFaceX + arabicSide * 0.04, 1.0, az);
+        b.add(doorPanel);
 
-        // Left & right pilasters
         const archPillarL = new THREE.Mesh(
           new THREE.BoxGeometry(0.28, 2.35, 0.34),
           sandTrimMat
@@ -943,15 +1280,13 @@ export class WorldBuilder {
         archPillarR.position.set(roadFaceX, 1.18, az + 1.05);
         b.add(archPillarR);
 
-        // Genuine upward-curving half-circle arch facing the street
-        const archCurve = new THREE.Mesh(archGeo, sandTrimMat);
+        const archCurve = new THREE.Mesh(archGeo, whitewashMat);
         archCurve.rotation.y = Math.PI / 2;
         archCurve.position.set(roadFaceX, 1.38, az);
         b.add(archCurve);
 
-        // Crisp upper cornice bar with subtle brass strip
         const header = new THREE.Mesh(
-          new THREE.BoxGeometry(0.32, 0.26, 2.45),
+          new THREE.BoxGeometry(0.32, 0.24, 2.45),
           sandTrimMat
         );
         header.position.set(roadFaceX, 2.42, az);
@@ -961,55 +1296,66 @@ export class WorldBuilder {
           new THREE.BoxGeometry(0.35, 0.07, 2.5),
           goldTrimMat
         );
-        brassLine.position.set(roadFaceX, 2.57, az);
+        brassLine.position.set(roadFaceX, 2.56, az);
         b.add(brassLine);
       }
 
-      // Carved projecting Mashrabiya bay window on upper facade
+      // Carved projecting Mashrabiya wooden balcony on upper facade
       const mash = this.createMashrabiyaBay(
         3.2,
-        2.9,
+        2.7,
         0.52,
-        variant % 2 === 0 ? 0x8b5a2b : 0x0f766e
+        variant % 2 === 0 ? 0x7c4a24 : 0x146c7a
       );
-      mash.position.set(roadFaceX, 2.4 + Math.min(height * 0.48, 6.2), 0);
+      mash.position.set(roadFaceX, 2.4 + Math.min(height * 0.56, 6.4), 0);
       b.add(mash);
     }
 
-    // Varied rooftop mechanical / dome / pergola props
-    if (variant % 3 === 0) {
-      const mech = new THREE.Mesh(
-        new THREE.BoxGeometry(width * 0.48, 1.8, depth * 0.48),
-        this.darkSteelMat
+    // Authentic Sudanese rooftop silhouettes (Omdurman conical mosque domes & mud-brick turrets!)
+    if (isSudaneseHeritage && variant % 3 === 0) {
+      // Classic Khartoum / Omdurman Mosque Conical Ribbed Dome & Slender Minaret
+      const drum = new THREE.Mesh(
+        new THREE.CylinderGeometry(width * 0.25, width * 0.28, 1.4, 12),
+        this.sudaneseAdobeMat
       );
-      mech.position.y = 2.4 + height + 1.3;
-      b.add(mech);
+      drum.position.set(0, 2.4 + height + 1.0, 0);
+      b.add(drum);
+
+      const dome = new THREE.Mesh(
+        new THREE.ConeGeometry(width * 0.26, 3.6, 12),
+        this.sailWhiteMat
+      );
+      dome.position.set(0, 2.4 + height + 3.4, 0);
+      b.add(dome);
+
+      const finial = new THREE.Mesh(
+        new THREE.ConeGeometry(0.16, 0.95, 6),
+        this.goldTrimMat
+      );
+      finial.position.set(0, 2.4 + height + 5.45, 0);
+      b.add(finial);
     } else if (variant % 3 === 1) {
-      // Subtle modern architectural dome / lantern penthouse
+      // Warm Nubian/Sudanese ochre dome penthouse
       const drum = new THREE.Mesh(
         new THREE.CylinderGeometry(width * 0.24, width * 0.28, 1.2, 12),
-        this.concreteMat
+        isSudaneseHeritage ? this.sudaneseAdobeMat : this.concreteMat
       );
       drum.position.y = 2.4 + height + 0.95;
       b.add(drum);
       const cap = new THREE.Mesh(
         new THREE.SphereGeometry(width * 0.23, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.5),
-        new THREE.MeshStandardMaterial({
-          color: 0xd4af37,
-          roughness: 0.42,
-          metalness: 0.22,
-        })
+        this.rosaGreenMat
       );
       cap.position.y = 2.4 + height + 1.5;
       b.add(cap);
     } else {
-      // Paired rooftop water-tank / HVAC silhouette
-      [-2.1, 2.1].forEach((tz) => {
+      // Traditional terraced courtyard parapet rooms (غرف سطح سودانية)
+      [-2.4, 2.4].forEach((tz) => {
         const unit = new THREE.Mesh(
-          new THREE.BoxGeometry(width * 0.26, 1.3, 2.2),
-          this.concreteMat
+          new THREE.BoxGeometry(width * 0.34, 1.6, 3.2),
+          isSudaneseHeritage ? this.sudaneseAdobeMat : this.concreteMat
         );
-        unit.position.set(0, 2.4 + height + 1.0, tz);
+        unit.position.set(0, 2.4 + height + 1.1, tz);
         b.add(unit);
       });
     }
@@ -1017,293 +1363,1144 @@ export class WorldBuilder {
     return b;
   }
 
-  private populateModernUrban(group: THREE.Group, segIdx: number): void {
-    const brassTrimMat = new THREE.MeshStandardMaterial({
-      color: 0xd4af37,
-      roughness: 0.45,
-      metalness: 0.22,
+  /**
+   * Builds a traditional Nile Felucca sailboat (مركب شراعي نيلي) gliding across the Blue Nile.
+   */
+  private createNileFelucca(scale = 1.0): THREE.Group {
+    const boat = new THREE.Group();
+    const hull = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.45, 0.85, 4.6, 8),
+      this.trunkMat
+    );
+    hull.rotation.x = Math.PI / 2;
+    hull.scale.set(1.0, 1.0, 0.46);
+    hull.position.y = 0.25;
+    boat.add(hull);
+
+    const gunwale = new THREE.Mesh(
+      new THREE.BoxGeometry(1.15, 0.14, 4.1),
+      this.sudaneseAdobeMat
+    );
+    gunwale.position.y = 0.46;
+    boat.add(gunwale);
+
+    const mast = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.05, 0.08, 5.4, 6),
+      this.trunkMat
+    );
+    mast.position.set(0, 2.9, 0.2);
+    mast.rotation.x = -0.14;
+    boat.add(mast);
+
+    // Sculpted billowing triangular lateen white sail (matching both reference images!)
+    const sailShape = new THREE.Shape();
+    sailShape.moveTo(0, 0);
+    sailShape.lineTo(0, 4.9);
+    sailShape.quadraticCurveTo(1.75, 2.3, 2.85, 0.3);
+    sailShape.closePath();
+    const sailGeo = new THREE.ShapeGeometry(sailShape, 8);
+    const sail = new THREE.Mesh(sailGeo, this.sailWhiteMat);
+    sail.position.set(0, 0.75, 0.15);
+    sail.rotation.y = Math.PI * 0.42;
+    boat.add(sail);
+
+    boat.scale.setScalar(scale);
+    return boat;
+  }
+
+  /**
+   * Builds a vibrant Sudanese Souq Market Stall Cluster (مظلة السوق + القُفَف + السجاد السوداني)
+   * placed along the left promenade, faithfully inspired by both Khartoum reference images!
+   */
+  private createSudaneseSouqStall(
+    zPos: number,
+    side: -1 | 1,
+    signVariant = 0
+  ): THREE.Group {
+    const stall = new THREE.Group();
+    const baseX = side * (ROAD_WIDTH / 2 + 2.45);
+
+    // Slanted Red-White-Green Sudanese striped souq awning
+    const awning = new THREE.Mesh(
+      new THREE.BoxGeometry(2.8, 0.14, 7.6),
+      this.souqAwningMat
+    );
+    awning.position.set(baseX, 3.25, zPos);
+    awning.rotation.z = side * 0.28;
+    stall.add(awning);
+
+    // Vertical scalloped front valance overhang facing the boulevard
+    const valance = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08, 0.48, 7.6),
+      this.souqAwningMat
+    );
+    valance.position.set(baseX - side * 1.32, 2.68, zPos);
+    stall.add(valance);
+
+    // Crisp Arabic Sudanese Shop Signboard mounted boldly above the awning (e.g., سوق أم درمان الكبير / جبنة وشاي سوداني)
+    const signMat =
+      this.shopSignMats[Math.abs(signVariant) % this.shopSignMats.length];
+    const signBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 1.24, 4.15),
+      signMat
+    );
+    signBoard.position.set(baseX - side * 0.85, 4.22, zPos);
+    stall.add(signBoard);
+
+    // Prominent road-facing angled bracket signboard clearly legible straight ahead!
+    const frontSign = new THREE.Mesh(
+      new THREE.BoxGeometry(2.48, 0.84, 0.14),
+      signMat
+    );
+    frontSign.position.set(baseX - side * 1.12, 3.82, zPos + 3.65);
+    stall.add(frontSign);
+
+    // Timber awning support posts
+    [-3.4, 3.4].forEach((dz) => {
+      const post = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.075, 0.09, 2.85, 7),
+        this.trunkMat
+      );
+      post.position.set(baseX - side * 1.18, 1.55, zPos + dz);
+      stall.add(post);
     });
 
-    [-1, 1].forEach((side) => {
-      // Streetlamps every 20m with subtle Arabic brass finial lantern accent
-      [-10, 10].forEach((z) => {
-        const lamp = this.createStreetLamp(side, false);
-        lamp.position.set(side * (ROAD_WIDTH / 2 + 0.85), 0.2, z);
-        const finial = new THREE.Mesh(
-          new THREE.OctahedronGeometry(0.18, 0),
-          brassTrimMat
-        );
-        finial.position.set(-side * 1.38, 6.26, 0);
-        lamp.add(finial);
-        group.add(lamp);
-
-        // Realistic sidewalk safety bollards near curb
-        const bollard = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.08, 0.09, 0.85, 8),
-          this.darkSteelMat
-        );
-        bollard.position.set(side * (ROAD_WIDTH / 2 + 0.45), 0.62, z + 5);
-        group.add(bollard);
-      });
-
-      // Varied urban trees (palm, broadleaf, cypress) spaced along sidewalk
-      const treeKind: 'urban' | 'palm' | 'cypress' =
-        (segIdx + (side > 0 ? 1 : 0)) % 3 === 0
-          ? 'palm'
-          : (segIdx + (side > 0 ? 2 : 0)) % 4 === 0
-          ? 'cypress'
-          : 'urban';
-      const tree = this.createRealisticTree(treeKind, segIdx + (side > 0 ? 3 : 1));
-      tree.position.set(side * (ROAD_WIDTH / 2 + 2.3), 0.2, 0);
-      group.add(tree);
-
-      // 2 multi-story buildings per side per 40m segment with varied heights & Arabic architectural bays
-      [-10.5, 10.5].forEach((z, bi) => {
-        const v = Math.abs(segIdx * 3 + bi + (side > 0 ? 2 : 0));
-        const style = v % 3 === 0 ? 'glass_modern' : 'limestone_modern';
-        const h = 11.5 + ((v * 5) % 5) * 4.2;
-        const depth = 15.2 + (v % 3) * 1.2;
-        const b = this.createArchitecturalBuilding(
-          style,
-          10.5,
-          h,
-          depth,
-          v,
-          side as -1 | 1
-        );
-        b.position.set(side * (ROAD_WIDTH / 2 + 9.2), 0, z);
-        group.add(b);
-      });
-
-      // Layer 3: Distant architectural skyline silhouettes behind foreground buildings for spatial depth
-      const skySeed = Math.abs(segIdx * 5 + (side > 0 ? 7 : 2));
-      const skyH = 26 + (skySeed % 4) * 8.5;
-      const skyW = 11 + (skySeed % 3) * 3.2;
-      const skyTower = new THREE.Mesh(
-        new THREE.BoxGeometry(skyW, skyH, 16),
-        this.skylineMat
+    // Hanging colorful woven Sudanese geometric rugs/tapestries (سجاد ومفروشات سودانية)
+    [-1.8, 1.5].forEach((tz, idx) => {
+      const rug = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.75, 2.35),
+        this.sudaneseTextileMat
       );
-      skyTower.position.set(
-        side * (ROAD_WIDTH / 2 + 26.5),
-        skyH / 2,
-        side > 0 ? -6 : 6
+      rug.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2;
+      rug.position.set(
+        baseX - side * (0.45 - idx * 0.18),
+        1.52,
+        zPos + tz
       );
-      group.add(skyTower);
-      if (skySeed % 2 === 0) {
-        const crown = new THREE.Mesh(
-          new THREE.BoxGeometry(skyW * 0.56, 4.2, 9.5),
-          this.skylineMat
-        );
-        crown.position.set(
-          side * (ROAD_WIDTH / 2 + 26.5),
-          skyH + 2.1,
-          side > 0 ? -6 : 6
-        );
-        group.add(crown);
-      }
+      stall.add(rug);
     });
 
-    // Architectural pedestrian skybridge: raised well above player (12.4m) + tagged for smooth near-camera fade
-    if (segIdx % 7 === 3) {
-      const bridge = new THREE.Group();
-      bridge.userData.isOverheadDecor = true;
-      const bridgeConcrete = this.concreteMat.clone();
-      const bridgeGlass = this.glassMat.clone();
-      const bridgeSteel = this.darkSteelMat.clone();
+    // Clustered golden braided Sudanese palm-frond baskets (القُفَف السودانية)
+    const basketSpecs: Array<[number, number, number, number]> = [
+      [-2.7, 0.56, 0.85, -0.82],
+      [-1.75, 0.42, 0.62, -1.04],
+      [2.65, 0.52, 0.78, -0.86],
+    ];
+    basketSpecs.forEach(([dz, r, h, xOff]) => {
+      const basket = new THREE.Mesh(
+        new THREE.CylinderGeometry(r * 0.92, r * 0.78, h, 12),
+        this.wovenBasketMat
+      );
+      basket.position.set(baseX + side * xOff, 0.22 + h * 0.5, zPos + dz);
+      stall.add(basket);
+    });
 
-      const deck = new THREE.Mesh(
-        new THREE.BoxGeometry(ROAD_WIDTH + 8, 0.85, 3.0),
-        bridgeConcrete
+    // Plump upright burlap Sudanese Souq spice/crop sacks right along curb edge (كركديه / فول سوداني / سمسم)!
+    const moundMats = [this.hibiscusMat, this.peanutMat, this.sesameMat];
+    [
+      [-0.65, 0],
+      [0.35, 1],
+      [1.35, 2],
+    ].forEach(([dz, sIdx]) => {
+      const sx = baseX - side * 1.25;
+      const sz = zPos + dz;
+      const sack = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.32, 0.37, 0.74, 12),
+        this.spiceSackMats[sIdx]
       );
-      deck.position.y = 12.4;
-      bridge.add(deck);
-      const roof = new THREE.Mesh(
-        new THREE.BoxGeometry(ROAD_WIDTH + 8.2, 0.34, 3.2),
-        bridgeConcrete
+      sack.position.set(sx, 0.59, sz);
+      sack.rotation.y = side < 0 ? Math.PI * 0.25 : -Math.PI * 0.25;
+      stall.add(sack);
+
+      const mound = new THREE.Mesh(
+        new THREE.SphereGeometry(0.3, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
+        moundMats[sIdx]
       );
-      roof.position.y = 14.5;
-      bridge.add(roof);
-      const glassWall = new THREE.Mesh(
-        new THREE.BoxGeometry(ROAD_WIDTH + 7.4, 1.55, 2.4),
-        bridgeGlass
+      mound.position.set(sx, 0.94, sz);
+      stall.add(mound);
+    });
+
+    // Warm terracotta clay Zeer pot (زير فخاري سوداني)
+    const pot = new THREE.Mesh(
+      new THREE.SphereGeometry(0.38, 10, 8),
+      this.terracottaPotMat
+    );
+    pot.scale.set(1.0, 1.28, 1.0);
+    pot.position.set(baseX - side * 0.85, 0.65, zPos + 2.0);
+    stall.add(pot);
+
+    return stall;
+  }
+
+  /**
+   * Builds an unmistakable 3D Sudanese Raksha (الركشة السودانية — Yellow/Black or Emerald/Yellow 3-wheeler!)
+   * parked gracefully along Khartoum & Omdurman market sidewalks!
+   */
+  private createSudaneseRaksha(variant = 0): THREE.Group {
+    const raksha = new THREE.Group();
+    const bodyMat =
+      variant % 2 === 0 ? this.rakshaYellowMat : this.rosaGreenMat;
+    const accentMat =
+      variant % 2 === 0 ? this.rakshaCanopyMat : this.rakshaYellowMat;
+
+    // Lower curved chassis tub
+    const tub = new THREE.Mesh(
+      new THREE.BoxGeometry(1.22, 0.62, 2.12),
+      bodyMat
+    );
+    tub.position.set(0, 0.56, 0);
+    raksha.add(tub);
+
+    // Front rounded nose apron & black mudguard
+    const nose = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.54, 0.6, 0.78, 12, 1, false, -Math.PI * 0.5, Math.PI),
+      bodyMat
+    );
+    nose.position.set(0, 0.68, 1.0);
+    raksha.add(nose);
+
+    // Windshield frame & glass
+    const windshield = new THREE.Mesh(
+      new THREE.BoxGeometry(1.06, 0.52, 0.08),
+      this.glassMat
+    );
+    windshield.position.set(0, 1.18, 0.86);
+    windshield.rotation.x = -0.18;
+    raksha.add(windshield);
+
+    // Twin front & rear roof stanchions
+    [
+      [-0.54, 0.76],
+      [0.54, 0.76],
+      [-0.56, -0.92],
+      [0.56, -0.92],
+    ].forEach(([px, pz]) => {
+      const post = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.032, 0.035, 0.82, 6),
+        this.darkSteelMat
       );
-      glassWall.position.y = 13.55;
-      bridge.add(glassWall);
-      for (let mx = -7; mx <= 7; mx += 2.33) {
-        const mullion = new THREE.Mesh(
-          new THREE.BoxGeometry(0.14, 1.7, 2.65),
-          bridgeSteel
+      post.position.set(px, 1.24, pz);
+      raksha.add(post);
+    });
+
+    // Iconic arched Sudanese Raksha canvas canopy roof
+    const canopy = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.64, 0.66, 2.08, 12, 1, false, -Math.PI * 0.5, Math.PI),
+      this.rakshaCanopyMat
+    );
+    canopy.rotation.x = Math.PI / 2;
+    canopy.scale.set(1.0, 1.0, 0.48);
+    canopy.position.set(0, 1.58, -0.04);
+    raksha.add(canopy);
+
+    // Decorative Sudanese stripe trim along sides
+    const sideTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(1.26, 0.1, 1.75),
+      accentMat
+    );
+    sideTrim.position.set(0, 0.56, -0.12);
+    raksha.add(sideTrim);
+
+    // Single bright round headlamp & yellow Sudanese license plate
+    const headlamp = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11, 0.11, 0.08, 10),
+      this.headlightMat
+    );
+    headlamp.rotation.x = Math.PI / 2;
+    headlamp.position.set(0, 0.72, 1.48);
+    raksha.add(headlamp);
+
+    const plate = new THREE.Mesh(
+      new THREE.BoxGeometry(0.36, 0.13, 0.05),
+      this.yellowPlateMat
+    );
+    plate.position.set(0, 0.42, 1.52);
+    raksha.add(plate);
+
+    // 3 wheels (1 front steerable wheel + 2 rear wheels)
+    const wheelGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.16, 12);
+    wheelGeo.rotateZ(Math.PI / 2);
+    [
+      [0, 1.12],
+      [-0.58, -0.78],
+      [0.58, -0.78],
+    ].forEach(([wx, wz]) => {
+      const w = new THREE.Mesh(wheelGeo, this.tireMat);
+      w.position.set(wx, 0.24, wz);
+      raksha.add(w);
+    });
+
+    return raksha;
+  }
+
+  /**
+   * Builds an authentic, prominent Sudanese Sidewalk Tea & Jabana Corner (جلسة الشاي والجبنة والعنقريب والزير)
+   * positioned clearly right beside the road curb with striped shade umbrella, Jabana pot, tea tray,
+   * glowing Kanoon brazier, clay Zeer on tripod, woven Angareeb & colorful Bambar stools!
+   */
+  private createSudaneseTeaCorner(zPos: number, side: -1 | 1): THREE.Group {
+    const corner = new THREE.Group();
+    const baseX = side * (ROAD_WIDTH / 2 + 1.92);
+
+    // 0. Festive Sudanese striped shade umbrella canopy above the tea corner (مظلة ست الشاي)
+    const umbPole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.045, 0.055, 2.75, 8),
+      this.darkSteelMat
+    );
+    umbPole.position.set(baseX - side * 0.12, 1.55, zPos + 0.15);
+    corner.add(umbPole);
+
+    const umbCanopy = new THREE.Mesh(
+      new THREE.ConeGeometry(1.72, 0.62, 10),
+      this.souqAwningMat
+    );
+    umbCanopy.position.set(baseX - side * 0.12, 2.92, zPos + 0.15);
+    corner.add(umbCanopy);
+
+    // 1. Traditional Wooden Woven Angareeb (عنقريب سوداني واضح)
+    const bedFrame = new THREE.Mesh(
+      new THREE.BoxGeometry(1.02, 0.11, 2.05),
+      this.trunkMat
+    );
+    bedFrame.position.set(baseX + side * 0.26, 0.64, zPos - 1.05);
+    corner.add(bedFrame);
+
+    const bedWeave = new THREE.Mesh(
+      new THREE.BoxGeometry(0.92, 0.055, 1.92),
+      this.angareebMat
+    );
+    bedWeave.position.set(baseX + side * 0.26, 0.71, zPos - 1.05);
+    corner.add(bedWeave);
+
+    [-0.42, 0.42].forEach((lx) => {
+      [-0.9, 0.9].forEach((lz) => {
+        const leg = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.05, 0.045, 0.62, 6),
+          this.trunkMat
         );
-        mullion.position.set(mx, 13.55, 0);
-        bridge.add(mullion);
-      }
-      [-1, 1].forEach((side) => {
-        const pier = new THREE.Mesh(
-          new THREE.BoxGeometry(1.05, 12.4, 2.0),
-          bridgeConcrete
-        );
-        pier.position.set(side * (ROAD_WIDTH / 2 + 3.5), 6.2, 0);
-        bridge.add(pier);
+        leg.position.set(baseX + side * 0.26 + lx, 0.35, zPos - 1.05 + lz);
+        corner.add(leg);
       });
-      bridge.userData.fadeMats = [bridgeConcrete, bridgeGlass, bridgeSteel];
-      group.add(bridge);
+    });
+
+    // Folded colorful Sudanese woven mat & pillow resting on Angareeb
+    const matFold = new THREE.Mesh(
+      new THREE.BoxGeometry(0.94, 0.05, 0.64),
+      this.sudaneseTextileMat
+    );
+    matFold.position.set(baseX + side * 0.26, 0.75, zPos - 1.38);
+    corner.add(matFold);
+
+    // 2. Prominent Sudanese Clay Zeer Water Jar (زير فخار سوداني كبير) on tripod stand right near curb!
+    const zeerX = baseX - side * 0.78;
+    const zeerZ = zPos + 1.25;
+    for (let i = 0; i < 3; i++) {
+      const ang = (i / 3) * Math.PI * 2;
+      const tripodLeg = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.036, 0.04, 0.88, 6),
+        this.darkSteelMat
+      );
+      tripodLeg.position.set(
+        zeerX + Math.cos(ang) * 0.28,
+        0.62,
+        zeerZ + Math.sin(ang) * 0.28
+      );
+      corner.add(tripodLeg);
     }
+    const zeerPot = new THREE.Mesh(
+      new THREE.SphereGeometry(0.38, 12, 10),
+      this.terracottaPotMat
+    );
+    zeerPot.scale.set(1.0, 1.35, 1.0);
+    zeerPot.position.set(zeerX, 1.08, zeerZ);
+    corner.add(zeerPot);
+
+    const zeerLid = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.22, 0.24, 0.07, 10),
+      this.chromeMat
+    );
+    zeerLid.position.set(zeerX, 1.56, zeerZ);
+    corner.add(zeerLid);
+
+    // 3. Low Tea Table + Metallic Tray + Black Glossy Sudanese Jabana Pot (جبنة سودانية) + Tea Glasses!
+    const tableX = baseX - side * 0.52;
+    const tableZ = zPos + 0.12;
+    const tableTop = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.5, 0.5, 0.07, 14),
+      this.trunkMat
+    );
+    tableTop.position.set(tableX, 0.72, tableZ);
+    corner.add(tableTop);
+
+    const tray = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.42, 0.4, 0.03, 14),
+      this.chromeMat
+    );
+    tray.position.set(tableX, 0.77, tableZ);
+    corner.add(tray);
+
+    const tableBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.09, 0.28, 0.52, 8),
+      this.trunkMat
+    );
+    tableBase.position.set(tableX, 0.46, tableZ);
+    corner.add(tableBase);
+
+    // Classic spherical base + slender neck + curved spout Sudanese Jabana coffee pot
+    const jabanaBulb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.165, 10, 8),
+      this.jabanaMat
+    );
+    jabanaBulb.position.set(tableX, 0.94, tableZ);
+    corner.add(jabanaBulb);
+
+    const jabanaNeck = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.044, 0.068, 0.28, 8),
+      this.jabanaMat
+    );
+    jabanaNeck.position.set(tableX, 1.16, tableZ);
+    corner.add(jabanaNeck);
+
+    // Tiny golden-amber Sudanese tea glasses arranged on the tray
+    [
+      [-0.22, 0.14],
+      [0.2, 0.16],
+      [-0.18, -0.18],
+      [0.2, -0.16],
+    ].forEach(([gx, gz]) => {
+      const glass = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.045, 0.036, 0.11, 8),
+        this.amberBeaconMat
+      );
+      glass.position.set(tableX + gx, 0.84, tableZ + gz);
+      corner.add(glass);
+    });
+
+    // Glowing charcoal Kanoon brazier (كانون فحم) + 3 colorful plastic stools (بمابر ملونة)
+    const brazier = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.2, 0.16, 0.22, 8),
+      this.amberBeaconMat
+    );
+    brazier.position.set(tableX - side * 0.4, 0.34, tableZ + 0.36);
+    corner.add(brazier);
+
+    const stoolMats = [this.rosaGreenMat, this.rakshaYellowMat, this.boksStripeMat];
+    [
+      [tableX - side * 0.48, tableZ - 0.62],
+      [tableX + side * 0.18, tableZ + 0.66],
+      [tableX - side * 0.62, tableZ + 0.1],
+    ].forEach(([sx, sz], idx) => {
+      const stool = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.22, 0.25, 0.42, 10),
+        stoolMats[idx % stoolMats.length]
+      );
+      stool.position.set(sx, 0.42, sz);
+      corner.add(stool);
+    });
+
+    return corner;
+  }
+
+  /**
+   * Builds a crisp Sudanese National Flag mounted proudly on a sunlit promenade pole (علم السودان).
+   */
+  private createSudaneseFlagPole(height = 5.4, dirSign: -1 | 1 = 1): THREE.Group {
+    const fg = new THREE.Group();
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.055, 0.075, height, 8),
+      this.chromeMat
+    );
+    pole.position.y = height * 0.5;
+    fg.add(pole);
+
+    const finial = new THREE.Mesh(
+      new THREE.SphereGeometry(0.11, 8, 8),
+      this.goldTrimMat
+    );
+    finial.position.y = height + 0.08;
+    fg.add(finial);
+
+    // Flag banner streaming gracefully perpendicular/diagonal to the road so it's clearly legible!
+    const flag = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.85, 0.96),
+      this.sudaneseFlagMat
+    );
+    flag.position.set(dirSign * 0.94, height - 0.56, 0);
+    flag.rotation.y = dirSign > 0 ? 0.26 : -0.26;
+    fg.add(flag);
+
+    return fg;
+  }
+
+  /**
+   * High-clearance Khartoum Directional Highway Gantry (لافتات الطرق السودانية العلوية: الخرطوم | أم درمان | بحري)
+   * Mounted at y = 10.6m with userData.isOverheadDecor so GameEngine fades it cleanly during Flight!
+   */
+  private createKhartoumRoadGantry(signVariant = 0): THREE.Group {
+    const gantry = new THREE.Group();
+    gantry.userData.isOverheadDecor = true;
+
+    const steelMat = this.darkSteelMat.clone();
+    const signMat =
+      this.highwaySignMats[Math.abs(signVariant) % this.highwaySignMats.length].clone();
+    const flagMat = this.sudaneseFlagMat.clone();
+
+    const spanW = ROAD_WIDTH + 5.8;
+    const beamY = 10.6;
+
+    // Twin truss horizontal beams
+    const topBeam = new THREE.Mesh(new THREE.BoxGeometry(spanW, 0.24, 0.24), steelMat);
+    topBeam.position.set(0, beamY + 0.65, 0);
+    gantry.add(topBeam);
+
+    const botBeam = new THREE.Mesh(new THREE.BoxGeometry(spanW, 0.24, 0.24), steelMat);
+    botBeam.position.set(0, beamY - 0.35, 0);
+    gantry.add(botBeam);
+
+    // Side steel support columns cleanly outside the curb
+    [-1, 1].forEach((side) => {
+      const col = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.2, 0.25, beamY + 0.8, 8),
+        steelMat
+      );
+      col.position.set(side * (ROAD_WIDTH / 2 + 2.85), (beamY + 0.8) * 0.5, 0);
+      gantry.add(col);
+
+      // Small proud Sudanese flags perched atop both gantry corners
+      const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.8), flagMat);
+      flag.position.set(side * (ROAD_WIDTH / 2 + 1.9), beamY + 1.32, 0.05);
+      gantry.add(flag);
+    });
+
+    // Large crisp Arabic Sudanese directional highway board facing the runner (+Z)
+    const board = new THREE.Mesh(new THREE.BoxGeometry(8.2, 2.05, 0.16), signMat);
+    board.position.set(0, beamY + 0.15, 0.16);
+    gantry.add(board);
+
+    gantry.userData.fadeMats = [steelMat, signMat, flagMat];
+    return gantry;
+  }
+
+  /**
+   * Festive Omdurman Souq Overhead Bunting Garland (زينة سوق أم درمان بألوان علم السودان)
+   * Mounted high above road at y = 9.9–10.5m and tagged isOverheadDecor so it fades smoothly during Flight!
+   */
+  private createSouqBuntingString(zPos = 0): THREE.Group {
+    const garland = new THREE.Group();
+    garland.position.z = zPos;
+    garland.userData.isOverheadDecor = true;
+
+    const cordMat = this.darkSteelMat.clone();
+    const pennantHexes = [0xd21034, 0xffffff, 0x007229, 0x18181b, 0xfacc15];
+    const pennantMats = pennantHexes.map(
+      (hex) =>
+        new THREE.MeshStandardMaterial({
+          color: hex,
+          roughness: 0.65,
+          metalness: 0.04,
+          side: THREE.DoubleSide,
+        })
+    );
+
+    const cord = new THREE.Mesh(
+      new THREE.BoxGeometry(ROAD_WIDTH + 5.2, 0.06, 0.06),
+      cordMat
+    );
+    cord.position.set(0, 10.25, 0);
+    garland.add(cord);
+
+    const triGeo = new THREE.ConeGeometry(0.32, 0.68, 3);
+    triGeo.rotateX(Math.PI);
+
+    const count = 13;
+    for (let i = 0; i < count; i++) {
+      const t = i / (count - 1);
+      const px = -7.0 + t * 14.0;
+      const sag = Math.sin(t * Math.PI) * 0.62;
+      const pennant = new THREE.Mesh(triGeo, pennantMats[i % pennantMats.length]);
+      pennant.position.set(px, 9.88 - sag, 0);
+      garland.add(pennant);
+    }
+
+    garland.userData.fadeMats = [cordMat, ...pennantMats];
+    return garland;
+  }
+
+  /**
+   * Persistent Khartoum Iconic Horizon Landmark Diorama (mounted ahead at z = -152 in GameEngine):
+   * - Tuti Island Cable-Stayed Suspension Bridge (جسر توتي المعلق) spanning across the Nile
+   * - Al-Fateh / Corinthia Egg Tower (برج الفاتح / كورنثيا) rising on the right skyline
+   * - Khartoum riverfront skyline & sunlit distant Nile shimmer
+   */
+  public createKhartoumHorizonDiorama(): THREE.Group {
+    const diorama = new THREE.Group();
+    diorama.name = 'khartoumHorizonDiorama';
+
+    const bridgeConcreteMat = new THREE.MeshStandardMaterial({
+      color: 0xe6dfd3,
+      roughness: 0.72,
+      metalness: 0.08,
+      fog: false,
+    });
+    const bridgeDeckMat = new THREE.MeshStandardMaterial({
+      color: 0xb8bec7,
+      roughness: 0.68,
+      metalness: 0.14,
+      fog: false,
+    });
+    const cableMat = new THREE.MeshBasicMaterial({
+      color: 0xf4f7fb,
+      transparent: true,
+      opacity: 0.78,
+      fog: false,
+    });
+    const corinthiaGlassMat = new THREE.MeshPhysicalMaterial({
+      color: 0x3b96e0,
+      emissive: 0x164e85,
+      emissiveIntensity: 0.22,
+      roughness: 0.18,
+      metalness: 0.55,
+      clearcoat: 0.85,
+      fog: false,
+    });
+    const corinthiaRibMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.28,
+      metalness: 0.72,
+      fog: false,
+    });
+    const distantCityMat = new THREE.MeshStandardMaterial({
+      color: 0x9bb2c9,
+      roughness: 0.88,
+      metalness: 0.06,
+      fog: false,
+    });
+    const distantNileMat = new THREE.MeshBasicMaterial({
+      color: 0x3ba0e6,
+      fog: false,
+    });
+    const distantGreenMat = new THREE.MeshStandardMaterial({
+      color: 0x4ca662,
+      roughness: 0.85,
+      fog: false,
+    });
+
+    // Distant horizon Nile sheen stretching beneath Tuti Bridge
+    const horizonNile = new THREE.Mesh(
+      new THREE.PlaneGeometry(220, 46),
+      distantNileMat
+    );
+    horizonNile.rotation.x = -Math.PI / 2;
+    horizonNile.position.set(36, -0.02, 8);
+    diorama.add(horizonNile);
+
+    // Green Tuti Island riverbanks beneath the bridge
+    [-42, 48].forEach((gx) => {
+      const bank = new THREE.Mesh(
+        new THREE.BoxGeometry(52, 2.8, 12),
+        distantGreenMat
+      );
+      bank.position.set(gx, 1.4, -2);
+      diorama.add(bank);
+    });
+
+    // --- 1. TUTI ISLAND CABLE-STAYED SUSPENSION BRIDGE (جسر توتي المعلق) ---
+    const bridgeGroup = new THREE.Group();
+    bridgeGroup.position.set(14, 0, 0);
+
+    // Long horizontal bridge span deck across the horizon
+    const mainDeck = new THREE.Mesh(
+      new THREE.BoxGeometry(150, 2.2, 5.2),
+      bridgeDeckMat
+    );
+    mainDeck.position.set(0, 11.2, 0);
+    bridgeGroup.add(mainDeck);
+
+    // Twin iconic concrete A-frame pylons with diagonal steel stay cables
+    [-21, 21].forEach((px) => {
+      const pylon = new THREE.Group();
+      pylon.position.set(px, 0, 0);
+
+      // Left & right slanted A-frame tower legs meeting at apex
+      [-1, 1].forEach((ls) => {
+        const leg = new THREE.Mesh(
+          new THREE.BoxGeometry(2.3, 35, 2.6),
+          bridgeConcreteMat
+        );
+        leg.position.set(ls * 2.9, 17.5, 0);
+        leg.rotation.z = ls * 0.145;
+        pylon.add(leg);
+      });
+
+      // Upper & mid concrete cross-beams linking the pylon legs
+      const topBeam = new THREE.Mesh(
+        new THREE.BoxGeometry(4.4, 2.2, 2.8),
+        bridgeConcreteMat
+      );
+      topBeam.position.set(0, 31.8, 0);
+      pylon.add(topBeam);
+
+      const midBeam = new THREE.Mesh(
+        new THREE.BoxGeometry(8.8, 1.8, 2.8),
+        bridgeConcreteMat
+      );
+      midBeam.position.set(0, 12.2, 0);
+      pylon.add(midBeam);
+
+      // Fanning steel stay cables stretching from pylon apex down to bridge deck
+      const cableOffsets = [-32, -26, -20, -14, -9, 9, 14, 20, 26, 32];
+      cableOffsets.forEach((dx, idx) => {
+        const startY = 32.5 - Math.abs(idx - 4.5) * 0.9;
+        const endY = 11.8;
+        const len = Math.hypot(dx, startY - endY);
+        const angle = Math.atan2(dx, startY - endY);
+        const cable = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.14, 0.14, len, 4),
+          cableMat
+        );
+        cable.position.set(dx * 0.5, (startY + endY) * 0.5, 0.4);
+        cable.rotation.z = angle;
+        pylon.add(cable);
+      });
+
+      bridgeGroup.add(pylon);
+    });
+
+    // Supporting river piers beneath bridge approach spans + warm deck lamp accents
+    [-56, -38, 38, 56].forEach((rx) => {
+      const pier = new THREE.Mesh(
+        new THREE.BoxGeometry(2.2, 11.2, 3.6),
+        bridgeConcreteMat
+      );
+      pier.position.set(rx, 5.6, 0);
+      bridgeGroup.add(pier);
+    });
+    for (let lx = -58; lx <= 58; lx += 12) {
+      const lamp = new THREE.Mesh(
+        new THREE.SphereGeometry(0.52, 6, 6),
+        this.amberBeaconMat
+      );
+      lamp.position.set(lx, 13.4, 2.3);
+      bridgeGroup.add(lamp);
+    }
+    diorama.add(bridgeGroup);
+
+    // --- 2. ICONIC AL-FATEH / CORINTHIA EGG TOWER (برج الفاتح / كورنثيا) ---
+    const corinthia = new THREE.Group();
+    corinthia.position.set(52, 0, -4);
+
+    // Sculpted curved ovoid blue-glass tower silhouette (exact silhouette from BOTH reference images!)
+    const eggLathePts: THREE.Vector2[] = [];
+    for (let i = 0; i <= 14; i++) {
+      const t = i / 14; // 0 = ground, 1 = apex
+      const y = t * 52;
+      const r =
+        t < 0.08
+          ? 7.2 + t * 14
+          : Math.max(0.4, Math.sin(Math.pow(t, 0.72) * Math.PI * 0.94) * 8.6);
+      eggLathePts.push(new THREE.Vector2(r, y));
+    }
+    const eggGeo = new THREE.LatheGeometry(eggLathePts, 18);
+    const eggBody = new THREE.Mesh(eggGeo, corinthiaGlassMat);
+    eggBody.scale.set(1.0, 1.0, 0.76);
+    corinthia.add(eggBody);
+
+    // Horizontal brushed-silver architectural floor rings wrapping the ovoid glass shell
+    for (let ry = 6; ry <= 46; ry += 4.2) {
+      const t = ry / 52;
+      const rr = Math.max(1.2, Math.sin(Math.pow(t, 0.72) * Math.PI * 0.94) * 8.72);
+      const rib = new THREE.Mesh(
+        new THREE.TorusGeometry(rr, 0.24, 6, 20),
+        corinthiaRibMat
+      );
+      rib.rotation.x = Math.PI / 2;
+      rib.scale.set(1.0, 0.76, 1.0);
+      rib.position.y = ry;
+      corinthia.add(rib);
+    }
+
+    // Twin iconic curved arch spire fins crowning Corinthia Tower
+    const spire = new THREE.Mesh(
+      new THREE.ConeGeometry(0.45, 7.5, 6),
+      corinthiaRibMat
+    );
+    spire.position.y = 54.5;
+    corinthia.add(spire);
+    diorama.add(corinthia);
+
+    // --- 3. ICONIC AL-NILIN MOSQUE (مسجد النيلين بالمقرن) — Faceted Pearly Geodesic Clamshell Dome ---
+    const nilinGroup = new THREE.Group();
+    nilinGroup.position.set(-24, 0, -3);
+    const nilinDomeMat = new THREE.MeshStandardMaterial({
+      color: 0xf4f7fa,
+      roughness: 0.34,
+      metalness: 0.28,
+      fog: false,
+    });
+    const nilinDome = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(9.2, 1),
+      nilinDomeMat
+    );
+    nilinDome.scale.set(1.25, 0.78, 1.0);
+    nilinDome.position.y = 4.2;
+    nilinGroup.add(nilinDome);
+
+    const nilinBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(11.6, 12.2, 3.2, 12),
+      bridgeConcreteMat
+    );
+    nilinBase.position.y = 1.6;
+    nilinGroup.add(nilinBase);
+
+    const nilinCrescent = new THREE.Mesh(
+      new THREE.ConeGeometry(0.55, 3.6, 6),
+      this.goldTrimMat
+    );
+    nilinCrescent.position.y = 13.0;
+    nilinGroup.add(nilinCrescent);
+    diorama.add(nilinGroup);
+
+    // --- 4. ICONIC AL-MAHDI DOME IN OMDURMAN (قبة الإمام المهدي — أم درمان) ---
+    const mahdiGroup = new THREE.Group();
+    mahdiGroup.position.set(-54, 0, -6);
+    const mahdiSilverMat = new THREE.MeshStandardMaterial({
+      color: 0xe8e4da,
+      roughness: 0.36,
+      metalness: 0.35,
+      fog: false,
+    });
+    const mahdiBase = new THREE.Mesh(
+      new THREE.BoxGeometry(14, 13, 12),
+      bridgeConcreteMat
+    );
+    mahdiBase.position.y = 6.5;
+    mahdiGroup.add(mahdiBase);
+
+    const mahdiOct = new THREE.Mesh(
+      new THREE.CylinderGeometry(6.2, 7.0, 5.5, 8),
+      bridgeConcreteMat
+    );
+    mahdiOct.position.y = 15.6;
+    mahdiGroup.add(mahdiOct);
+
+    const mahdiCone = new THREE.Mesh(
+      new THREE.ConeGeometry(6.4, 18.5, 14),
+      mahdiSilverMat
+    );
+    mahdiCone.position.y = 27.4;
+    mahdiGroup.add(mahdiCone);
+
+    const mahdiSpire = new THREE.Mesh(
+      new THREE.ConeGeometry(0.45, 4.4, 6),
+      this.goldTrimMat
+    );
+    mahdiSpire.position.y = 38.6;
+    mahdiGroup.add(mahdiSpire);
+    diorama.add(mahdiGroup);
+
+    // --- 5. DISTANT KHARTOUM SKYLINE SILHOUETTES ---
+    const skylineSpecs: Array<[number, number, number, number]> = [
+      [35, 20, 8.5, -10],
+      [68, 23, 9.5, -12],
+      [80, 17, 10, -8],
+      [-38, 17, 9, -12],
+    ];
+    skylineSpecs.forEach(([sx, sh, sw, sz]) => {
+      const b = new THREE.Mesh(
+        new THREE.BoxGeometry(sw, sh, 8),
+        distantCityMat
+      );
+      b.position.set(sx, sh * 0.5, sz);
+      diorama.add(b);
+    });
+
+    return diorama;
+  }
+
+  private populateModernUrban(group: THREE.Group, segIdx: number): void {
+    // -------------------------------------------------------------------------
+    // KHARTOUM NILE CORNICHE BOULEVARD (كورنيش النيل - الخرطوم وأم درمان)
+    // LEFT (-X): Vibrant Khartoum/Omdurman Souq architecture with Arabic shop signs,
+    //            parked Sudanese Rakshas, Tea/Jabana/Angareeb/Zeer corners, red-white-green awnings,
+    //            woven palm baskets, hanging Sudanese textiles, Acacia & Date Palm trees!
+    // RIGHT (+X): Nile Corniche balustrade & geometric Sudanese riverside walls, Sudanese flags,
+    //             Date Palms, shimmering Blue Nile river & white Felucca sailboats!
+    // -------------------------------------------------------------------------
+
+    // === LEFT SIDE (-1): KHARTOUM HERITAGE ARCHITECTURE & VIBRANT SOUQ ===
+    const leftSide = -1;
+    [-10.5, 10.5].forEach((z, bi) => {
+      const v = Math.abs(segIdx * 3 + bi);
+      const style = v % 2 === 0 ? 'heritage_stone' : 'limestone_modern';
+      const h = 7.8 + ((v * 3) % 4) * 2.2;
+      const depth = 16.0;
+      const b = this.createArchitecturalBuilding(
+        style,
+        10.2,
+        h,
+        depth,
+        v,
+        leftSide
+      );
+      b.position.set(leftSide * (ROAD_WIDTH / 2 + 9.1), 0, z);
+      group.add(b);
+    });
+
+    // Vibrant Sudanese Souq market stall with crisp Arabic Sudanese shop sign!
+    const stallZ = segIdx % 2 === 0 ? 7.0 : -7.0;
+    group.add(this.createSudaneseSouqStall(stallZ, leftSide, segIdx));
+
+    // Prominent Sudanese street-life props along the left sidewalk on EVERY segment:
+    // Both Tea/Jabana/Angareeb/Zeer corner AND a bright parked Sudanese Raksha!
+    const altZ = segIdx % 2 === 0 ? -9.5 : 9.5;
+    if (segIdx % 2 === 0) {
+      group.add(this.createSudaneseTeaCorner(altZ, leftSide));
+      const parkedRaksha = this.createSudaneseRaksha(segIdx);
+      parkedRaksha.position.set(leftSide * (ROAD_WIDTH / 2 + 1.85), 0.2, -16.2);
+      parkedRaksha.rotation.y = 0.14;
+      group.add(parkedRaksha);
+    } else {
+      const raksha = this.createSudaneseRaksha(segIdx);
+      raksha.position.set(leftSide * (ROAD_WIDTH / 2 + 1.85), 0.2, altZ);
+      raksha.rotation.y = 0.16;
+      group.add(raksha);
+      group.add(this.createSudaneseTeaCorner(-14.5, leftSide));
+    }
+
+    // Overhead Khartoum directional highway gantry (الخرطوم ↑ | أم درمان ← | بحري →) or festive bunting!
+    if (segIdx % 3 === 1) {
+      group.add(this.createKhartoumRoadGantry(segIdx % 2 === 0 ? 0 : 2));
+    } else if (segIdx % 3 === 2) {
+      group.add(this.createSouqBuntingString(2.5));
+    }
+
+    // Painted Sudanese geometric mud-brick courtyard wall behind the sidewalk corner
+    const courtyardWall = new THREE.Mesh(
+      new THREE.BoxGeometry(0.45, 2.1, 10.5),
+      this.sudaneseWallMotifMat
+    );
+    courtyardWall.position.set(leftSide * (ROAD_WIDTH / 2 + 3.65), 1.22, altZ);
+    group.add(courtyardWall);
+
+    // Broad Khartoum Acacia/Neem shade tree + tall Date Palm framing the left souq
+    const leftAcacia = this.createRealisticTree('urban', segIdx * 2 + 1);
+    leftAcacia.position.set(leftSide * (ROAD_WIDTH / 2 + 3.1), 0.2, -altZ * 0.12);
+    group.add(leftAcacia);
+
+    const leftPalm = this.createRealisticTree('palm', segIdx * 3 + 2);
+    leftPalm.position.set(leftSide * (ROAD_WIDTH / 2 + 3.0), 0.2, altZ + (segIdx % 2 === 0 ? -4.2 : 4.2));
+    group.add(leftPalm);
+
+    // === RIGHT SIDE (+1): BLUE NILE CORNICHE, SUDAN FLAGS, PALMS & FELUCCA SAILBOATS ===
+    const rightSide = 1;
+    const cornicheEdgeX = ROAD_WIDTH / 2 + 3.5;
+
+    // Expansive shimmering Blue Nile water stretching across the entire right horizon!
+    const nileWater = new THREE.Mesh(
+      new THREE.PlaneGeometry(115, SEGMENT_LENGTH + 0.2),
+      this.nileWaterMat
+    );
+    nileWater.rotation.x = -Math.PI / 2;
+    nileWater.position.set(cornicheEdgeX + 58.2, -0.01, 0);
+    group.add(nileWater);
+
+    // Stone river embankment wall dropping cleanly down to the Nile water
+    const embankment = new THREE.Mesh(
+      new THREE.BoxGeometry(0.9, 0.9, SEGMENT_LENGTH + 0.08),
+      this.sudaneseAdobeMat
+    );
+    embankment.position.set(cornicheEdgeX + 0.35, -0.1, 0);
+    group.add(embankment);
+
+    // Alternate between authentic Corniche iron balustrade & painted Sudanese geometric riverside parapet!
+    if (segIdx % 3 === 1) {
+      const motifWall = new THREE.Mesh(
+        new THREE.BoxGeometry(0.42, 1.48, SEGMENT_LENGTH - 2),
+        this.sudaneseWallMotifMat
+      );
+      motifWall.position.set(cornicheEdgeX - 0.05, 0.92, 0);
+      group.add(motifWall);
+    } else {
+      const topRail = new THREE.Mesh(
+        new THREE.BoxGeometry(0.14, 0.1, SEGMENT_LENGTH),
+        this.darkSteelMat
+      );
+      topRail.position.set(cornicheEdgeX, 1.24, 0);
+      group.add(topRail);
+
+      const midRail = new THREE.Mesh(
+        new THREE.BoxGeometry(0.1, 0.08, SEGMENT_LENGTH),
+        this.darkSteelMat
+      );
+      midRail.position.set(cornicheEdgeX, 0.78, 0);
+      group.add(midRail);
+
+      for (let pz = -18; pz <= 18; pz += 4.5) {
+        const pier = new THREE.Mesh(
+          new THREE.BoxGeometry(0.32, 1.38, 0.32),
+          this.sudaneseAdobeMat
+        );
+        pier.position.set(cornicheEdgeX, 0.8, pz);
+        group.add(pier);
+      }
+    }
+
+    // Proud Sudanese National Flag streaming along the Nile Corniche promenade!
+    const cornicheFlag = this.createSudaneseFlagPole(5.2, 1);
+    cornicheFlag.position.set(cornicheEdgeX - 0.35, 0.2, segIdx % 2 === 0 ? 1.5 : -1.5);
+    group.add(cornicheFlag);
+
+    // Tall sculptural Date Palms along the Nile Corniche promenade
+    [-11.5, 11.5].forEach((pz, pi) => {
+      const palm = this.createRealisticTree('palm', segIdx * 4 + pi + 5);
+      palm.position.set(cornicheEdgeX - 0.75, 0.2, pz);
+      group.add(palm);
+    });
+
+    // Classic Khartoum riverside streetlamp
+    const cornicheLamp = this.createStreetLamp(rightSide, false);
+    cornicheLamp.position.set(ROAD_WIDTH / 2 + 0.95, 0.2, segIdx % 2 === 0 ? -6 : 6);
+    group.add(cornicheLamp);
+
+    // Graceful white Nile Felucca sailboat gliding close along the Blue Nile on every segment!
+    const felucca = this.createNileFelucca(1.22);
+    felucca.position.set(cornicheEdgeX + 10.5 + (segIdx % 3) * 5.5, 0.02, segIdx % 2 === 0 ? -5 : 6);
+    felucca.rotation.y = -0.32 + (segIdx % 2) * 0.24;
+    group.add(felucca);
+
+    // Distant lush far Nile bank (Tuti Island greenery) & Khartoum riverfront skyline
+    const farBank = new THREE.Mesh(
+      new THREE.BoxGeometry(12, 1.8, SEGMENT_LENGTH + 0.2),
+      this.foliageMatA
+    );
+    farBank.position.set(cornicheEdgeX + 50, 0.8, 0);
+    group.add(farBank);
+
+    const skySeed = Math.abs(segIdx * 5 + 7);
+    const skyH = 16 + (skySeed % 4) * 5.5;
+    const skyTower = new THREE.Mesh(
+      new THREE.BoxGeometry(9.5, skyH, 13),
+      this.skylineMat
+    );
+    skyTower.position.set(cornicheEdgeX + 64, skyH * 0.5, -5);
+    group.add(skyTower);
   }
 
   private populateTraditionalSouq(group: THREE.Group, segIdx: number): void {
-    const awningColors = [0xc2410c, 0x0f766e, 0xb45309, 0x991b1b, 0x1d4ed8];
-    const warmPlasterMat = new THREE.MeshStandardMaterial({
-      color: 0xdec29b,
-      roughness: 0.88,
-      bumpMap: this.textures.getStoneBumpTexture(),
-      bumpScale: 0.04,
-    });
-
+    // Authentic Omdurman Grand Traditional Souq (سوق أم درمان الكبير)
     [-1, 1].forEach((side) => {
-      // Rich sandstone souq buildings with colorful fabric shop awnings
+      const s = side as -1 | 1;
       [-10, 10].forEach((z, bi) => {
         const v = Math.abs(segIdx * 3 + bi + (side > 0 ? 2 : 0));
-        const h = 7.5 + (v % 3) * 2.8;
-        const b = this.createArchitecturalBuilding('heritage_stone', 9.2, h, 17.5, v);
-        b.position.set(side * (ROAD_WIDTH / 2 + 8.3), 0, z);
+        const h = 7.4 + (v % 3) * 2.5;
+        const b = this.createArchitecturalBuilding('heritage_stone', 9.4, h, 17.5, v, s);
+        b.position.set(side * (ROAD_WIDTH / 2 + 8.6), 0, z);
         group.add(b);
-
-        // Colorful slanted fabric market awning facing the road
-        const awningMat = new THREE.MeshStandardMaterial({
-          color: awningColors[v % awningColors.length],
-          roughness: 0.82,
-        });
-        const awning = new THREE.Mesh(
-          new THREE.BoxGeometry(2.6, 0.14, 6.2),
-          awningMat
-        );
-        awning.position.set(side * (ROAD_WIDTH / 2 + 2.55), 3.25, z);
-        awning.rotation.z = side * 0.24;
-        group.add(awning);
-
-        // Display crates & spice stalls beneath awning
-        const stall = new THREE.Mesh(
-          new THREE.BoxGeometry(1.2, 0.95, 4.4),
-          this.woodMat
-        );
-        stall.position.set(side * (ROAD_WIDTH / 2 + 2.85), 0.65, z);
-        group.add(stall);
       });
 
-      // Warm brass lanterns mounted on sandstone pillars
-      [-12, 0, 12].forEach((lz) => {
+      // Sudanese market stalls with Arabic shop signs, striped awnings, woven baskets & geometric rugs
+      group.add(this.createSudaneseSouqStall(-9.0, s, segIdx * 2 + (side > 0 ? 1 : 0)));
+      group.add(this.createSudaneseSouqStall(9.5, s, segIdx * 2 + (side > 0 ? 3 : 2)));
+
+      // Alternate parked Sudanese Raksha & Tea/Jabana corner between stalls
+      if ((segIdx + (side > 0 ? 1 : 0)) % 2 === 0) {
+        const raksha = this.createSudaneseRaksha(segIdx + (side > 0 ? 1 : 0));
+        raksha.position.set(side * (ROAD_WIDTH / 2 + 2.0), 0.2, 0.5);
+        raksha.rotation.y = side < 0 ? 0.12 : -0.12;
+        group.add(raksha);
+      } else {
+        group.add(this.createSudaneseTeaCorner(0.5, s));
+      }
+
+      // Proud Sudanese Flag flying above the Omdurman Souq entrance
+      if (segIdx % 2 === 0) {
+        const flag = this.createSudaneseFlagPole(5.6, s);
+        flag.position.set(side * (ROAD_WIDTH / 2 + 1.25), 0.2, -16 * side);
+        group.add(flag);
+      }
+
+      // Warm brass souq lanterns mounted on ochre sandstone pillars
+      [-14, 0, 14].forEach((lz) => {
         const post = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.12, 0.16, 4.4, 8),
-          warmPlasterMat
+          new THREE.CylinderGeometry(0.11, 0.15, 4.4, 8),
+          this.sudaneseAdobeMat
         );
-        post.position.set(side * (ROAD_WIDTH / 2 + 1.15), 2.2, lz);
+        post.position.set(side * (ROAD_WIDTH / 2 + 1.0), 2.2, lz);
         group.add(post);
 
         const lantern = new THREE.Mesh(
-          new THREE.OctahedronGeometry(0.28, 0),
+          new THREE.OctahedronGeometry(0.26, 0),
           this.amberBeaconMat
         );
-        lantern.position.set(side * (ROAD_WIDTH / 2 + 0.9), 4.55, lz);
+        lantern.position.set(side * (ROAD_WIDTH / 2 + 0.78), 4.55, lz);
         group.add(lantern);
       });
     });
 
-    // High decorative souq lantern garland high above camera (y = 11.4m)
-    if (segIdx % 2 === 0) {
-      for (let gx = -5.5; gx <= 5.5; gx += 2.2) {
-        const drop = Math.cos((gx / 6) * Math.PI * 0.5) * 0.8;
-        const globe = new THREE.Mesh(
-          new THREE.SphereGeometry(0.22, 8, 8),
-          this.amberBeaconMat
-        );
-        globe.position.set(gx, 11.4 - drop, 0);
-        group.add(globe);
-      }
+    // Festive Omdurman Souq Sudanese bunting garland & directional highway gantry (both auto-fade on Flight!)
+    group.add(this.createSouqBuntingString(-7.5));
+    if (segIdx % 3 === 1) {
+      group.add(this.createKhartoumRoadGantry(1));
+    } else {
+      group.add(this.createSouqBuntingString(8.5));
     }
   }
 
   private populateSchoolCampus(group: THREE.Group, segIdx: number): void {
-    const sandstoneMat = new THREE.MeshStandardMaterial({
-      color: 0xe3d6c2,
-      roughness: 0.82,
-      metalness: 0.04,
-      bumpMap: this.textures.getStoneBumpTexture(),
-      bumpScale: 0.025,
-    });
-    const tealAccentMat = new THREE.MeshStandardMaterial({
-      color: 0x0d9488,
-      roughness: 0.45,
-      metalness: 0.18,
-    });
-    const benchWoodMat = new THREE.MeshStandardMaterial({
-      color: 0x8b5e3c,
-      roughness: 0.84,
-    });
-
+    // Historic University of Khartoum Campus (جامعة الخرطوم العريقة — مباني الطوب الأحمر والأقواس السودانية)
     [-1, 1].forEach((side) => {
-      // Bright contemporary academic halls with warm limestone facades & teal trim
+      const s = side as -1 | 1;
       [-10.5, 10.5].forEach((z, bi) => {
         const v = Math.abs(segIdx * 2 + bi + (side > 0 ? 1 : 0));
-        const h = 8.5 + (v % 2) * 2.5;
-        const b = this.createArchitecturalBuilding('limestone_modern', 10.2, h, 16.2, v);
+        const h = 8.4 + (v % 2) * 2.4;
+        const b = this.createArchitecturalBuilding('heritage_stone', 10.2, h, 16.2, v, s);
         b.position.set(side * (ROAD_WIDTH / 2 + 9.4), 0, z);
         group.add(b);
 
-        // Contemporary geometric frieze band along roof parapet
-        const frieze = new THREE.Mesh(
-          new THREE.BoxGeometry(10.5, 0.45, 16.5),
-          tealAccentMat
+        // Signature University of Khartoum warm red-brick parapet band
+        const brickBand = new THREE.Mesh(
+          new THREE.BoxGeometry(10.5, 0.85, 16.5),
+          this.redBrickMat
         );
-        frieze.position.set(side * (ROAD_WIDTH / 2 + 9.4), h + 2.35, z);
-        group.add(frieze);
+        brickBand.position.set(side * (ROAD_WIDTH / 2 + 9.4), h + 2.25, z);
+        group.add(brickBand);
       });
 
-      // Shaded courtyard benches & low campus planters along promenade
-      [-8, 8].forEach((bz) => {
-        const bench = new THREE.Mesh(
-          new THREE.BoxGeometry(0.65, 0.45, 2.2),
-          benchWoodMat
-        );
-        bench.position.set(side * (ROAD_WIDTH / 2 + 2.5), 0.44, bz);
-        group.add(bench);
+      // Shaded Sudanese courtyard Angareeb & Zeer tea spot + Acacia shade tree
+      group.add(this.createSudaneseTeaCorner(segIdx % 2 === 0 ? -7 : 7, s));
 
-        const planterWall = new THREE.Mesh(
-          new THREE.BoxGeometry(0.9, 0.55, 4.6),
-          sandstoneMat
-        );
-        planterWall.position.set(side * (ROAD_WIDTH / 2 + 3.4), 0.35, bz);
-        group.add(planterWall);
-      });
-
-      // Courtyard shade trees & campus lamps
-      const tree = this.createRealisticTree('urban');
-      tree.position.set(side * (ROAD_WIDTH / 2 + 2.25), 0.2, 0);
+      const tree = this.createRealisticTree('urban', segIdx + (side > 0 ? 2 : 0));
+      tree.position.set(side * (ROAD_WIDTH / 2 + 2.4), 0.2, 0);
       group.add(tree);
 
-      const lamp = this.createStreetLamp(side, false);
-      lamp.position.set(side * (ROAD_WIDTH / 2 + 0.9), 0.2, -12 * side);
-      group.add(lamp);
+      const palm = this.createRealisticTree('palm', segIdx + (side > 0 ? 5 : 1));
+      palm.position.set(side * (ROAD_WIDTH / 2 + 2.6), 0.2, segIdx % 2 === 0 ? 11 : -11);
+      group.add(palm);
+
+      const flag = this.createSudaneseFlagPole(5.5, s);
+      flag.position.set(side * (ROAD_WIDTH / 2 + 1.25), 0.2, -13 * side);
+      group.add(flag);
     });
 
-    // High architectural campus welcome lintel (clearance 12.4m + fadeable near camera)
+    // High University of Khartoum red-brick & ochre welcome arch (clearance 12.4m + fadeable near camera)
     if (segIdx % 6 === 2) {
       const lintelGroup = new THREE.Group();
       lintelGroup.userData.isOverheadDecor = true;
-      const fadeSand = sandstoneMat.clone();
-      const fadeTeal = tealAccentMat.clone();
+      const fadeBrick = this.redBrickMat.clone();
+      const fadeSand = this.sudaneseAdobeMat.clone();
 
       const lintel = new THREE.Mesh(
-        new THREE.BoxGeometry(ROAD_WIDTH + 6.4, 0.72, 1.4),
-        fadeSand
+        new THREE.BoxGeometry(ROAD_WIDTH + 6.4, 0.85, 1.45),
+        fadeBrick
       );
       lintel.position.y = 12.4;
       lintelGroup.add(lintel);
 
       const accentStrip = new THREE.Mesh(
-        new THREE.BoxGeometry(ROAD_WIDTH + 6.5, 0.18, 1.48),
-        fadeTeal
+        new THREE.BoxGeometry(ROAD_WIDTH + 6.5, 0.22, 1.5),
+        fadeSand
       );
-      accentStrip.position.y = 12.02;
+      accentStrip.position.y = 11.98;
       lintelGroup.add(accentStrip);
 
       [-1, 1].forEach((side) => {
@@ -1314,38 +2511,64 @@ export class WorldBuilder {
         pier.position.set(side * (ROAD_WIDTH / 2 + 2.8), 6.2, 0);
         lintelGroup.add(pier);
       });
-      lintelGroup.userData.fadeMats = [fadeSand, fadeTeal];
+      lintelGroup.userData.fadeMats = [fadeBrick, fadeSand];
       group.add(lintelGroup);
     }
   }
 
   private populateNightCity(group: THREE.Group, segIdx: number): void {
-    const cyanGlowMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
-    const goldGlowMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
-
-    [-1, 1].forEach((side) => {
-      [-10.5, 10.5].forEach((z, bi) => {
-        const v = Math.abs(segIdx * 3 + bi + (side > 0 ? 1 : 0));
-        const h = 16 + (v % 4) * 6.5;
-        const b = this.createArchitecturalBuilding('future_tower', 10.8, h, 16.5, v);
-        b.position.set(side * (ROAD_WIDTH / 2 + 9.2), 0, z);
-        group.add(b);
-
-        // Glowing architectural skyline trim band
-        const band = new THREE.Mesh(
-          new THREE.BoxGeometry(11.0, 0.35, 16.7),
-          v % 2 === 0 ? goldGlowMat : cyanGlowMat
-        );
-        band.position.set(side * (ROAD_WIDTH / 2 + 9.2), h + 2.1, z);
-        group.add(band);
-      });
-
-      [-10, 10].forEach((lz) => {
-        const lamp = this.createStreetLamp(side, true);
-        lamp.position.set(side * (ROAD_WIDTH / 2 + 0.88), 0.2, lz);
-        group.add(lamp);
-      });
+    // Khartoum Nile Night Corniche (ليالي الخرطوم وكورنيش النيل المضيء)
+    const leftSide = -1;
+    [-10.5, 10.5].forEach((z, bi) => {
+      const v = Math.abs(segIdx * 3 + bi);
+      const h = 9.5 + (v % 3) * 3.0;
+      const b = this.createArchitecturalBuilding('heritage_stone', 10.2, h, 16.2, v, leftSide);
+      b.position.set(leftSide * (ROAD_WIDTH / 2 + 9.2), 0, z);
+      group.add(b);
     });
+
+    // Glowing Sudanese night souq stall with Arabic signboard + parked Raksha
+    group.add(this.createSudaneseSouqStall(segIdx % 2 === 0 ? 6.5 : -6.5, leftSide, segIdx + 1));
+    const nightRaksha = this.createSudaneseRaksha(segIdx);
+    nightRaksha.position.set(leftSide * (ROAD_WIDTH / 2 + 2.0), 0.2, segIdx % 2 === 0 ? -9.5 : 9.5);
+    group.add(nightRaksha);
+
+    const lampL = this.createStreetLamp(-1, true);
+    lampL.position.set(-(ROAD_WIDTH / 2 + 0.9), 0.2, 0);
+    group.add(lampL);
+
+    // Right side (+1): Moonlit shimmering Blue Nile + illuminated Corniche + Feluccas + Palms + Sudan Flag!
+    const cornicheEdgeX = ROAD_WIDTH / 2 + 3.5;
+    const nileWater = new THREE.Mesh(
+      new THREE.PlaneGeometry(115, SEGMENT_LENGTH + 0.2),
+      this.nileWaterMat
+    );
+    nileWater.rotation.x = -Math.PI / 2;
+    nileWater.position.set(cornicheEdgeX + 58.2, -0.01, 0);
+    group.add(nileWater);
+
+    const motifWall = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 1.35, SEGMENT_LENGTH - 1.5),
+      this.sudaneseWallMotifMat
+    );
+    motifWall.position.set(cornicheEdgeX - 0.05, 0.85, 0);
+    group.add(motifWall);
+
+    const lampR = this.createStreetLamp(1, true);
+    lampR.position.set(ROAD_WIDTH / 2 + 0.9, 0.2, -8);
+    group.add(lampR);
+
+    const palmR = this.createRealisticTree('palm', segIdx * 3 + 1);
+    palmR.position.set(cornicheEdgeX - 0.8, 0.2, 8);
+    group.add(palmR);
+
+    const flagR = this.createSudaneseFlagPole(5.2, 1);
+    flagR.position.set(cornicheEdgeX - 0.35, 0.2, 0);
+    group.add(flagR);
+
+    const felucca = this.createNileFelucca(1.18);
+    felucca.position.set(cornicheEdgeX + 12, 0.02, -4);
+    group.add(felucca);
   }
 
   private populateDesertRoad(group: THREE.Group, segIdx: number): void {
@@ -1380,7 +2603,7 @@ export class WorldBuilder {
         group.add(post);
       }
 
-      // Sculpted sand dunes & layered sandstone rock mesas
+      // Sculpted sand dunes & authentic Sudanese Nubian / Meroe Pyramids (أهرامات البجراوية - مروي)
       const dune = new THREE.Mesh(
         new THREE.SphereGeometry(16, 14, 10),
         duneMat
@@ -1389,19 +2612,44 @@ export class WorldBuilder {
       dune.position.set(side * 24, -1.8, (segIdx % 2 === 0 ? -4 : 5));
       group.add(dune);
 
-      const mesa = new THREE.Mesh(
-        new THREE.CylinderGeometry(4.5, 8.5, 9 + (segIdx % 3) * 4, 7),
+      // Steep-sloped iconic Meroe Nubian Royal Necropolis cluster (أهرامات البجراوية - مروي)
+      const pyrH = 13 + (segIdx % 3) * 3.8;
+      const pyramid = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.95, pyrH * 0.45, pyrH, 4),
         sandRockMat
       );
-      mesa.position.set(side * 34, 4, side * 7);
-      group.add(mesa);
+      pyramid.rotation.y = Math.PI / 4;
+      pyramid.position.set(side * 27, pyrH * 0.48, side * 5);
+      group.add(pyramid);
+
+      // Iconic Nubian offering chapel pylon facing the road
+      const chapel = new THREE.Mesh(
+        new THREE.BoxGeometry(2.6, 3.2, 2.2),
+        this.sudaneseAdobeMat
+      );
+      chapel.position.set(side * (27 - pyrH * 0.36), 1.6, side * 5);
+      group.add(chapel);
+
+      // Companion smaller Meroe pyramid behind for majestic horizon silhouette
+      const subH = pyrH * 0.68;
+      const subPyr = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.68, subH * 0.44, subH, 4),
+        sandRockMat
+      );
+      subPyr.rotation.y = Math.PI / 4;
+      subPyr.position.set(side * 37, subH * 0.48, -side * 8);
+      group.add(subPyr);
 
       if (segIdx % 2 === 0) {
-        const palm = this.createRealisticTree('palm');
+        const palm = this.createRealisticTree('palm', segIdx + (side > 0 ? 2 : 0));
         palm.position.set(side * (ROAD_WIDTH / 2 + 3.2), 0.1, -6 * side);
         group.add(palm);
       }
     });
+
+    if (segIdx % 4 === 1) {
+      group.add(this.createKhartoumRoadGantry(3));
+    }
   }
 
   private populateOldCity(group: THREE.Group, segIdx: number): void {
@@ -1460,154 +2708,57 @@ export class WorldBuilder {
   }
 
   private populateGreenPark(group: THREE.Group, segIdx: number): void {
-    const stoneWallMat = new THREE.MeshStandardMaterial({
-      color: 0xe2d2b5,
-      roughness: 0.82,
-      bumpMap: this.textures.getStoneBumpTexture(),
-      bumpScale: 0.03,
-    });
-    const tealTileMat = new THREE.MeshStandardMaterial({
-      color: 0x0f766e,
-      roughness: 0.45,
-      metalness: 0.14,
-    });
-    const brassMat = new THREE.MeshStandardMaterial({
-      color: 0xd4af37,
-      roughness: 0.42,
-      metalness: 0.22,
-    });
-    const blossomPalette = [0xf43f5e, 0xf59e0b, 0xa855f7, 0xec4899];
+    // Al-Muqran & Sunut Forest Nile Park in Khartoum (حديقة المقرن وغابة السنط بالخرطوم)
+    const leftSide = -1;
+    // Left side: Sunut Acacia forest grove, Sudanese Nubian geometric pavilion, Tea/Angareeb corner & Date Palms!
+    const leftMotifWall = new THREE.Mesh(
+      new THREE.BoxGeometry(0.38, 1.05, SEGMENT_LENGTH),
+      this.sudaneseWallMotifMat
+    );
+    leftMotifWall.position.set(leftSide * (ROAD_WIDTH / 2 + 3.45), 0.56, 0);
+    group.add(leftMotifWall);
 
-    [-1, 1].forEach((side) => {
-      // Geometric Arabic garden stone parapet with turquoise mosaic coping strip
-      const lowWall = new THREE.Mesh(
-        new THREE.BoxGeometry(0.36, 0.78, SEGMENT_LENGTH),
-        stoneWallMat
+    for (let z = -14; z <= 14; z += 14) {
+      const tree = this.createRealisticTree(
+        Math.abs(z) === 0 ? 'palm' : 'urban',
+        segIdx * 3 + Math.abs(z)
       );
-      lowWall.position.set(side * (ROAD_WIDTH / 2 + 3.4), 0.39, 0);
-      group.add(lowWall);
+      tree.position.set(leftSide * (ROAD_WIDTH / 2 + 5.8), 0, z);
+      group.add(tree);
+    }
 
-      const mosaicBand = new THREE.Mesh(
-        new THREE.BoxGeometry(0.42, 0.14, SEGMENT_LENGTH),
-        tealTileMat
-      );
-      mosaicBand.position.set(side * (ROAD_WIDTH / 2 + 3.4), 0.82, 0);
-      group.add(mosaicBand);
+    group.add(this.createSudaneseTeaCorner(segIdx % 2 === 0 ? 5.5 : -5.5, leftSide));
 
-      // Ornate sandstone piers + brass garden lanterns along the promenade
-      for (let z = -15; z <= 15; z += 10) {
-        const pier = new THREE.Mesh(
-          new THREE.BoxGeometry(0.54, 1.35, 0.54),
-          stoneWallMat
-        );
-        pier.position.set(side * (ROAD_WIDTH / 2 + 3.4), 0.68, z);
-        group.add(pier);
+    const parkFlag = this.createSudaneseFlagPole(5.2, leftSide);
+    parkFlag.position.set(leftSide * (ROAD_WIDTH / 2 + 1.3), 0.2, segIdx % 2 === 0 ? -9 : 9);
+    group.add(parkFlag);
 
-        const lantern = new THREE.Mesh(
-          new THREE.OctahedronGeometry(0.2, 0),
-          this.amberBeaconMat
-        );
-        lantern.position.set(side * (ROAD_WIDTH / 2 + 3.4), 1.56, z);
-        group.add(lantern);
+    // Right side (+1): Lush Nile Confluence promenade overlooking the shimmering Blue Nile & Feluccas!
+    const cornicheEdgeX = ROAD_WIDTH / 2 + 3.5;
+    const nileWater = new THREE.Mesh(
+      new THREE.PlaneGeometry(115, SEGMENT_LENGTH + 0.2),
+      this.nileWaterMat
+    );
+    nileWater.rotation.x = -Math.PI / 2;
+    nileWater.position.set(cornicheEdgeX + 58.2, -0.01, 0);
+    group.add(nileWater);
 
-        const treeKinds: ('cypress' | 'urban' | 'palm')[] = ['cypress', 'urban', 'palm'];
-        const treeKind = treeKinds[Math.abs(segIdx * 3 + Math.round(z) + (side > 0 ? 1 : 0)) % 3];
-        const tree = this.createRealisticTree(treeKind, segIdx * 5 + Math.abs(z));
-        tree.position.set(side * (ROAD_WIDTH / 2 + 6.0 + (Math.abs(z) % 4)), 0, z);
-        group.add(tree);
-      }
+    const lowBankWall = new THREE.Mesh(
+      new THREE.BoxGeometry(0.4, 0.95, SEGMENT_LENGTH),
+      this.sudaneseWallMotifMat
+    );
+    lowBankWall.position.set(cornicheEdgeX, 0.55, 0);
+    group.add(lowBankWall);
 
-      // Sunlit Arabic garden pavilion (pointed arches + dome + mashrabiya lattice) on alternating segments
-      if ((segIdx + (side > 0 ? 1 : 0)) % 2 === 0) {
-        const pavilion = new THREE.Group();
-        const pavX = side * (ROAD_WIDTH / 2 + 8.6);
-        const pavZ = side > 0 ? -4 : 4;
-        const base = new THREE.Mesh(
-          new THREE.BoxGeometry(4.6, 0.45, 5.4),
-          stoneWallMat
-        );
-        base.position.y = 0.22;
-        pavilion.add(base);
-
-        // 4 corner columns framing pointed arches
-        [-1.9, 1.9].forEach((cx) => {
-          [-2.2, 2.2].forEach((cz) => {
-            const col = new THREE.Mesh(
-              new THREE.CylinderGeometry(0.18, 0.22, 3.6, 8),
-              stoneWallMat
-            );
-            col.position.set(cx, 2.2, cz);
-            pavilion.add(col);
-          });
-        });
-
-        // Roof cornice + turquoise tiled dome with brass finial
-        const canopyRoof = new THREE.Mesh(
-          new THREE.BoxGeometry(4.8, 0.45, 5.6),
-          stoneWallMat
-        );
-        canopyRoof.position.y = 4.15;
-        pavilion.add(canopyRoof);
-
-        const dome = new THREE.Mesh(
-          new THREE.SphereGeometry(1.65, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52),
-          tealTileMat
-        );
-        dome.position.y = 4.32;
-        pavilion.add(dome);
-
-        const finial = new THREE.Mesh(
-          new THREE.ConeGeometry(0.14, 0.65, 6),
-          brassMat
-        );
-        finial.position.y = 6.2;
-        pavilion.add(finial);
-
-        // Decorative Mashrabiya lattice back screen
-        const screen = this.createMashrabiyaBay(3.4, 2.6, 0.22, 0x8b5a2b);
-        screen.position.set(side * 2.05, 2.0, 0);
-        pavilion.add(screen);
-
-        pavilion.position.set(pavX, 0, pavZ);
-        group.add(pavilion);
-      }
-
-      // Vibrant flowerbed clusters along park promenade
-      const blossomMat = new THREE.MeshStandardMaterial({
-        color: blossomPalette[Math.abs(segIdx + (side > 0 ? 2 : 0)) % blossomPalette.length],
-        roughness: 0.7,
-      });
-      [-8, 8].forEach((fz) => {
-        const bush = new THREE.Mesh(
-          new THREE.SphereGeometry(0.65, 10, 8),
-          this.foliageMatB
-        );
-        bush.scale.set(1.2, 0.7, 1.8);
-        bush.position.set(side * (ROAD_WIDTH / 2 + 2.1), 0.48, fz);
-        group.add(bush);
-
-        const bloom = new THREE.Mesh(
-          new THREE.SphereGeometry(0.24, 8, 6),
-          blossomMat
-        );
-        bloom.position.set(side * (ROAD_WIDTH / 2 + 2.05), 0.88, fz);
-        group.add(bloom);
-      });
-
-      // Park lamp with brass finial
-      const lamp = this.createStreetLamp(side, false);
-      lamp.position.set(side * (ROAD_WIDTH / 2 + 1.0), 0.2, 6 * side);
-      group.add(lamp);
-
-      // Varied distant woodland grove for horizon depth
-      const grove = this.createRealisticTree(
-        segIdx % 2 === 0 ? 'urban' : 'palm',
-        segIdx + (side > 0 ? 4 : 0)
-      );
-      grove.scale.multiplyScalar(1.55);
-      grove.position.set(side * 21, 0, -5 * side);
-      group.add(grove);
+    [-10, 10].forEach((pz, pi) => {
+      const palm = this.createRealisticTree('palm', segIdx * 4 + pi);
+      palm.position.set(cornicheEdgeX - 0.8, 0.2, pz);
+      group.add(palm);
     });
+
+    const felucca = this.createNileFelucca(1.2);
+    felucca.position.set(cornicheEdgeX + 11.5, 0.02, segIdx % 2 === 0 ? -4 : 5);
+    group.add(felucca);
   }
 
   private populateFutureCity(group: THREE.Group, segIdx: number): void {
@@ -1625,13 +2776,16 @@ export class WorldBuilder {
       group.add(lamp);
     });
 
-    // Sleek overhead architectural light rib (high clearance & lower frequency)
+    // Sleek overhead architectural light rib (high clearance + fadeable near flying camera)
     if (segIdx % 5 === 2) {
+      const archMat = this.darkSteelMat.clone();
       const arch = new THREE.Mesh(
         new THREE.TorusGeometry(ROAD_WIDTH * 0.92, 0.24, 8, 28, Math.PI),
-        this.darkSteelMat
+        archMat
       );
       arch.position.y = 3.2;
+      arch.userData.isOverheadDecor = true;
+      arch.userData.fadeMats = [archMat];
       group.add(arch);
     }
   }
@@ -1640,64 +2794,100 @@ export class WorldBuilder {
     const group = new THREE.Group();
 
     if (kind === 'low_barrier') {
-      // Sculpted concrete Jersey road barrier (jumpable)
-      const base = new THREE.Mesh(
-        new THREE.BoxGeometry(2.35, 0.34, 0.85),
-        this.concreteMat
-      );
-      base.position.y = 0.17;
-      base.castShadow = true;
-      base.receiveShadow = true;
-      group.add(base);
+      // Khartoum red-and-white diagonal striped roadblock on weathered timber A-frame legs (jumpable)
+      [-0.98, 0.98].forEach((lx) => {
+        const legFront = new THREE.Mesh(
+          new THREE.BoxGeometry(0.11, 0.94, 0.11),
+          this.trunkMat
+        );
+        legFront.position.set(lx, 0.45, 0.18);
+        legFront.rotation.x = -0.24;
+        legFront.castShadow = true;
+        group.add(legFront);
 
-      const upper = new THREE.Mesh(
-        new THREE.BoxGeometry(2.32, 0.62, 0.44),
-        this.concreteMat
-      );
-      upper.position.y = 0.64;
-      upper.castShadow = true;
-      group.add(upper);
+        const legBack = new THREE.Mesh(
+          new THREE.BoxGeometry(0.11, 0.94, 0.11),
+          this.trunkMat
+        );
+        legBack.position.set(lx, 0.45, -0.18);
+        legBack.rotation.x = 0.24;
+        group.add(legBack);
 
-      const strip = new THREE.Mesh(
-        new THREE.BoxGeometry(2.26, 0.16, 0.47),
+        // Sandstone anchor foot
+        const foot = new THREE.Mesh(
+          new THREE.BoxGeometry(0.24, 0.12, 0.56),
+          this.sudaneseAdobeMat
+        );
+        foot.position.set(lx, 0.06, 0);
+        group.add(foot);
+      });
+
+      // Lower wooden cross-rail
+      const crossRail = new THREE.Mesh(
+        new THREE.BoxGeometry(2.26, 0.12, 0.09),
+        this.trunkMat
+      );
+      crossRail.position.set(0, 0.28, 0.1);
+      group.add(crossRail);
+
+      // Bold red-and-white diagonal striped main barricade plank
+      const mainBoard = new THREE.Mesh(
+        new THREE.BoxGeometry(2.34, 0.46, 0.12),
         this.hazardMat
       );
-      strip.position.y = 0.82;
-      group.add(strip);
+      mainBoard.position.set(0, 0.72, 0.04);
+      mainBoard.castShadow = true;
+      group.add(mainBoard);
+
+      // Weathered timber top cap frame
+      const cap = new THREE.Mesh(
+        new THREE.BoxGeometry(2.38, 0.06, 0.14),
+        this.trunkMat
+      );
+      cap.position.set(0, 0.97, 0.04);
+      group.add(cap);
+
       this.addContactShadow(group, 2.75, 1.35);
       return group;
     }
 
     if (kind === 'construction_barrier') {
-      // A-frame steel construction sawhorse with hazard chevron boards & amber lights
+      // Double-plank Khartoum street roadwork barricade with red-white hazard stripes & amber beacons
       [-1.05, 1.05].forEach((lx) => {
         const legFront = new THREE.Mesh(
-          new THREE.BoxGeometry(0.1, 1.08, 0.1),
-          this.darkSteelMat
+          new THREE.BoxGeometry(0.11, 1.06, 0.11),
+          this.trunkMat
         );
-        legFront.position.set(lx, 0.52, 0.18);
+        legFront.position.set(lx, 0.51, 0.18);
         legFront.rotation.x = -0.22;
         legFront.castShadow = true;
         group.add(legFront);
 
         const legBack = new THREE.Mesh(
-          new THREE.BoxGeometry(0.1, 1.08, 0.1),
-          this.darkSteelMat
+          new THREE.BoxGeometry(0.11, 1.06, 0.11),
+          this.trunkMat
         );
-        legBack.position.set(lx, 0.52, -0.18);
+        legBack.position.set(lx, 0.51, -0.18);
         legBack.rotation.x = 0.22;
         group.add(legBack);
+
+        const foot = new THREE.Mesh(
+          new THREE.BoxGeometry(0.24, 0.1, 0.54),
+          this.darkSteelMat
+        );
+        foot.position.set(lx, 0.05, 0);
+        group.add(foot);
 
         const beacon = new THREE.Mesh(
           new THREE.CylinderGeometry(0.08, 0.09, 0.14, 10),
           this.amberBeaconMat
         );
-        beacon.position.set(lx, 1.12, 0);
+        beacon.position.set(lx, 1.11, 0);
         group.add(beacon);
       });
 
       const topBoard = new THREE.Mesh(
-        new THREE.BoxGeometry(2.42, 0.28, 0.08),
+        new THREE.BoxGeometry(2.42, 0.3, 0.09),
         this.hazardMat
       );
       topBoard.position.set(0, 0.84, 0.06);
@@ -1705,37 +2895,38 @@ export class WorldBuilder {
       group.add(topBoard);
 
       const lowBoard = new THREE.Mesh(
-        new THREE.BoxGeometry(2.35, 0.2, 0.07),
+        new THREE.BoxGeometry(2.35, 0.22, 0.08),
         this.hazardMat
       );
-      lowBoard.position.set(0, 0.46, 0.12);
+      lowBoard.position.set(0, 0.45, 0.12);
       group.add(lowBoard);
       this.addContactShadow(group, 2.75, 1.15);
       return group;
     }
 
     if (kind === 'wooden_crates') {
-      // Cluster of 3 realistic braced wooden shipping crates (jumpable)
+      // Sudanese geometric painted wooden souq crates on timber pallet (jumpable)
       const c1 = new THREE.Mesh(
-        new THREE.BoxGeometry(1.02, 0.98, 1.02),
+        new THREE.BoxGeometry(1.04, 0.98, 1.02),
         this.woodMat
       );
-      c1.position.set(-0.46, 0.49, 0.06);
-      c1.rotation.y = 0.06;
+      c1.position.set(-0.46, 0.53, 0.05);
+      c1.rotation.y = 0.05;
       c1.castShadow = true;
       group.add(c1);
 
       const c2 = new THREE.Mesh(
-        new THREE.BoxGeometry(0.92, 0.88, 0.92),
+        new THREE.BoxGeometry(0.94, 0.88, 0.94),
         this.woodMat
       );
-      c2.position.set(0.52, 0.44, -0.05);
-      c2.rotation.y = -0.1;
+      c2.position.set(0.52, 0.48, -0.05);
+      c2.rotation.y = -0.08;
       c2.castShadow = true;
       group.add(c2);
 
+      // Wooden pallet base
       const palette = new THREE.Mesh(
-        new THREE.BoxGeometry(2.15, 0.1, 1.25),
+        new THREE.BoxGeometry(2.18, 0.1, 1.24),
         this.trunkMat
       );
       palette.position.y = 0.05;
@@ -1745,25 +2936,32 @@ export class WorldBuilder {
     }
 
     if (kind === 'stone_block') {
-      // Carved architectural stone block with stepped base & top trim
+      // Carved Khartoum ochre-sandstone monument block inlaid with Sudanese geometric motifs
       const plinth = new THREE.Mesh(
         new THREE.BoxGeometry(2.2, 0.22, 1.3),
-        this.concreteMat
+        this.sudaneseAdobeMat
       );
       plinth.position.y = 0.11;
       group.add(plinth);
 
       const body = new THREE.Mesh(
         new THREE.BoxGeometry(1.98, 0.72, 1.08),
-        this.concreteMat
+        this.sudaneseAdobeMat
       );
       body.position.y = 0.58;
       body.castShadow = true;
       group.add(body);
 
+      const motifBand = new THREE.Mesh(
+        new THREE.BoxGeometry(2.01, 0.44, 1.11),
+        this.sudaneseWallMotifMat
+      );
+      motifBand.position.y = 0.58;
+      group.add(motifBand);
+
       const cap = new THREE.Mesh(
-        new THREE.BoxGeometry(2.1, 0.12, 1.18),
-        this.darkSteelMat
+        new THREE.BoxGeometry(2.12, 0.12, 1.18),
+        this.terracottaPotMat
       );
       cap.position.y = 0.98;
       group.add(cap);
@@ -1772,83 +2970,364 @@ export class WorldBuilder {
     }
 
     if (kind === 'parked_vehicle' || kind === 'moving_vehicle') {
+      // Authentic Sudanese Street Transport Trio (Exact 2.04m × 4.35–4.7m × 1.76m Hitbox Parity!):
+      // variant % 3 === 0 -> Sudanese Rosa / Hiace Minibus (حافلة المواصلات السودانية)
+      // variant % 3 === 1 -> Sudanese "Boks" Toyota Pickup loaded with souq cargo (بوكس تويوتا سوداني)
+      // variant % 3 === 2 -> Sudanese Twin-Raksha Convoy (ركشات سودانية على الشارع)
       const isMoving = kind === 'moving_vehicle';
-      const paintHex = CAR_COLORS[variant % CAR_COLORS.length];
-      const paintMat = new THREE.MeshPhysicalMaterial({
-        color: paintHex,
-        roughness: 0.26,
-        metalness: 0.55,
-        clearcoat: 0.85,
-        clearcoatRoughness: 0.14,
+      const bodyLen = isMoving ? 4.7 : 4.35;
+      const transportType = Math.abs(variant) % 3;
+
+      if (transportType === 1) {
+        // --- SUDANESE "BOKS" TOYOTA PICKUP TRUCK (بوكس تويوتا سوداني محمّل بالبضائع) ---
+        const frontSign = isMoving ? 1 : -1;
+
+        // Lower glossy white pickup body
+        const chassis = new THREE.Mesh(
+          new THREE.BoxGeometry(2.02, 0.72, bodyLen),
+          this.boksWhiteMat
+        );
+        chassis.position.set(0, 0.66, 0);
+        chassis.castShadow = true;
+        group.add(chassis);
+
+        // Iconic Sudanese crimson & gold Boks side heritage stripes
+        const stripeMain = new THREE.Mesh(
+          new THREE.BoxGeometry(2.06, 0.14, bodyLen - 0.18),
+          this.boksStripeMat
+        );
+        stripeMain.position.set(0, 0.66, 0);
+        group.add(stripeMain);
+
+        const stripeGold = new THREE.Mesh(
+          new THREE.BoxGeometry(2.07, 0.05, bodyLen - 0.24),
+          this.goldTrimMat
+        );
+        stripeGold.position.set(0, 0.76, 0);
+        group.add(stripeGold);
+
+        // Double-cab passenger greenhouse positioned forward
+        const cabZ = frontSign * 0.52;
+        const cab = new THREE.Mesh(
+          new THREE.BoxGeometry(1.94, 0.74, 1.92),
+          this.boksWhiteMat
+        );
+        cab.position.set(0, 1.38, cabZ);
+        cab.castShadow = true;
+        group.add(cab);
+
+        const cabGlass = new THREE.Mesh(
+          new THREE.BoxGeometry(1.98, 0.5, 1.62),
+          this.glassMat
+        );
+        cabGlass.position.set(0, 1.4, cabZ);
+        group.add(cabGlass);
+
+        // Rear pickup bed tubular steel cargo rack & authentic Omdurman market cargo (sacks, baskets, rolled carpets!)
+        const bedZ = -frontSign * 1.18;
+        [-0.92, 0.92].forEach((rx) => {
+          const bedRail = new THREE.Mesh(
+            new THREE.BoxGeometry(0.07, 0.07, 1.82),
+            this.chromeMat
+          );
+          bedRail.position.set(rx, 1.66, bedZ);
+          group.add(bedRail);
+
+          [-0.75, 0.75].forEach((rz) => {
+            const post = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.035, 0.035, 0.68, 6),
+              this.chromeMat
+            );
+            post.position.set(rx, 1.34, bedZ + rz);
+            group.add(post);
+          });
+        });
+
+        // Stacked cargo inside the Boks bed: burlap hibiscus/peanut sacks + woven baskets + rolled Sudanese carpet
+        const cargoSackA = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.36, 0.4, 0.68, 10),
+          this.spiceSackMats[0]
+        );
+        cargoSackA.position.set(-0.42, 1.34, bedZ + 0.34);
+        group.add(cargoSackA);
+
+        const cargoSackB = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.35, 0.39, 0.66, 10),
+          this.spiceSackMats[1]
+        );
+        cargoSackB.position.set(0.42, 1.33, bedZ + 0.3);
+        group.add(cargoSackB);
+
+        const cargoBasket = new THREE.Mesh(
+          new THREE.BoxGeometry(1.52, 0.52, 0.82),
+          this.wovenBasketMat
+        );
+        cargoBasket.position.set(0, 1.28, bedZ - 0.44);
+        group.add(cargoBasket);
+
+        const rolledCarpet = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.22, 0.22, 1.65, 10),
+          this.sudaneseTextileMat
+        );
+        rolledCarpet.rotation.z = Math.PI / 2;
+        rolledCarpet.position.set(0, 1.66, bedZ - 0.12);
+        group.add(rolledCarpet);
+
+        // Chrome front grille bullbar, bumpers & yellow Sudanese license plates
+        [-bodyLen / 2, bodyLen / 2].forEach((bz) => {
+          const bumper = new THREE.Mesh(
+            new THREE.BoxGeometry(2.06, 0.2, 0.18),
+            this.darkSteelMat
+          );
+          bumper.position.set(0, 0.36, bz);
+          group.add(bumper);
+
+          const plate = new THREE.Mesh(
+            new THREE.BoxGeometry(0.46, 0.15, 0.05),
+            this.yellowPlateMat
+          );
+          plate.position.set(0, 0.52, bz + (bz > 0 ? 0.09 : -0.09));
+          group.add(plate);
+        });
+
+        const bullbar = new THREE.Mesh(
+          new THREE.BoxGeometry(1.36, 0.38, 0.1),
+          this.chromeMat
+        );
+        bullbar.position.set(0, 0.62, frontSign * (bodyLen / 2 + 0.06));
+        group.add(bullbar);
+
+        const frontFacingMat = isMoving
+          ? this.headlightMat.clone()
+          : this.taillightMat;
+        const rearFacingMat = isMoving ? this.taillightMat : this.headlightMat;
+        [-0.72, 0.72].forEach((lx) => {
+          const lightNear = new THREE.Mesh(
+            new THREE.BoxGeometry(0.34, 0.18, 0.08),
+            frontFacingMat
+          );
+          lightNear.position.set(lx, 0.76, bodyLen / 2 + 0.02);
+          if (isMoving) lightNear.name = 'warningHeadlight';
+          group.add(lightNear);
+
+          const lightFar = new THREE.Mesh(
+            new THREE.BoxGeometry(0.34, 0.18, 0.08),
+            rearFacingMat
+          );
+          lightFar.position.set(lx, 0.76, -bodyLen / 2 - 0.02);
+          group.add(lightFar);
+        });
+
+        const wheelGeo = new THREE.CylinderGeometry(0.37, 0.37, 0.26, 14);
+        wheelGeo.rotateZ(Math.PI / 2);
+        const hubGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.28, 10);
+        hubGeo.rotateZ(Math.PI / 2);
+        [
+          [-0.98, 1.38],
+          [0.98, 1.38],
+          [-0.98, -1.38],
+          [0.98, -1.38],
+        ].forEach(([wx, wz]) => {
+          const w = new THREE.Mesh(wheelGeo, this.tireMat);
+          w.position.set(wx, 0.37, wz);
+          group.add(w);
+          const hub = new THREE.Mesh(hubGeo, this.chromeMat);
+          hub.position.set(wx, 0.37, wz);
+          group.add(hub);
+        });
+
+        this.addContactShadow(group, 2.65, bodyLen + 0.8);
+        this.attachInstanceFadeMaterials(group);
+        return group;
+      }
+
+      if (transportType === 2) {
+        // --- SUDANESE TWIN-RAKSHA STREET CONVOY (ركشات سودانية داخل الشارع بنفس أبعاد التصادم!) ---
+        const rotY = isMoving ? 0 : Math.PI;
+        [
+          [1.08, variant],
+          [-1.08, variant + 1],
+        ].forEach(([rz, rv], idx) => {
+          const rk = this.createSudaneseRaksha(rv);
+          rk.scale.set(1.24, 1.04, 1.02);
+          rk.position.set(0, 0, rz);
+          rk.rotation.y = rotY;
+          if (isMoving && idx === 0) {
+            const beacon = new THREE.Mesh(
+              new THREE.SphereGeometry(0.14, 8, 8),
+              this.headlightMat.clone()
+            );
+            beacon.position.set(0, 0.78, 1.56);
+            beacon.name = 'warningHeadlight';
+            rk.add(beacon);
+          }
+          group.add(rk);
+        });
+
+        this.addContactShadow(group, 2.45, bodyLen + 0.6);
+        this.attachInstanceFadeMaterials(group);
+        return group;
+      }
+
+      // --- SUDANESE ROSA / HIACE MINIBUS (حافلة المواصلات السودانية) ---
+      const accentHex = CAR_COLORS[variant % CAR_COLORS.length];
+      const rackAccentMat = new THREE.MeshStandardMaterial({
+        color: accentHex,
+        roughness: 0.42,
+        metalness: 0.32,
       });
 
-      // Lower sculpted body
-      const bodyLen = isMoving ? 4.7 : 4.35;
-      const body = new THREE.Mesh(
-        new THREE.BoxGeometry(2.04, 0.72, bodyLen),
-        paintMat
+      // Lower emerald-green chassis skirt
+      const lowerBody = new THREE.Mesh(
+        new THREE.BoxGeometry(2.04, 0.62, bodyLen),
+        this.rosaGreenMat
       );
-      body.position.y = 0.66;
-      body.castShadow = true;
-      body.receiveShadow = true;
-      group.add(body);
+      lowerBody.position.y = 0.61;
+      lowerBody.castShadow = true;
+      lowerBody.receiveShadow = true;
+      group.add(lowerBody);
 
-      // Upper cabin (van vs sedan)
-      const cabinLen = isMoving ? 3.2 : 2.25;
-      const cabinH = isMoving ? 0.95 : 0.66;
-      const cabin = new THREE.Mesh(
-        new THREE.BoxGeometry(1.82, cabinH, cabinLen),
-        paintMat
+      // Warm cream-white upper minibus cabin
+      const upperCabin = new THREE.Mesh(
+        new THREE.BoxGeometry(2.0, 0.84, bodyLen - 0.12),
+        this.rosaCreamMat
       );
-      cabin.position.set(0, 1.02 + cabinH / 2 - 0.04, isMoving ? 0.3 : 0.15);
-      cabin.castShadow = true;
-      group.add(cabin);
+      upperCabin.position.set(0, 1.32, 0);
+      upperCabin.castShadow = true;
+      upperCabin.receiveShadow = true;
+      group.add(upperCabin);
 
-      // Front & rear tinted windshields + side glass
-      const glassBand = new THREE.Mesh(
-        new THREE.BoxGeometry(1.85, cabinH * 0.72, cabinLen * 0.92),
+      // Rounded-edge roof cap cleanly at y ~ 1.76m
+      const roofCap = new THREE.Mesh(
+        new THREE.BoxGeometry(1.88, 0.1, bodyLen - 0.3),
+        this.rosaCreamMat
+      );
+      roofCap.position.set(0, 1.77, 0);
+      group.add(roofCap);
+
+      // Gold/ochre Sudanese transit waist beltline
+      const beltStripe = new THREE.Mesh(
+        new THREE.BoxGeometry(2.07, 0.08, bodyLen - 0.06),
+        this.goldTrimMat
+      );
+      beltStripe.position.set(0, 0.92, 0);
+      group.add(beltStripe);
+
+      // Panoramic tinted minibus windows (side + front + rear)
+      const sideWindows = new THREE.Mesh(
+        new THREE.BoxGeometry(2.03, 0.52, bodyLen - 0.55),
         this.glassMat
       );
-      glassBand.position.copy(cabin.position);
-      glassBand.position.y += 0.03;
-      group.add(glassBand);
+      sideWindows.position.set(0, 1.36, 0);
+      group.add(sideWindows);
 
-      // Bumpers
-      [-bodyLen / 2, bodyLen / 2].forEach((bz) => {
-        const bumper = new THREE.Mesh(
-          new THREE.BoxGeometry(2.08, 0.24, 0.2),
-          this.darkSteelMat
+      const frontRearGlass = new THREE.Mesh(
+        new THREE.BoxGeometry(1.76, 0.56, bodyLen - 0.08),
+        this.glassMat
+      );
+      frontRearGlass.position.set(0, 1.36, 0);
+      group.add(frontRearGlass);
+
+      // Cream window pillars for authentic minibus bay rhythm
+      for (let pz = -bodyLen * 0.34; pz <= bodyLen * 0.34; pz += bodyLen * 0.22) {
+        const pillar = new THREE.Mesh(
+          new THREE.BoxGeometry(2.05, 0.54, 0.09),
+          this.rosaCreamMat
         );
-        bumper.position.set(0, 0.38, bz);
-        group.add(bumper);
+        pillar.position.set(0, 1.36, pz);
+        group.add(pillar);
+      }
+
+      // Iconic rooftop tubular luggage rack
+      [-0.78, 0.78].forEach((rx) => {
+        const sideRail = new THREE.Mesh(
+          new THREE.BoxGeometry(0.06, 0.08, bodyLen * 0.72),
+          this.chromeMat
+        );
+        sideRail.position.set(rx, 1.88, -0.08);
+        group.add(sideRail);
+      });
+      [-bodyLen * 0.32, 0, bodyLen * 0.28].forEach((rz) => {
+        const crossBar = new THREE.Mesh(
+          new THREE.BoxGeometry(1.62, 0.06, 0.06),
+          rackAccentMat
+        );
+        crossBar.position.set(0, 1.88, rz);
+        group.add(crossBar);
       });
 
-      // Lights: facing +Z (towards player) -> if moving vehicle approaches player (+Z), headlights face +Z
+      // Authentic Arabic Khartoum Route Board (السوق العربي • الخرطوم / أم درمان • الشهداء) on front & rear roof brow!
+      const routeMat =
+        this.routeBoardMats[Math.abs(variant) % this.routeBoardMats.length];
+      [-bodyLen / 2 + 0.05, bodyLen / 2 - 0.05].forEach((rz) => {
+        const board = new THREE.Mesh(
+          new THREE.BoxGeometry(1.42, 0.26, 0.07),
+          routeMat
+        );
+        board.position.set(0, 1.66, rz + (rz > 0 ? 0.03 : -0.03));
+        group.add(board);
+      });
+
+      // Woven Sudanese market basket cargo bundle tied onto the minibus rooftop rack!
+      if (variant % 2 === 1) {
+        const roofCargo = new THREE.Mesh(
+          new THREE.BoxGeometry(1.12, 0.28, 0.95),
+          this.wovenBasketMat
+        );
+        roofCargo.position.set(0, 1.98, -0.25);
+        group.add(roofCargo);
+      }
+
+      // Front chrome grille & sturdy bumpers + yellow Sudanese license plates
+      [-bodyLen / 2, bodyLen / 2].forEach((bz) => {
+        const bumper = new THREE.Mesh(
+          new THREE.BoxGeometry(2.08, 0.2, 0.18),
+          this.darkSteelMat
+        );
+        bumper.position.set(0, 0.34, bz);
+        group.add(bumper);
+
+        const plate = new THREE.Mesh(
+          new THREE.BoxGeometry(0.46, 0.15, 0.05),
+          this.yellowPlateMat
+        );
+        plate.position.set(0, 0.48, bz + (bz > 0 ? 0.08 : -0.08));
+        group.add(plate);
+      });
+
+      const grille = new THREE.Mesh(
+        new THREE.BoxGeometry(0.86, 0.22, 0.06),
+        this.darkSteelMat
+      );
+      grille.position.set(0, 0.72, isMoving ? bodyLen / 2 + 0.02 : -bodyLen / 2 - 0.02);
+      group.add(grille);
+
+      // Headlights & taillights (+Z faces player)
       const frontFacingMat = isMoving
         ? this.headlightMat.clone()
         : this.taillightMat;
       const rearFacingMat = isMoving ? this.taillightMat : this.headlightMat;
       [-0.72, 0.72].forEach((lx) => {
         const lightNear = new THREE.Mesh(
-          new THREE.BoxGeometry(0.42, 0.16, 0.08),
+          new THREE.BoxGeometry(0.32, 0.18, 0.08),
           frontFacingMat
         );
-        lightNear.position.set(lx, 0.74, bodyLen / 2 + 0.02);
+        lightNear.position.set(lx, 0.68, bodyLen / 2 + 0.02);
         if (isMoving) lightNear.name = 'warningHeadlight';
         group.add(lightNear);
 
         const lightFar = new THREE.Mesh(
-          new THREE.BoxGeometry(0.42, 0.16, 0.08),
+          new THREE.BoxGeometry(0.32, 0.18, 0.08),
           rearFacingMat
         );
-        lightFar.position.set(lx, 0.74, -bodyLen / 2 - 0.02);
+        lightFar.position.set(lx, 0.68, -bodyLen / 2 - 0.02);
         group.add(lightFar);
       });
 
-      // 4 wheels with tires & alloy hubs
+      // 4 wheels with black tires & alloy hubs
       const wheelGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.24, 14);
       wheelGeo.rotateZ(Math.PI / 2);
-      const hubGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.26, 10);
+      const hubGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.26, 10);
       hubGeo.rotateZ(Math.PI / 2);
       [
         [-0.98, 1.38],
@@ -1874,35 +3353,41 @@ export class WorldBuilder {
       kind === 'moving_bus' ||
       kind === 'bus_with_ramp'
     ) {
+      // Khartoum Nile Transit Bus — Authentic Sudanese Cream-White & Emerald-Green livery (walkable roof at y = 2.68m)
       const isMoving = kind === 'moving_bus';
       const hasRamp = kind === 'bus_with_ramp';
       const busLen = hasRamp ? 10.0 : 10.6;
       const busCenterZ = hasRamp ? -2.6 : 0; // Matches OBSTACLE_SPECS.bus_with_ramp (total 15.2m: ramp +7.6..+2.4, bus +2.4..-7.6)
 
-      const busColors = [0x155e75, 0x0f766e, 0x1d4ed8, 0xb45309];
-      const busPaint = new THREE.MeshPhysicalMaterial({
-        color: busColors[variant % busColors.length],
-        roughness: 0.3,
-        metalness: 0.35,
-        clearcoat: 0.65,
-      });
+      const lowerBusMat =
+        variant % 3 === 2 ? this.terracottaPotMat : this.rosaGreenMat;
       const roofDeckMat = new THREE.MeshStandardMaterial({
-        color: 0xd6d3cb,
-        roughness: 0.72,
-        metalness: 0.15,
+        color: 0xe6decb,
+        roughness: 0.7,
+        metalness: 0.12,
       });
 
-      // Main transit bus chassis (roof surface cleanly at y = 2.68m)
-      const hull = new THREE.Mesh(
-        new THREE.BoxGeometry(2.44, 2.26, busLen),
-        busPaint
+      // Lower emerald-green / terracotta transit skirt
+      const lowerHull = new THREE.Mesh(
+        new THREE.BoxGeometry(2.44, 0.96, busLen),
+        lowerBusMat
       );
-      hull.position.set(0, 1.48, busCenterZ);
-      hull.castShadow = true;
-      hull.receiveShadow = true;
-      group.add(hull);
+      lowerHull.position.set(0, 0.84, busCenterZ);
+      lowerHull.castShadow = true;
+      lowerHull.receiveShadow = true;
+      group.add(lowerHull);
 
-      // Walkable flat rooftop deck with non-slip center runner strip
+      // Upper warm cream-white passenger body
+      const upperHull = new THREE.Mesh(
+        new THREE.BoxGeometry(2.42, 1.3, busLen - 0.04),
+        this.rosaCreamMat
+      );
+      upperHull.position.set(0, 1.96, busCenterZ);
+      upperHull.castShadow = true;
+      upperHull.receiveShadow = true;
+      group.add(upperHull);
+
+      // Walkable flat rooftop deck with non-slip center runner strip (exact y = 2.68m)
       const roofDeck = new THREE.Mesh(
         new THREE.BoxGeometry(2.4, 0.12, busLen - 0.16),
         roofDeckMat
@@ -1920,26 +3405,43 @@ export class WorldBuilder {
 
       // Tinted panoramic side & front windows
       const sideGlass = new THREE.Mesh(
-        new THREE.BoxGeometry(2.48, 0.88, busLen * 0.84),
+        new THREE.BoxGeometry(2.47, 0.86, busLen * 0.84),
         this.glassMat
       );
-      sideGlass.position.set(0, 1.84, busCenterZ);
+      sideGlass.position.set(0, 1.9, busCenterZ);
       group.add(sideGlass);
 
       const windshield = new THREE.Mesh(
-        new THREE.BoxGeometry(2.18, 1.0, 0.08),
+        new THREE.BoxGeometry(2.18, 0.98, 0.08),
         this.glassMat
       );
-      windshield.position.set(0, 1.84, busCenterZ + busLen / 2 + 0.01);
+      windshield.position.set(0, 1.9, busCenterZ + busLen / 2 + 0.01);
       group.add(windshield);
 
-      // Glowing stripe accent along side
+      // Golden Sudanese transit waist stripe + yellow Sudanese license plate
       const stripe = new THREE.Mesh(
-        new THREE.BoxGeometry(2.48, 0.14, busLen - 0.2),
+        new THREE.BoxGeometry(2.48, 0.14, busLen - 0.1),
         this.goldTrimMat
       );
-      stripe.position.set(0, 1.24, busCenterZ);
+      stripe.position.set(0, 1.32, busCenterZ);
       group.add(stripe);
+
+      const plate = new THREE.Mesh(
+        new THREE.BoxGeometry(0.54, 0.18, 0.06),
+        this.yellowPlateMat
+      );
+      plate.position.set(0, 0.56, busCenterZ + busLen / 2 + 0.04);
+      group.add(plate);
+
+      // Authentic Arabic Khartoum Destination Board above transit bus windshield!
+      const busRouteMat =
+        this.routeBoardMats[Math.abs(variant) % this.routeBoardMats.length];
+      const busRouteBoard = new THREE.Mesh(
+        new THREE.BoxGeometry(1.85, 0.32, 0.08),
+        busRouteMat
+      );
+      busRouteBoard.position.set(0, 2.48, busCenterZ + busLen / 2 + 0.04);
+      group.add(busRouteBoard);
 
       // Headlights / taillights
       const frontMat = isMoving
@@ -1982,7 +3484,7 @@ export class WorldBuilder {
         group.add(w);
       });
 
-      // Inclined steel/hazard access ramp for bus_with_ramp (+7.6m -> +2.4m, height 0 -> 2.68m)
+      // Inclined red-white hazard access ramp for bus_with_ramp (+7.6m -> +2.4m, height 0 -> 2.68m)
       if (hasRamp) {
         const rampLen = 5.2;
         const rampH = 2.68;
@@ -2025,18 +3527,14 @@ export class WorldBuilder {
     }
 
     if (kind === 'parked_truck' || kind === 'moving_truck') {
+      // Sudanese Nile Freight Truck (لوري سوداني) with painted cab & geometric decorated cargo box
       const isMoving = kind === 'moving_truck';
-      const cabColors = [0x991b1b, 0x1e3a5f, 0x374151, 0x92400e];
+      const cabColors = [0x148244, 0xb91c1c, 0xc2410c, 0x1d4ed8];
       const cabMat = new THREE.MeshPhysicalMaterial({
         color: cabColors[variant % cabColors.length],
-        roughness: 0.32,
-        metalness: 0.45,
-        clearcoat: 0.6,
-      });
-      const cargoMat = new THREE.MeshStandardMaterial({
-        color: 0xe5e3dc,
-        roughness: 0.68,
-        metalness: 0.12,
+        roughness: 0.3,
+        metalness: 0.35,
+        clearcoat: 0.65,
       });
 
       // Cab sits at +Z when oncoming (moving_truck), or -Z when parked facing away
@@ -2058,15 +3556,31 @@ export class WorldBuilder {
       cabGlass.position.set(0, 1.92, cabZ + (isMoving ? 0.35 : -0.35));
       group.add(cabGlass);
 
-      // Long cargo box (walkable rooftop at y = 2.62m)
+      // Long Sudanese decorated cargo box (walkable rooftop at y = 2.62m)
       const cargo = new THREE.Mesh(
         new THREE.BoxGeometry(2.42, 2.15, 6.7),
-        cargoMat
+        this.rosaCreamMat
       );
       cargo.position.set(0, 1.54, boxZ);
       cargo.castShadow = true;
       cargo.receiveShadow = true;
       group.add(cargo);
+
+      // Painted Sudanese geometric side frieze along cargo box
+      const cargoFrieze = new THREE.Mesh(
+        new THREE.BoxGeometry(2.46, 0.88, 6.42),
+        this.sudaneseWallMotifMat
+      );
+      cargoFrieze.position.set(0, 1.54, boxZ);
+      group.add(cargoFrieze);
+
+      // Yellow Sudanese license plate
+      const plate = new THREE.Mesh(
+        new THREE.BoxGeometry(0.5, 0.16, 0.06),
+        this.yellowPlateMat
+      );
+      plate.position.set(0, 0.56, 4.6);
+      group.add(plate);
 
       const frontMat = isMoving
         ? this.headlightMat.clone()
@@ -2100,31 +3614,39 @@ export class WorldBuilder {
     }
 
     if (kind === 'overhead_barrier') {
-      // Steel overhead clearance gantry with clear slide opening beneath y = 1.25m
+      // Warm Sudanese sandstone & timber souq overhead gantry with clear slide opening beneath y = 1.25m
       [-1.26, 1.26].forEach((px) => {
         const post = new THREE.Mesh(
-          new THREE.BoxGeometry(0.18, 2.85, 0.22),
-          this.darkSteelMat
+          new THREE.BoxGeometry(0.2, 2.85, 0.24),
+          this.trunkMat
         );
         post.position.set(px, 1.425, 0);
         post.castShadow = true;
         group.add(post);
 
         const foot = new THREE.Mesh(
-          new THREE.BoxGeometry(0.36, 0.16, 0.55),
-          this.concreteMat
+          new THREE.BoxGeometry(0.38, 0.18, 0.55),
+          this.sudaneseAdobeMat
         );
-        foot.position.set(px, 0.08, 0);
+        foot.position.set(px, 0.09, 0);
         group.add(foot);
       });
 
       const beam = new THREE.Mesh(
         new THREE.BoxGeometry(2.68, 0.92, 0.42),
-        this.darkSteelMat
+        this.sudaneseAdobeMat
       );
       beam.position.y = 2.08;
       beam.castShadow = true;
       group.add(beam);
+
+      // Decorative red-white-green Sudanese souq awning valance above warning board
+      const valance = new THREE.Mesh(
+        new THREE.BoxGeometry(2.74, 0.3, 0.48),
+        this.souqAwningMat
+      );
+      valance.position.y = 2.44;
+      group.add(valance);
 
       const stripeBoard = new THREE.Mesh(
         new THREE.BoxGeometry(2.54, 0.36, 0.46),
@@ -2146,7 +3668,7 @@ export class WorldBuilder {
           new THREE.CylinderGeometry(0.09, 0.1, 0.16, 10),
           this.amberBeaconMat
         );
-        beacon.position.set(bx, 2.62, 0);
+        beacon.position.set(bx, 2.66, 0);
         group.add(beacon);
       });
       this.addContactShadow(group, 2.95, 1.1);
@@ -2154,11 +3676,11 @@ export class WorldBuilder {
     }
 
     if (kind === 'low_tunnel') {
-      // Realistic concrete & steel low construction tunnel/overpass (slide underneath)
+      // Warm Sudanese sandstone souq arcade tunnel with geometric frieze (slide underneath)
       [-1.28, 1.28].forEach((px) => {
         const wall = new THREE.Mesh(
-          new THREE.BoxGeometry(0.22, 2.8, 3.8),
-          this.concreteMat
+          new THREE.BoxGeometry(0.24, 2.8, 3.8),
+          this.sudaneseAdobeMat
         );
         wall.position.set(px, 1.4, 0);
         wall.castShadow = true;
@@ -2166,11 +3688,18 @@ export class WorldBuilder {
       });
       const roof = new THREE.Mesh(
         new THREE.BoxGeometry(2.78, 1.38, 3.86),
-        this.concreteMat
+        this.sudaneseAdobeMat
       );
       roof.position.y = 2.1;
       roof.castShadow = true;
       group.add(roof);
+
+      const frontMotif = new THREE.Mesh(
+        new THREE.BoxGeometry(2.72, 0.72, 0.12),
+        this.sudaneseWallMotifMat
+      );
+      frontMotif.position.set(0, 2.2, 1.94);
+      group.add(frontMotif);
 
       const frontWarning = new THREE.Mesh(
         new THREE.BoxGeometry(2.62, 0.32, 0.1),
@@ -2579,7 +4108,7 @@ export class WorldBuilder {
 
     group.add(coreGroup);
 
-    // Sleek orbiting energy ring around the sculptural 3D power-up icon
+    // Sleek orbiting energy ring + subtle golden Nubian octagonal heritage frame around power-up icon
     const halo = new THREE.Mesh(
       new THREE.TorusGeometry(val.powerUp ? 0.84 : 0.68, 0.04, 8, 28),
       val.powerUp ? accentMat : this.goldTrimMat
@@ -2588,6 +4117,16 @@ export class WorldBuilder {
     halo.rotation.x = Math.PI * 0.36;
     halo.name = 'spinHalo';
     group.add(halo);
+
+    if (val.powerUp) {
+      const nubianFrame = new THREE.Mesh(
+        new THREE.TorusGeometry(0.94, 0.026, 6, 8),
+        this.goldTrimMat
+      );
+      nubianFrame.position.y = 1.32;
+      nubianFrame.rotation.z = Math.PI / 8;
+      group.add(nubianFrame);
+    }
 
     // Luminous floor pedestal ring beneath the floating 3D icon
     const floorRing = new THREE.Mesh(
@@ -3105,7 +4644,7 @@ export class InstancedCoinRenderer {
   private readonly capacity: number;
   private readonly dummy = new THREE.Object3D();
 
-  constructor(builder: WorldBuilder, capacity = 160) {
+  constructor(builder: WorldBuilder, capacity = 320) {
     this.capacity = capacity;
     const assets = builder.getCoinInstancedAssets();
 

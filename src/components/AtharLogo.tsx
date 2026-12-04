@@ -1,3 +1,5 @@
+import { memo } from 'react';
+
 interface AtharLogoProps {
   compact?: boolean;
 }
@@ -6,7 +8,7 @@ interface AtharLogoProps {
  * Bespoke inline SVG architectural emblem & Arabic-Latin lockup for أثر | ATHAR.
  * Uses geometric Islamic eight-pointed star geometry paired with a clean stepped path motif.
  */
-export function AtharLogo({ compact = false }: AtharLogoProps) {
+export const AtharLogo = memo(function AtharLogo({ compact = false }: AtharLogoProps) {
   return (
     <div
       className={`flex flex-col items-center select-none ${
@@ -88,4 +90,4 @@ export function AtharLogo({ compact = false }: AtharLogoProps) {
       </div>
     </div>
   );
-}
+});

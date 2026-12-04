@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -6,6 +6,7 @@ import {
   ArrowRight,
   ArrowUp,
   Pause,
+  Rocket,
   Volume2,
   VolumeX,
   X,
@@ -50,6 +51,7 @@ interface GameplayHUDProps {
   onPause: () => void;
   onToggleMute: () => void;
   onActivateHoverboard: () => void;
+  onActivateHeadstart: () => void;
   onMoveLeft: () => void;
   onMoveRight: () => void;
   onJump: () => void;
@@ -62,7 +64,334 @@ interface GameplayHUDProps {
   onToggleAutoplayBot?: (enabled: boolean, speedMult?: number) => void;
 }
 
-export function GameplayHUD({
+interface HudSpeedLinesProps {
+  alpha: number;
+}
+
+const HudSpeedLines = memo(function HudSpeedLines({ alpha }: HudSpeedLinesProps) {
+  if (alpha <= 0.04) return null;
+  return (
+    <svg
+      aria-hidden="true"
+      data-testid="hud-speed-lines"
+      viewBox="0 0 1000 600"
+      preserveAspectRatio="none"
+      className="fixed inset-0 w-full h-full pointer-events-none transition-opacity duration-150"
+      style={{ opacity: alpha * 0.46 }}
+    >
+      <g stroke="#f8fafc" strokeLinecap="round" fill="none">
+        {/* Outer-left peripheral streaks (middle/lower sides only, sky kept 100% clean) */}
+        <line x1="-10" y1="215" x2="72" y2="232" strokeWidth="2.0" opacity="0.58" />
+        <line x1="-10" y1="295" x2="64" y2="298" strokeWidth="2.4" opacity="0.68" />
+        <line x1="-10" y1="378" x2="74" y2="364" strokeWidth="1.8" opacity="0.54" />
+        <line x1="-10" y1="462" x2="88" y2="428" strokeWidth="2.2" opacity="0.62" />
+        {/* Outer-right peripheral streaks (middle/lower sides only, sky kept 100% clean) */}
+        <line x1="1010" y1="215" x2="928" y2="232" strokeWidth="2.0" opacity="0.58" />
+        <line x1="1010" y1="295" x2="936" y2="298" strokeWidth="2.4" opacity="0.68" />
+        <line x1="1010" y1="378" x2="926" y2="364" strokeWidth="1.8" opacity="0.54" />
+        <line x1="1010" y1="462" x2="912" y2="428" strokeWidth="2.2" opacity="0.62" />
+      </g>
+    </svg>
+  );
+});
+
+interface HudUtilityControlsProps {
+  muted: boolean;
+  muteLabel: string;
+  pauseLabel: string;
+  onToggleMute: () => void;
+  onPausePointerDown: () => void;
+  onPausePointerClear: () => void;
+  onPauseClick: () => void;
+}
+
+const HudUtilityControls = memo(function HudUtilityControls({
+  muted,
+  muteLabel,
+  pauseLabel,
+  onToggleMute,
+  onPausePointerDown,
+  onPausePointerClear,
+  onPauseClick,
+}: HudUtilityControlsProps) {
+  return (
+    <div className="flex items-center gap-1.5 pointer-events-auto">
+      <button
+        type="button"
+        tabIndex={-1}
+        data-ui-interactive="true"
+        aria-label={muteLabel}
+        onClick={(e) => {
+          e.currentTarget.blur();
+          onToggleMute();
+        }}
+        className="w-10 h-10 flex items-center justify-center rounded-xl bg-[#08121e]/92 hover:bg-[#112338] active:scale-95 border border-[#2dd4bf]/30 text-[#f8fafc] shadow-[0_6px_16px_rgba(0,0,0,0.45)] transition-all cursor-pointer"
+      >
+        {muted ? (
+          <VolumeX className="w-4 h-4 text-[#fb7185]" />
+        ) : (
+          <Volume2 className="w-4 h-4 text-[#fbbf24]" />
+        )}
+      </button>
+      <button
+        type="button"
+        tabIndex={-1}
+        data-ui-interactive="true"
+        data-testid="hud-pause-btn"
+        aria-label={pauseLabel}
+        onPointerDown={onPausePointerDown}
+        onPointerUp={onPausePointerClear}
+        onPointerLeave={onPausePointerClear}
+        onPointerCancel={onPausePointerClear}
+        onClick={(e) => {
+          e.currentTarget.blur();
+          onPauseClick();
+        }}
+        className="w-10 h-10 flex items-center justify-center rounded-xl bg-[#08121e]/92 hover:bg-[#112338] active:scale-95 border border-[#fbbf24]/50 text-[#f8fafc] shadow-[0_6px_16px_rgba(0,0,0,0.45)] transition-all cursor-pointer"
+      >
+        <Pause className="w-4 h-4" />
+      </button>
+    </div>
+  );
+});
+
+interface HudVehicleWarningProps {
+  warningLane: number;
+  t: Translations;
+}
+
+const HudVehicleWarning = memo(function HudVehicleWarning({
+  warningLane,
+  t,
+}: HudVehicleWarningProps) {
+  const laneText =
+    warningLane === -1
+      ? t.laneLeft
+      : warningLane === 1
+      ? t.laneRight
+      : t.laneCenter;
+  return (
+    <div
+      data-testid="hud-vehicle-warning"
+      data-warning-lane={warningLane}
+      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#7c1d1d]/95 border border-[#f97316]/90 text-[#fef08a] text-xs sm:text-sm font-extrabold animate-pulse shadow-[0_6px_18px_rgba(249,115,22,0.35)] [text-shadow:0_1px_3px_rgba(0,0,0,0.85)]"
+    >
+      <AlertTriangle className="w-4 h-4 shrink-0 text-[#fbbf24]" />
+      <span>{t.vehicleIncoming}</span>
+      <span
+        data-testid="hud-vehicle-warning-lane"
+        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-[#450a0a]/90 border border-[#fbbf24]/50 text-[#fde047] text-[11px] sm:text-xs font-black"
+      >
+        {warningLane === -1 ? (
+          <ArrowLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        ) : warningLane === 1 ? (
+          <ArrowRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        ) : (
+          <ArrowUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        )}
+        <span>{laneText}</span>
+      </span>
+    </div>
+  );
+});
+
+interface HudStyleFlipToastProps {
+  toast: NonNullable<HUDState['styleFlipToast']>;
+  t: Translations;
+}
+
+const HudStyleFlipToast = memo(function HudStyleFlipToast({
+  toast,
+  t,
+}: HudStyleFlipToastProps) {
+  return (
+    <div
+      key={toast.id}
+      data-testid="hud-flip-style-toast"
+      className="fixed top-[102px] left-1/2 -translate-x-1/2 z-25 pointer-events-none flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#08121e]/90 border border-[#fde047]/70 text-[#fef08a] text-xs font-extrabold tracking-wide shadow-[0_4px_14px_rgba(250,204,21,0.3)]"
+    >
+      <span>
+        {toast.labelAr ?? (toast.isBackflip ? t.flipStyleBack : t.flipStyleFront)}
+      </span>
+      {toast.bonusValues ? (
+        <span className="font-mono-num text-[#34d399] font-black">
+          +{toast.bonusValues}
+        </span>
+      ) : null}
+    </div>
+  );
+});
+
+interface HudChaserLabelProps {
+  label: string;
+}
+
+const HudChaserLabel = memo(function HudChaserLabel({ label }: HudChaserLabelProps) {
+  return (
+    <div
+      data-testid="hud-chaser-label"
+      className="fixed bottom-4 start-4 z-25 pointer-events-none flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1a0b14]/92 border border-[#f87171]/60 text-[#fecaca] text-xs sm:text-sm font-extrabold shadow-[0_6px_18px_rgba(0,0,0,0.65)]"
+    >
+      <span
+        aria-hidden="true"
+        className="w-2 h-2 rounded-full bg-[#ef4444] animate-pulse shrink-0"
+      />
+      <span>{label}</span>
+    </div>
+  );
+});
+
+interface HudHoverboardButtonProps {
+  charges: number;
+  label: string;
+  hint: string;
+  onActivate: () => void;
+}
+
+const HudHoverboardButton = memo(function HudHoverboardButton({
+  charges,
+  label,
+  hint,
+  onActivate,
+}: HudHoverboardButtonProps) {
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      data-ui-interactive="true"
+      onClick={(e) => {
+        e.currentTarget.blur();
+        onActivate();
+      }}
+      className="pointer-events-auto flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-[#0a3638]/94 hover:bg-[#0f4f52] active:scale-95 border border-[#2dd4bf]/70 text-[#f8fafc] shadow-[0_8px_22px_rgba(0,0,0,0.5)] transition-all cursor-pointer shrink-0"
+    >
+      <PowerUpIcon type="hoverboard" size={18} />
+      <div className="flex flex-col items-start leading-tight">
+        <span className="text-xs font-extrabold">
+          {label} ({charges})
+        </span>
+        <span className="text-[11px] text-[#99f6e4] font-semibold">
+          {hint}
+        </span>
+      </div>
+    </button>
+  );
+});
+
+interface HudHeadstartButtonProps {
+  charges: number;
+  timeLeft: number;
+  label: string;
+  onActivate: () => void;
+}
+
+const HudHeadstartButton = memo(function HudHeadstartButton({
+  charges,
+  timeLeft,
+  label,
+  onActivate,
+}: HudHeadstartButtonProps) {
+  return (
+    <button
+      type="button"
+      data-ui-interactive="true"
+      data-testid="hud-headstart-btn"
+      onClick={(e) => {
+        e.currentTarget.blur();
+        onActivate();
+      }}
+      className="pointer-events-auto flex items-center gap-2 px-3.5 py-2 min-h-[46px] rounded-2xl bg-gradient-to-b from-[#0c3554] to-[#082238] hover:from-[#124970] hover:to-[#0c2f4d] active:scale-95 border border-[#fbbf24]/75 text-[#f8fafc] shadow-[0_8px_22px_rgba(0,0,0,0.52)] transition-all cursor-pointer shrink-0"
+    >
+      <Rocket className="w-5 h-5 text-[#fbbf24] shrink-0" aria-hidden="true" />
+      <div className="flex flex-col items-start leading-tight">
+        <span className="text-xs font-extrabold whitespace-nowrap">
+          {label} ({charges})
+        </span>
+        <span className="font-mono-num text-[11px] text-[#fde68a] font-bold tabular-nums">
+          {Math.ceil(Math.max(1, timeLeft))}s
+        </span>
+      </div>
+    </button>
+  );
+});
+
+interface HudTouchControlsProps {
+  t: Translations;
+  onMoveLeft: () => void;
+  onMoveRight: () => void;
+  onSlide: () => void;
+  onJump: () => void;
+}
+
+const HudTouchControls = memo(function HudTouchControls({
+  t,
+  onMoveLeft,
+  onMoveRight,
+  onSlide,
+  onJump,
+}: HudTouchControlsProps) {
+  return (
+    <div
+      dir="ltr"
+      className="flex items-end justify-between px-2 pb-1 pointer-events-auto"
+    >
+      <div className="flex items-center gap-2.5">
+        <button
+          type="button"
+          data-ui-interactive="true"
+          aria-label={t.left}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            onMoveLeft();
+          }}
+          className="w-14 h-14 rounded-xl bg-[#091218]/86 active:bg-[#108664] border border-white/20 flex items-center justify-center text-white"
+        >
+          <ArrowLeft className="w-6 h-6" />
+        </button>
+        <button
+          type="button"
+          data-ui-interactive="true"
+          aria-label={t.right}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            onMoveRight();
+          }}
+          className="w-14 h-14 rounded-xl bg-[#091218]/86 active:bg-[#108664] border border-white/20 flex items-center justify-center text-white"
+        >
+          <ArrowRight className="w-6 h-6" />
+        </button>
+      </div>
+      <div className="flex items-center gap-2.5">
+        <button
+          type="button"
+          data-ui-interactive="true"
+          aria-label={t.slide}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            onSlide();
+          }}
+          className="w-14 h-14 rounded-xl bg-[#091218]/86 active:bg-[#108664] border border-white/20 flex items-center justify-center text-white"
+        >
+          <ArrowDown className="w-6 h-6" />
+        </button>
+        <button
+          type="button"
+          data-ui-interactive="true"
+          aria-label={t.jump}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            onJump();
+          }}
+          className="w-14 h-14 rounded-xl bg-[#091218]/86 active:bg-[#108664] border border-white/20 flex items-center justify-center text-white"
+        >
+          <ArrowUp className="w-6 h-6" />
+        </button>
+      </div>
+    </div>
+  );
+});
+
+export const GameplayHUD = memo(function GameplayHUD({
   hud,
   t,
   lang,
@@ -71,6 +400,7 @@ export function GameplayHUD({
   onPause,
   onToggleMute,
   onActivateHoverboard,
+  onActivateHeadstart,
   onMoveLeft,
   onMoveRight,
   onJump,
@@ -104,14 +434,14 @@ export function GameplayHUD({
     };
   }, []);
 
-  const clearPauseLongPress = () => {
+  const clearPauseLongPress = useCallback(() => {
     if (longPressTimerRef.current !== null) {
       window.clearTimeout(longPressTimerRef.current);
       longPressTimerRef.current = null;
     }
-  };
+  }, []);
 
-  const handlePausePointerDown = () => {
+  const handlePausePointerDown = useCallback(() => {
     clearPauseLongPress();
     longPressFiredRef.current = false;
     longPressTimerRef.current = window.setTimeout(() => {
@@ -119,7 +449,15 @@ export function GameplayHUD({
       longPressTimerRef.current = null;
       setDebugPanelOpen((prev) => !prev);
     }, Math.round(MOTION_CONFIG.general.debugLongPressS * 1000));
-  };
+  }, [clearPauseLongPress]);
+
+  const handlePauseClick = useCallback(() => {
+    if (longPressFiredRef.current) {
+      longPressFiredRef.current = false;
+      return;
+    }
+    onPause();
+  }, [onPause]);
 
   useEffect(() => {
     const pulseChanged = (hud.coinPulseId ?? 0) !== prevCoinPulseRef.current;
@@ -180,29 +518,7 @@ export function GameplayHUD({
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-3 sm:p-4">
       {/* Peripheral High-Speed Edge Lines (strictly outer left/right edges only; ZERO top-sky lines) */}
-      {speedLinesAlpha > 0.04 && (
-        <svg
-          aria-hidden="true"
-          data-testid="hud-speed-lines"
-          viewBox="0 0 1000 600"
-          preserveAspectRatio="none"
-          className="fixed inset-0 w-full h-full pointer-events-none transition-opacity duration-150"
-          style={{ opacity: speedLinesAlpha * 0.46 }}
-        >
-          <g stroke="#f8fafc" strokeLinecap="round" fill="none">
-            {/* Outer-left peripheral streaks (middle/lower sides only, sky kept 100% clean) */}
-            <line x1="-10" y1="215" x2="72" y2="232" strokeWidth="2.0" opacity="0.58" />
-            <line x1="-10" y1="295" x2="64" y2="298" strokeWidth="2.4" opacity="0.68" />
-            <line x1="-10" y1="378" x2="74" y2="364" strokeWidth="1.8" opacity="0.54" />
-            <line x1="-10" y1="462" x2="88" y2="428" strokeWidth="2.2" opacity="0.62" />
-            {/* Outer-right peripheral streaks (middle/lower sides only, sky kept 100% clean) */}
-            <line x1="1010" y1="215" x2="928" y2="232" strokeWidth="2.0" opacity="0.58" />
-            <line x1="1010" y1="295" x2="936" y2="298" strokeWidth="2.4" opacity="0.68" />
-            <line x1="1010" y1="378" x2="926" y2="364" strokeWidth="1.8" opacity="0.54" />
-            <line x1="1010" y1="462" x2="912" y2="428" strokeWidth="2.2" opacity="0.62" />
-          </g>
-        </svg>
-      )}
+      <HudSpeedLines alpha={speedLinesAlpha} />
 
       {/* Subtle Peripheral Superpower Empowerment Edge Glow (zero road obstruction) */}
       {primaryPowerColor && (
@@ -332,81 +648,23 @@ export function GameplayHUD({
 
           {/* Utility Controls (Mute & Pause) + Incoming Vehicle / Chaser Warnings */}
           <div className="flex flex-col items-end gap-1.5">
-            <div className="flex items-center gap-1.5 pointer-events-auto">
-              <button
-                type="button"
-                tabIndex={-1}
-                data-ui-interactive="true"
-                aria-label={t.muteAll}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onToggleMute();
-                }}
-                className="w-10 h-10 flex items-center justify-center rounded-xl bg-[#08121e]/92 hover:bg-[#112338] active:scale-95 border border-[#2dd4bf]/30 text-[#f8fafc] shadow-[0_6px_16px_rgba(0,0,0,0.45)] transition-all cursor-pointer"
-              >
-                {muted ? (
-                  <VolumeX className="w-4 h-4 text-[#fb7185]" />
-                ) : (
-                  <Volume2 className="w-4 h-4 text-[#fbbf24]" />
-                )}
-              </button>
-              <button
-                type="button"
-                tabIndex={-1}
-                data-ui-interactive="true"
-                data-testid="hud-pause-btn"
-                aria-label={t.pause}
-                onPointerDown={handlePausePointerDown}
-                onPointerUp={clearPauseLongPress}
-                onPointerLeave={clearPauseLongPress}
-                onPointerCancel={clearPauseLongPress}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  if (longPressFiredRef.current) {
-                    longPressFiredRef.current = false;
-                    return;
-                  }
-                  onPause();
-                }}
-                className="w-10 h-10 flex items-center justify-center rounded-xl bg-[#08121e]/92 hover:bg-[#112338] active:scale-95 border border-[#fbbf24]/50 text-[#f8fafc] shadow-[0_6px_16px_rgba(0,0,0,0.45)] transition-all cursor-pointer"
-              >
-                <Pause className="w-4 h-4" />
-              </button>
-            </div>
+            <HudUtilityControls
+              muted={muted}
+              muteLabel={t.muteAll}
+              pauseLabel={t.pause}
+              onToggleMute={onToggleMute}
+              onPausePointerDown={handlePausePointerDown}
+              onPausePointerClear={clearPauseLongPress}
+              onPauseClick={handlePauseClick}
+            />
 
             {/* Oncoming Moving Vehicle Warning (>=1.2s ahead, throttled to <=1 per 4s, with lane arrow) */}
-            {hud.vehicleWarnings.length > 0 && (() => {
-              const warningLane = hud.vehicleWarnings[0].lane;
-              const laneText =
-                warningLane === -1
-                  ? t.laneLeft
-                  : warningLane === 1
-                  ? t.laneRight
-                  : t.laneCenter;
-              return (
-                <div
-                  data-testid="hud-vehicle-warning"
-                  data-warning-lane={warningLane}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#7c1d1d]/95 border border-[#f97316]/90 text-[#fef08a] text-xs sm:text-sm font-extrabold animate-pulse shadow-[0_6px_18px_rgba(249,115,22,0.35)] [text-shadow:0_1px_3px_rgba(0,0,0,0.85)]"
-                >
-                  <AlertTriangle className="w-4 h-4 shrink-0 text-[#fbbf24]" />
-                  <span>{t.vehicleIncoming}</span>
-                  <span
-                    data-testid="hud-vehicle-warning-lane"
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-[#450a0a]/90 border border-[#fbbf24]/50 text-[#fde047] text-[11px] sm:text-xs font-black"
-                  >
-                    {warningLane === -1 ? (
-                      <ArrowLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    ) : warningLane === 1 ? (
-                      <ArrowRight className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    ) : (
-                      <ArrowUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    )}
-                    <span>{laneText}</span>
-                  </span>
-                </div>
-              );
-            })()}
+            {hud.vehicleWarnings.length > 0 && (
+              <HudVehicleWarning
+                warningLane={hud.vehicleWarnings[0].lane}
+                t={t}
+              />
+            )}
           </div>
         </div>
       </div>
@@ -479,21 +737,7 @@ export function GameplayHUD({
 
       {/* Subtle Style Flip Toast («أداء مميز» +5 Values, non-blocking, auto-fades) */}
       {hud.styleFlipToast && (
-        <div
-          key={hud.styleFlipToast.id}
-          data-testid="hud-flip-style-toast"
-          className="fixed top-[102px] left-1/2 -translate-x-1/2 z-25 pointer-events-none flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#08121e]/90 border border-[#fde047]/70 text-[#fef08a] text-xs font-extrabold tracking-wide shadow-[0_4px_14px_rgba(250,204,21,0.3)]"
-        >
-          <span>
-            {hud.styleFlipToast.labelAr ??
-              (hud.styleFlipToast.isBackflip ? t.flipStyleBack : t.flipStyleFront)}
-          </span>
-          {hud.styleFlipToast.bonusValues ? (
-            <span className="font-mono-num text-[#34d399] font-black">
-              +{hud.styleFlipToast.bonusValues}
-            </span>
-          ) : null}
-        </div>
+        <HudStyleFlipToast toast={hud.styleFlipToast} t={t} />
       )}
 
       {/* Hidden QA Debug & Stunt Tester Panel (opened ONLY via 1.5s long-press on Pause button) */}
@@ -704,18 +948,7 @@ export function GameplayHUD({
       )}
 
       {/* One-time Chaser Identification Label on First Appearance (kept at bottom edge, off player lane) */}
-      {hud.showChaserLabel && (
-        <div
-          data-testid="hud-chaser-label"
-          className="fixed bottom-4 start-4 z-25 pointer-events-none flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1a0b14]/92 border border-[#f87171]/60 text-[#fecaca] text-xs sm:text-sm font-extrabold shadow-[0_6px_18px_rgba(0,0,0,0.65)]"
-        >
-          <span
-            aria-hidden="true"
-            className="w-2 h-2 rounded-full bg-[#ef4444] animate-pulse shrink-0"
-          />
-          <span>{t.chaserLabel}</span>
-        </div>
-      )}
+      {hud.showChaserLabel && <HudChaserLabel label={t.chaserLabel} />}
 
       {/* Minimal Floating Near-Miss "+3" Numbers Rising Directly Above the Player (0.5s fade-out) */}
       {(hud.nearMissPopups?.length ?? 0) > 0 && (
@@ -739,94 +972,38 @@ export function GameplayHUD({
         </div>
       )}
 
-      {/* Bottom Area: Optional Hoverboard Quick-Trigger + Optional Touch Pad (kept clear of timers!) */}
+      {/* Bottom Area: Optional Rocket Headstart + Hoverboard Quick-Triggers + Optional Touch Pad */}
       <div className="flex flex-col gap-2.5">
         <div className="flex items-end justify-end gap-2">
+          {hud.headstartReady && hud.headstartCharges > 0 && (
+            <HudHeadstartButton
+              charges={hud.headstartCharges}
+              timeLeft={hud.headstartTimeLeft}
+              label={t.headstartBtn}
+              onActivate={onActivateHeadstart}
+            />
+          )}
           {hud.hoverboardCharges > 0 && !hud.hoverboardActive && (
-            <button
-              type="button"
-              tabIndex={-1}
-              data-ui-interactive="true"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onActivateHoverboard();
-              }}
-              className="pointer-events-auto flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-[#0a3638]/94 hover:bg-[#0f4f52] active:scale-95 border border-[#2dd4bf]/70 text-[#f8fafc] shadow-[0_8px_22px_rgba(0,0,0,0.5)] transition-all cursor-pointer shrink-0"
-            >
-              <PowerUpIcon type="hoverboard" size={18} />
-              <div className="flex flex-col items-start leading-tight">
-                <span className="text-xs font-extrabold">
-                  {t.hoverboard} ({hud.hoverboardCharges})
-                </span>
-                <span className="text-[11px] text-[#99f6e4] font-semibold">
-                  {t.hoverboardHint}
-                </span>
-              </div>
-            </button>
+            <HudHoverboardButton
+              charges={hud.hoverboardCharges}
+              label={t.hoverboard}
+              hint={t.hoverboardHint}
+              onActivate={onActivateHoverboard}
+            />
           )}
         </div>
 
         {/* Optional On-Screen Touch Buttons */}
         {showTouchControls && (
-          <div
-            dir="ltr"
-            className="flex items-end justify-between px-2 pb-1 pointer-events-auto"
-          >
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                data-ui-interactive="true"
-                aria-label={t.left}
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  onMoveLeft();
-                }}
-                className="w-14 h-14 rounded-xl bg-[#091218]/86 active:bg-[#108664] border border-white/20 flex items-center justify-center text-white"
-              >
-                <ArrowLeft className="w-6 h-6" />
-              </button>
-              <button
-                type="button"
-                data-ui-interactive="true"
-                aria-label={t.right}
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  onMoveRight();
-                }}
-                className="w-14 h-14 rounded-xl bg-[#091218]/86 active:bg-[#108664] border border-white/20 flex items-center justify-center text-white"
-              >
-                <ArrowRight className="w-6 h-6" />
-              </button>
-            </div>
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                data-ui-interactive="true"
-                aria-label={t.slide}
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  onSlide();
-                }}
-                className="w-14 h-14 rounded-xl bg-[#091218]/86 active:bg-[#108664] border border-white/20 flex items-center justify-center text-white"
-              >
-                <ArrowDown className="w-6 h-6" />
-              </button>
-              <button
-                type="button"
-                data-ui-interactive="true"
-                aria-label={t.jump}
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  onJump();
-                }}
-                className="w-14 h-14 rounded-xl bg-[#091218]/86 active:bg-[#108664] border border-white/20 flex items-center justify-center text-white"
-              >
-                <ArrowUp className="w-6 h-6" />
-              </button>
-            </div>
-          </div>
+          <HudTouchControls
+            t={t}
+            onMoveLeft={onMoveLeft}
+            onMoveRight={onMoveRight}
+            onSlide={onSlide}
+            onJump={onJump}
+          />
         )}
       </div>
     </div>
   );
-}
+});

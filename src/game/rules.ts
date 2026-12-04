@@ -14,10 +14,16 @@ import {
   PLAYER_PHYSICS,
   POSITIVE_MORAL_VALUES,
   POST_FLIGHT_OBSTACLE_DELAY_S,
+  POWERUP_DEFS,
   RUN_ZONE_SEQUENCE,
+  SKILL_UPGRADE_BONUS_PER_LEVEL_S,
+  SKILL_UPGRADE_COSTS,
+  SKILL_UPGRADE_MAX_LEVEL,
   STAGES,
+  STORE_CONSUMABLES,
   SUPERPOWER_MORAL_VALUES,
   TRAINING_SPEED_FACTOR,
+  UPGRADEABLE_SKILLS,
   VALUE_TO_POWERUP,
   ZONE_TRANSITION_INTERVAL_M,
 } from './config';
@@ -29,6 +35,8 @@ import {
 } from './patterns';
 import type {
   AchievementDef,
+  CharacterCustomization,
+  CustomizePreviewAngle,
   DailyChallengeState,
   EnvironmentDef,
   EnvironmentId,
@@ -42,7 +50,10 @@ import type {
   PlayerStats,
   PowerUpType,
   RollVariant,
+  SaveData,
+  SkillUpgradeLevels,
   StageDef,
+  UpgradeableSkillId,
 } from './types';
 
 export function clampLane(lane: number): LaneIndex {
@@ -223,6 +234,35 @@ export function computeQuadPointValue(hasScoreMultiplier: boolean): number {
   return hasScoreMultiplier
     ? GAME_TUNING.coins.multiplierValue
     : GAME_TUNING.coins.baseValue;
+}
+
+/**
+ * Returns lateral X offsets (relative to lane center) for spawning golden «رصيد القيم» coins:
+ * - Normal running: single centered column `[0]`
+ * - «دبل الصدقة» active: parallel left & right columns `[-offset, +offset]` inside the same lane
+ */
+export function getDoubleCharityCoinOffsets(
+  hasDoubleCharity: boolean
+): readonly number[] {
+  if (!hasDoubleCharity) return [0];
+  const dx = GAME_TUNING.coins.doubleCharityOffsetX;
+  return [-dx, dx];
+}
+
+/**
+ * Computes the «رصيد القيم» awarded per collected coin:
+ * - Paired «دبل الصدقة» coins award baseValue (1) each so collecting both side-by-side
+ *   coins in the lane naturally doubles total earnings (1 + 1 = 2×) without over-scaling to 4×.
+ * - Unpaired coins fall back to computeQuadPointValue(hasScoreMultiplier).
+ */
+export function computeCoinPickupValue(
+  hasScoreMultiplier: boolean,
+  isDoubledPair: boolean
+): number {
+  if (isDoubledPair) {
+    return GAME_TUNING.coins.baseValue;
+  }
+  return computeQuadPointValue(hasScoreMultiplier);
 }
 
 export interface SafeLandingZone {
@@ -865,8 +905,8 @@ export function checkObstacleCollision(
       ? PLAYER_PHYSICS.slidingHeight
       : PLAYER_PHYSICS.standingHeight);
 
-  const oHalfW = spec.width * 0.43;
-  const oHalfD = spec.length * 0.45;
+  const oHalfW = spec.width * 0.4;
+  const oHalfD = spec.length * 0.42;
 
   if (Math.abs(player.x - obstacle.x) > pHalfW + oHalfW) {
     return false;
@@ -906,12 +946,12 @@ export function checkObstacleCollision(
   }
 
   if (obstacle.kind === 'road_gap') {
-    return pBottom < 0.25;
+    return pBottom < 0.22;
   }
 
   const oBottom = spec.minY;
   const oTop = spec.height;
-  const margin = 0.08;
+  const margin = 0.14;
 
   if (pBottom >= oTop - margin) {
     return false; // Jumped cleanly over
@@ -938,16 +978,16 @@ export function classifyObstacleCollision(
   }
 
   const spec = OBSTACLE_SPECS[obstacle.kind];
-  const oHalfW = spec.width * 0.43;
-  const oHalfD = spec.length * 0.45;
+  const oHalfW = spec.width * 0.4;
+  const oHalfD = spec.length * 0.42;
   const dx = Math.abs(player.x - obstacle.x);
   const lateralSpeed = Math.abs(player.lateralVelocity ?? 0);
   const isChangingLanes =
-    lateralSpeed > 1.1 ||
-    (player.targetX !== undefined && Math.abs(player.x - player.targetX) > 0.14);
+    lateralSpeed > 0.9 ||
+    (player.targetX !== undefined && Math.abs(player.x - player.targetX) > 0.12);
 
-  const hittingOuterFlank = dx > oHalfW * 0.38;
-  const alreadyAlongside = obstacle.z > -(oHalfD * 0.72);
+  const hittingOuterFlank = dx > oHalfW * 0.3;
+  const alreadyAlongside = obstacle.z > -(oHalfD * 0.85);
 
   if (hittingOuterFlank && (isChangingLanes || alreadyAlongside)) {
     return 'side';
@@ -1202,9 +1242,9 @@ export function getStageForDistance(distanceMeters: number): StageDef {
 
 export function computeSpeedRatio(distanceMeters: number): number {
   const dist = Math.max(0, distanceMeters);
-  // Smooth gradual speed ramp from ~16 m/s to ~30 m/s over ~70s (~1580m)
+  // Continuous gradual speed ramp from 16 m/s up to 36 m/s across 3200 m
   const linearT = Math.min(1, dist / GAME_TUNING.speed.rampDistanceM);
-  const smoothRatio = 1 - Math.pow(1 - linearT, 1.25);
+  const smoothRatio = 1 - Math.pow(1 - linearT, 1.35);
   return Math.max(0, Math.min(1, smoothRatio));
 }
 
@@ -2437,8 +2477,8 @@ export function evaluateHoverboardStance(
     // Brief tactile nose dip on touchdown rebound
     boardOlliePitch = -landingDip * 0.32;
   } else {
-    // Subtle aerodynamic nose float when cruising
-    boardOlliePitch = isCrouchSlide ? -0.02 : 0.03 + Math.sin(elapsed * 3.2) * 0.014;
+    // Subtle aerodynamic nose float when cruising; low nose tuck when sliding/ducking on hoverboard
+    boardOlliePitch = isCrouchSlide ? -0.055 : 0.03 + Math.sin(elapsed * 3.2) * 0.014;
   }
 
   // Unified lane-switch carve roll & yaw on bodyPivot (board + rider carve together as ONE unit)
@@ -2454,6 +2494,8 @@ export function evaluateHoverboardStance(
   );
   const boardHoverBobY = isAirborne
     ? 0
+    : isCrouchSlide
+    ? 0.004 + Math.sin(elapsed * 8.4) * 0.006
     : 0.022 + Math.sin(elapsed * 8.4) * 0.016;
   const boardPivotX = surfSway * 0.52;
 
@@ -2463,17 +2505,17 @@ export function evaluateHoverboardStance(
     : 0;
   const landFlex = landingDip * 1.65;
 
-  const hipRotY = isCrouchSlide ? -1.18 : -1.26; // ~-72° regular stance (left foot forward, right foot rear)
+  const hipRotY = isCrouchSlide ? -1.16 : -1.26; // ~-72° regular stance (left foot forward, right foot rear)
   const hipRotX = 0;
   const hipRotZ = 0;
 
   // Compute exact symmetric athletic knee bend & sideways stance splay along board length
   const kneeBend = isCrouchSlide
-    ? -1.68
+    ? -2.02
     : -clamp(0.76 + Math.sin(elapsed * 4.6) * 0.055 + airTuck * 1.15 + landFlex, 0.68, 1.56);
-  const hipFlex = -kneeBend * 0.51;
+  const hipFlex = isCrouchSlide ? -kneeBend * 0.54 : -kneeBend * 0.51;
   const legSplay = isCrouchSlide
-    ? 0.52
+    ? 0.62
     : clamp(0.34 + airTuck * 0.1 + landingDip * 0.26, 0.3, 0.52);
 
   // Analytical ankle pitch & roll leveling so BOTH shoe outsoles sit flat on the grip deck
@@ -2513,31 +2555,32 @@ export function evaluateHoverboardStance(
   const chestRotY = totalCounterYaw * 0.36 - surfSway * 0.12;
   const headRotY = totalCounterYaw * 0.28 + carveNorm * 0.18;
 
+  // Deep aerodynamic hoverboard duck/crouch bend (~82° combined forward torso+chest fold)
   const torsoRotX = isCrouchSlide
-    ? -0.44
+    ? -0.74
     : -0.14 - landingDip * 0.52 - airTuck * 0.16;
   const chestRotX = isCrouchSlide
-    ? -0.46
+    ? -0.7
     : -0.13 - landingDip * 0.42 - airTuck * 0.12;
   const headRotX = isCrouchSlide
-    ? 0.56
+    ? 0.94
     : 0.22 + landingDip * 0.36 + airTuck * 0.12;
 
   const torsoRotZ = surfSway * 0.16 + carveNorm * 0.14;
   const chestRotZ = surfSway * 0.18 + carveNorm * 0.16;
 
   // Dynamic surfing / skateboarding counterbalance arms:
-  // Lead left arm slightly forward & relaxed; trailing right arm out & back for crisp athletic balance!
+  // Lead left arm tucked forward-low near nose during crouch; trailing right arm swept back aerodynamically!
   const airArmLift = isAirborne ? 0.36 : 0;
   const leftArm: SprintArmAngles = isCrouchSlide
     ? {
-        shPosY: 0.232,
-        shPosZ: -0.02,
-        shX: 0.38,
-        shY: -0.2,
-        shZ: -0.62,
-        elbX: 1.12,
-        elbZ: 0.18,
+        shPosY: 0.226,
+        shPosZ: -0.025,
+        shX: 0.64,
+        shY: -0.16,
+        shZ: -0.46,
+        elbX: 1.38,
+        elbZ: 0.2,
       }
     : {
         shPosY: 0.232,
@@ -2551,13 +2594,13 @@ export function evaluateHoverboardStance(
 
   const rightArm: SprintArmAngles = isCrouchSlide
     ? {
-        shPosY: 0.232,
-        shPosZ: 0.02,
-        shX: -0.46,
-        shY: 0.24,
-        shZ: 0.68,
-        elbX: 1.05,
-        elbZ: -0.18,
+        shPosY: 0.226,
+        shPosZ: 0.025,
+        shX: -0.72,
+        shY: 0.2,
+        shZ: 0.54,
+        elbX: 1.24,
+        elbZ: -0.2,
       }
     : {
         shPosY: 0.232,
@@ -2802,6 +2845,9 @@ export function selectRollVariant(params: {
   const cfg = MOTION_CONFIG.roll;
   const rand = params.rng ?? Math.random;
 
+  const isClassicStyle = (v: RollVariant | null): boolean => v === 'R4';
+  const lastWasClassic = isClassicStyle(params.lastVariant);
+
   let chosen: RollVariant;
   if (params.isAirborne || params.fromSupermanDive) {
     chosen = 'R3';
@@ -2812,12 +2858,26 @@ export function selectRollVariant(params: {
   } else if (params.bufferedAtLanding) {
     chosen = 'R5';
   } else {
-    chosen = rand() < cfg.r5DefaultChance ? 'R5' : 'R1';
+    // Balanced 50/50 random switching between classic low slide (R4) and current acrobatic roll (R1/R5)
+    let pickClassic = rand() < cfg.classicSlideChance;
     if (
-      params.lastVariant === chosen &&
-      params.consecutiveCount >= cfg.maxConsecutiveRepeats
+      params.lastVariant !== null &&
+      params.consecutiveCount >= cfg.maxConsecutiveRepeats &&
+      pickClassic === lastWasClassic
     ) {
-      chosen = chosen === 'R1' ? 'R5' : 'R1';
+      pickClassic = !lastWasClassic;
+    }
+
+    if (pickClassic) {
+      chosen = 'R4';
+    } else {
+      chosen = rand() < cfg.r5DefaultChance ? 'R5' : 'R1';
+      if (
+        params.lastVariant === chosen &&
+        params.consecutiveCount >= cfg.maxConsecutiveRepeats
+      ) {
+        chosen = chosen === 'R1' ? 'R5' : 'R1';
+      }
     }
   }
 
@@ -2830,11 +2890,18 @@ export function selectRollVariant(params: {
       ? cfg.r3ContinueRollS
       : cfg.totalDurationS;
 
+  const sameStyleAsLast =
+    params.lastVariant !== null &&
+    (chosen === params.lastVariant ||
+      (!isClassicStyle(chosen) &&
+        !isClassicStyle(params.lastVariant) &&
+        (chosen === 'R1' || chosen === 'R5') &&
+        (params.lastVariant === 'R1' || params.lastVariant === 'R5')));
+
   return {
     variant: chosen,
     durationS,
-    nextConsecutiveCount:
-      params.lastVariant === chosen ? params.consecutiveCount + 1 : 1,
+    nextConsecutiveCount: sameStyleAsLast ? params.consecutiveCount + 1 : 1,
   };
 }
 
@@ -2899,5 +2966,164 @@ export function computeRotationPivotLift(
   return combined * maxLiftM;
 }
 
+/**
+ * Computes full-body 3D customization camera framing so the entire character
+ * (from shoes at y=0 to head/cap at y~1.72) stands completely visible above
+ * the bottom customization sheet on both portrait mobile and desktop viewports.
+ */
+export function getCustomizeCameraFraming(isPortrait: boolean): {
+  posY: number;
+  posZ: number;
+  lookY: number;
+} {
+  return isPortrait
+    ? { posY: 1.06, posZ: 3.92, lookY: -0.18 }
+    : { posY: 1.04, posZ: 4.5, lookY: -0.16 };
+}
+
+/**
+ * Automatically selects rear vs front preview angle during customization:
+ * - Edits visible only from the rear (e.g., rear pack/hood-back) show the rear view.
+ * - Face accessories or switching character return cleanly to the front view.
+ * - Full-body color or standard outfit changes keep the user's current angle (or default front).
+ */
+export function resolveCustomizePreviewAngle(
+  patch: Partial<CharacterCustomization>,
+  currentAngle: CustomizePreviewAngle
+): CustomizePreviewAngle {
+  if (
+    (patch.backpack !== undefined && patch.backpack !== 'none') ||
+    patch.accessory === 'hood_up'
+  ) {
+    return 'rear';
+  }
+  if (patch.characterId !== undefined || patch.accessory !== undefined) {
+    return 'front';
+  }
+  if (patch.outfitStyle !== undefined) {
+    // Open-face hoodie, sport tee, jacket, and racing vest are all clearest from front first
+    return 'front';
+  }
+  return currentAngle;
+}
+
+/**
+ * Returns the Values Balance cost to upgrade a skill from `currentLevel` to `currentLevel + 1`,
+ * or `null` when the skill has reached the maximum level (Lv. 5).
+ */
+export function getSkillUpgradeCost(currentLevel: number): number | null {
+  const clamped = Math.max(0, Math.floor(currentLevel));
+  if (clamped >= SKILL_UPGRADE_MAX_LEVEL) return null;
+  return SKILL_UPGRADE_COSTS[clamped] ?? null;
+}
+
+/**
+ * Computes the effective gameplay duration (seconds) of any power-up,
+ * adding +1.5s per upgrade level (up to +7.5s at Lv. 5) for upgradeable skills.
+ */
+export function getUpgradedPowerUpDuration(
+  type: PowerUpType,
+  skillUpgrades?: Partial<SkillUpgradeLevels>
+): number {
+  const base = POWERUP_DEFS[type]?.duration ?? 7.5;
+  if (!skillUpgrades) return base;
+  const rawLevel = (skillUpgrades as Partial<Record<PowerUpType, number>>)[type] ?? 0;
+  const level = Math.max(0, Math.min(SKILL_UPGRADE_MAX_LEVEL, Math.floor(rawLevel)));
+  return Math.round((base + level * SKILL_UPGRADE_BONUS_PER_LEVEL_S) * 10) / 10;
+}
+
+/**
+ * Returns true if the player has enough Values Balance to purchase at least one
+ * skill upgrade or consumable in the Store (used for subtle menu affordance).
+ */
+export function canAffordAnyStorePurchase(save: SaveData): boolean {
+  const balance = save.valuesBalance;
+  for (const skill of UPGRADEABLE_SKILLS as readonly UpgradeableSkillId[]) {
+    const cost = getSkillUpgradeCost(save.skillUpgrades?.[skill] ?? 0);
+    if (cost !== null && balance >= cost) return true;
+  }
+  return STORE_CONSUMABLES.some((c) => balance >= c.priceValues);
+}
+
+/**
+ * Continuous smoothstep blend factor (0..1) for flight camera framing based on
+ * actual runner altitude rather than a hard boolean toggle, preventing 1-frame
+ * takeoff and touchdown camera snaps.
+ */
+export function computeFlightCameraBlend(
+  isFlyingOrDescending: boolean,
+  playerY: number,
+  flightAltitude: number
+): number {
+  if (!isFlyingOrDescending) return 0;
+  const alt = Math.max(0.5, flightAltitude);
+  const raw = Math.max(0, Math.min(1, playerY / alt));
+  return raw * raw * (3 - 2 * raw);
+}
+
+/**
+ * Prevents the chase camera from clipping inside overhead_barrier or low_tunnel
+ * beams WITHOUT ever plunging an elevated camera (normal chase 4.55m or flight 9.6m)
+ * down into the road or solid crossbar.
+ */
+export function resolveOverheadCameraClearance(params: {
+  targetY: number;
+  targetX: number;
+  camZ: number;
+  flightBlend: number;
+  margin: number;
+  obstacles: readonly { kind: ObstacleKind; x: number; z: number }[];
+}): number {
+  const { targetX, camZ, flightBlend, margin, obstacles } = params;
+  let adjustedY = params.targetY;
+  // Flying or descending high above ground obstacles must never be clamped by road barriers
+  if (flightBlend > 0.05) return adjustedY;
+
+  for (let i = 0; i < obstacles.length; i++) {
+    const obs = obstacles[i];
+    if (obs.kind !== 'overhead_barrier' && obs.kind !== 'low_tunnel') continue;
+    const spec = OBSTACLE_SPECS[obs.kind];
+    const halfLen = spec.length * 0.5 + 1.2;
+    const halfWidth = spec.width * 0.55;
+    if (
+      Math.abs(obs.z - camZ) <= halfLen &&
+      Math.abs(obs.x - targetX) <= halfWidth
+    ) {
+      const beamBottomY = spec.minY ?? 1.08;
+      const beamTopY = spec.height;
+      // Only intervene if the camera is actually inside the solid beam band;
+      // if already cleanly above the roof (e.g. normal 4.55m chase cam > 3.25m), leave untouched!
+      if (adjustedY >= beamBottomY - 0.1 && adjustedY < beamTopY + margin) {
+        adjustedY = beamTopY + margin;
+      }
+    }
+  }
+  return adjustedY;
+}
+
+/**
+ * Computes a clean, strictly non-negative FOV surge pulse for power-up activation,
+ * clamping normalized progress to [0, 1] so timers > 0.65s never produce negative sine dips.
+ */
+export function computePowerSurgeFov(
+  powerSurgeTimer: number,
+  maxKickDeg: number,
+  durationS = 0.65
+): number {
+  if (powerSurgeTimer <= 0 || durationS <= 0) return 0;
+  const t = Math.max(0, Math.min(1, powerSurgeTimer / durationS));
+  return Math.sin(t * Math.PI) * maxKickDeg;
+}
+
+/**
+ * Determines whether a validated ground track row spawns a «رصيد القيم» coin stream
+ * using the configured sparse spawn rate (10%).
+ */
+export function shouldSpawnRowCoins(
+  rngValue: number,
+  spawnRate: number = GAME_TUNING.coins.groundRowSpawnRate
+): boolean {
+  return rngValue >= 0 && rngValue < spawnRate;
+}
 
 

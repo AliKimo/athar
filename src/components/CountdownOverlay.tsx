@@ -1,8 +1,10 @@
+import { memo } from 'react';
+
 interface CountdownOverlayProps {
   value: number;
 }
 
-export function CountdownOverlay({ value }: CountdownOverlayProps) {
+export const CountdownOverlay = memo(function CountdownOverlay({ value }: CountdownOverlayProps) {
   return (
     <div
       className="fixed inset-0 z-30 pointer-events-none flex items-center justify-center"
@@ -18,4 +20,4 @@ export function CountdownOverlay({ value }: CountdownOverlayProps) {
       </div>
     </div>
   );
-}
+});

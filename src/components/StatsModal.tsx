@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { X } from 'lucide-react';
 import { ACHIEVEMENTS } from '../game/config';
 import type { Language, SaveData } from '../game/types';
@@ -10,7 +11,7 @@ interface StatsModalProps {
   onClose: () => void;
 }
 
-export function StatsModal({ t, lang, save, onClose }: StatsModalProps) {
+export const StatsModal = memo(function StatsModal({ t, lang, save, onClose }: StatsModalProps) {
   const { stats } = save;
   const totalChoices = stats.totalPositiveChoices + stats.totalNegativeChoices;
   const positivePct =
@@ -129,4 +130,4 @@ export function StatsModal({ t, lang, save, onClose }: StatsModalProps) {
       </div>
     </div>
   );
-}
+});

@@ -15,7 +15,6 @@ export type GameState =
 
 export type MenuModal =
   | 'none'
-  | 'challenges' // Unified Hub: Daily Challenges, Missions, Achievements, Stats
   | 'appearance' // Unified Hub: Appearance, Cosmetics Unlock (Values Balance), Worlds, Settings
   | 'missions'
   | 'achievements'
@@ -257,10 +256,13 @@ export type OutfitStyle =
 export type BackpackStyle = 'none' | 'slim_pack' | 'sport_bag';
 export type AccessoryStyle =
   | 'none'
+  | 'imma'
+  | 'tagia'
   | 'sunglasses'
   | 'headband'
   | 'medical_glasses'
   | 'low_cap'
+  | 'round_shades'
   | 'sport_cap'
   | 'hood_up';
 export type CustomizePreviewAngle = 'front' | 'side' | 'rear';
@@ -268,7 +270,51 @@ export type HoverboardStyle =
   | 'emerald_glide'
   | 'golden_sand'
   | 'sapphire_aero'
-  | 'crimson_spark';
+  | 'crimson_spark'
+  | 'pearl_dawn'
+  | 'midnight_teal';
+
+export type UpgradeableSkillId =
+  | 'magnet'
+  | 'shield'
+  | 'flight'
+  | 'high_jump'
+  | 'score_multiplier'
+  | 'hoverboard';
+
+export type SkillUpgradeLevels = Record<UpgradeableSkillId, number>;
+
+export type StoreConsumableId =
+  | 'hoverboard_1'
+  | 'headstart_1'
+  | 'revive_ticket_1';
+
+export interface StoreConsumableDef {
+  id: StoreConsumableId;
+  kind: 'hoverboard' | 'headstart' | 'revive_ticket';
+  quantity: number;
+  priceValues: number;
+  ar: string;
+  en: string;
+  descAr: string;
+  descEn: string;
+  accentHex: string;
+  badgeAr?: string;
+  badgeEn?: string;
+}
+
+export interface HoverboardSkinDef {
+  id: string;
+  style: HoverboardStyle;
+  ar: string;
+  en: string;
+  descAr: string;
+  descEn: string;
+  priceValues: number;
+  deckHex: string;
+  trimHex: string;
+  glowHex: string;
+}
 
 export interface CharacterCustomization {
   characterId: CharacterId;
@@ -284,15 +330,26 @@ export interface CharacterCustomization {
   shoeColor: string;
   backpack: BackpackStyle;
   accessory: AccessoryStyle;
+  accessoryColor: string;
   hoverboardStyle: HoverboardStyle;
+}
+
+export interface CharacterSuggestedValue {
+  titleAr: string;
+  titleEn: string;
+  descAr: string;
+  descEn: string;
 }
 
 export interface CharacterPresetDef {
   id: CharacterId;
   ar: string;
   en: string;
+  valueAr: string;
+  valueEn: string;
   descAr: string;
   descEn: string;
+  suggestedValues: CharacterSuggestedValue[];
   portraitPosition: string;
   badgeHex: string;
   customization: CharacterCustomization;
@@ -419,6 +476,9 @@ export interface SaveData {
   version: number;
   valuesBalance: number; // Unified single currency & score bank: «رصيد القيم»
   hoverboardCharges: number;
+  headstartCharges: number;
+  reviveTickets: number;
+  skillUpgrades: SkillUpgradeLevels;
   permanentMultiplier: number;
   ownedShopItems: string[];
   lastDailyClaimDate: string | null; // YYYY-MM-DD
@@ -433,6 +493,7 @@ export interface SaveData {
   missionProgress: Record<string, number>;
   customization: CharacterCustomization;
   characterAccessories?: Partial<Record<CharacterId, AccessoryStyle>>;
+  characterAccessoryColors?: Partial<Record<CharacterId, string>>;
   settings: GameSettings;
   selectedTitleId: string | null;
 }
@@ -528,7 +589,11 @@ export interface HUDState {
   hoverboardReady: boolean;
   hoverboardActive: boolean;
   hoverboardCharges: number;
-  // Two-stage Revive system (1st = Values Quiz, 2nd = 25 Values Balance, 3rd = end run)
+  headstartReady: boolean;
+  headstartCharges: number;
+  headstartTimeLeft: number;
+  reviveTickets: number;
+  // Revive system (1st = Values Quiz, 2nd = 25 Values Balance, plus Store Revive Tickets)
   revivesUsed: number;
   secondChanceTimeLeft: number;
   crashCause: CrashCauseKey | null;

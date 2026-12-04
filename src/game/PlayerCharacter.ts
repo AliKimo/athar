@@ -240,12 +240,21 @@ export class PlayerCharacter {
   private readonly lowCapGroup = new THREE.Group();
   private readonly lowCapMat: THREE.MeshStandardMaterial;
   private readonly lowCapClaspMat: THREE.MeshStandardMaterial;
+  private readonly glassesFrameMat: THREE.MeshStandardMaterial;
+  private readonly medFrameMat: THREE.MeshStandardMaterial;
+  private readonly roundRimMat: THREE.MeshStandardMaterial;
+  private readonly headbandMat: THREE.MeshStandardMaterial;
   private readonly sunglassesGroup = new THREE.Group();
   private readonly medicalGlassesGroup = new THREE.Group();
   private readonly headbandGroup = new THREE.Group();
   private readonly headbandTailL = new THREE.Group();
   private readonly headbandTailR = new THREE.Group();
+  private readonly sportVisorGroup = new THREE.Group();
+  private readonly skiGogglesGroup = new THREE.Group();
+  private readonly roundShadesGroup = new THREE.Group();
   private readonly hoodGroup = new THREE.Group();
+  private readonly hoodClothMat: THREE.MeshStandardMaterial;
+  private readonly hoodInnerMat: THREE.MeshStandardMaterial;
   private readonly shortCombedHairGroup = new THREE.Group();
   private readonly shortHairCrownMeshes: THREE.Object3D[] = [];
   private readonly shortCrownDomeMesh: THREE.Mesh;
@@ -254,12 +263,58 @@ export class PlayerCharacter {
   private readonly shirtStripeGroup = new THREE.Group();
   private readonly poloCollarGroup = new THREE.Group();
   private readonly jacketDetailsGroup = new THREE.Group();
+  private readonly jacketLowerGroup = new THREE.Group();
   private readonly vestOverlay = new THREE.Group();
+  private readonly vestLowerGroup = new THREE.Group();
+  private readonly hoodieBodyGroup = new THREE.Group();
+  private readonly hoodieLowerGroup = new THREE.Group();
   private readonly collarRing = new THREE.Group();
   private readonly cargoPocketMeshes: THREE.Object3D[] = [];
+  private readonly torsoBaseMeshes: THREE.Mesh[] = [];
+  private readonly upperArmSleeveMeshes: THREE.Mesh[] = [];
   private readonly bareArmMeshes: THREE.Mesh[] = [];
   private readonly shortSleeveCuffMeshes: THREE.Mesh[] = [];
   private readonly longSleeveCuffMeshes: THREE.Mesh[] = [];
+  private readonly jacketSleeveStripeMeshes: THREE.Mesh[] = [];
+  private readonly vestUnderTeeMat: THREE.MeshStandardMaterial;
+  private readonly vestShellMat: THREE.MeshStandardMaterial;
+  private readonly vestTrimMat: THREE.MeshStandardMaterial;
+  private readonly vestHardwareMat: THREE.MeshStandardMaterial;
+  private readonly jacketZipperMat: THREE.MeshStandardMaterial;
+  private readonly jacketCollarLiningMat: THREE.MeshStandardMaterial;
+  // Authentic Male Sudanese Garments & Headwear (Jalabiya, Embroidered Heritage Shirt, Sadiriya, Sculpted Imma)
+  private readonly jalabiyaMat: THREE.MeshStandardMaterial;
+  private readonly jalabiyaTrimMat: THREE.MeshStandardMaterial;
+  private readonly sudaneseShirtMat: THREE.MeshStandardMaterial;
+  private readonly sudaneseTextileMat: THREE.MeshStandardMaterial;
+  private readonly immaWhiteMat: THREE.MeshStandardMaterial;
+  private readonly immaStripedMat: THREE.MeshStandardMaterial;
+  private readonly sudaneseShalMat: THREE.MeshStandardMaterial;
+  private readonly sudaneseTagiaMat: THREE.MeshStandardMaterial;
+  private readonly tagiaCrownMat: THREE.MeshStandardMaterial;
+  private readonly sudaneseModernStripeMat: THREE.MeshStandardMaterial;
+  private readonly sudaneseGoldMat: THREE.MeshStandardMaterial;
+  private readonly immaGroup = new THREE.Group();
+  private readonly immaMeshes: THREE.Mesh[] = [];
+  private readonly tagiaGroup = new THREE.Group();
+  private readonly jalabiyaUpperGroup = new THREE.Group();
+  private readonly jalabiyaLowerGroup = new THREE.Group();
+  private readonly jalabiyaSkirtGroup = new THREE.Group();
+  private readonly jalabiyaBackFlap = new THREE.Group();
+  private readonly jalabiyaFrontFlap = new THREE.Group();
+  private readonly jalabiyaLeftFlap = new THREE.Group();
+  private readonly jalabiyaRightFlap = new THREE.Group();
+  private readonly alallahUpperGroup = new THREE.Group();
+  private readonly alallahLowerGroup = new THREE.Group();
+  private readonly alallahSkirtGroup = new THREE.Group();
+  private readonly alallahBackFlap = new THREE.Group();
+  private readonly alallahFrontFlap = new THREE.Group();
+  private readonly wideSirwalMeshes: THREE.Mesh[] = [];
+  private readonly sudaneseShalGroup = new THREE.Group();
+  private readonly sudaneseShalBackTail = new THREE.Group();
+  private readonly jalabiyaSleeveMeshes: THREE.Mesh[] = [];
+  private readonly sadiriyaUpperGroup = new THREE.Group();
+  private readonly sadiriyaLowerGroup = new THREE.Group();
   private readonly hoverboardGroup = new THREE.Group();
   private readonly hoverWheels: THREE.Mesh[] = [];
   private readonly hoverboardDeckMat: THREE.MeshStandardMaterial;
@@ -457,23 +512,126 @@ export class PlayerCharacter {
     const fabricBump = textures.getFabricBumpTexture();
     const denimBump = textures.getDenimBumpTexture();
     const hairBump = textures.getHairStrandBumpTexture();
+    const jalabiyaBump = textures.getJalabiyaLinenBumpTexture();
+    const sudaneseShirtTex = textures.getSudaneseEmbroideredShirtTexture();
+    const sudaneseTextileTex = textures.getSudaneseTextileTexture();
+    const stripedImmaTex = textures.getStripedImmaTexture();
     // Sleek, slightly shorter silhouette (~11% shorter than 1.15) for crisp proportions & clear forward road view
     this.root.scale.setScalar(1.02);
 
+    // Authentic Sudanese Stylized 3D PBR Garment Materials
+    this.jalabiyaMat = new THREE.MeshStandardMaterial({
+      color: 0xfafbfd,
+      roughness: 0.78,
+      metalness: 0.0,
+      envMapIntensity: 0.34,
+      bumpMap: jalabiyaBump,
+      bumpScale: 0.022,
+      side: THREE.DoubleSide,
+    });
+    this.jalabiyaTrimMat = new THREE.MeshStandardMaterial({
+      color: 0xe9eef4,
+      roughness: 0.68,
+      metalness: 0.04,
+      envMapIntensity: 0.32,
+      bumpMap: fabricBump,
+      bumpScale: 0.01,
+    });
+    this.sudaneseShirtMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: sudaneseShirtTex,
+      roughness: 0.78,
+      metalness: 0.0,
+      envMapIntensity: 0.28,
+      bumpMap: jalabiyaBump,
+      bumpScale: 0.016,
+      side: THREE.DoubleSide,
+    });
+    this.sudaneseTextileMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: sudaneseTextileTex,
+      roughness: 0.76,
+      metalness: 0.02,
+      envMapIntensity: 0.28,
+      bumpMap: fabricBump,
+      bumpScale: 0.014,
+      side: THREE.DoubleSide,
+    });
+    this.immaWhiteMat = new THREE.MeshStandardMaterial({
+      color: 0xfbfcfe,
+      roughness: 0.74,
+      metalness: 0.0,
+      envMapIntensity: 0.36,
+      bumpMap: jalabiyaBump,
+      bumpScale: 0.02,
+    });
+    this.immaStripedMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: stripedImmaTex,
+      roughness: 0.72,
+      metalness: 0.02,
+      envMapIntensity: 0.3,
+      bumpMap: jalabiyaBump,
+      bumpScale: 0.018,
+    });
+    this.sudaneseShalMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.getSudaneseShalTexture(),
+      roughness: 0.74,
+      metalness: 0.02,
+      envMapIntensity: 0.32,
+      bumpMap: jalabiyaBump,
+      bumpScale: 0.016,
+      side: THREE.DoubleSide,
+    });
+    this.sudaneseTagiaMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.getSudaneseTagiaTexture(),
+      roughness: 0.76,
+      metalness: 0.02,
+      envMapIntensity: 0.3,
+      bumpMap: fabricBump,
+      bumpScale: 0.018,
+    });
+    this.tagiaCrownMat = new THREE.MeshStandardMaterial({
+      color: 0xfbfcfe,
+      roughness: 0.74,
+      metalness: 0.0,
+      envMapIntensity: 0.34,
+      bumpMap: jalabiyaBump,
+      bumpScale: 0.018,
+    });
+    this.sudaneseModernStripeMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.getSudaneseModernStripeTexture(),
+      roughness: 0.56,
+      metalness: 0.08,
+      envMapIntensity: 0.36,
+      bumpMap: fabricBump,
+      bumpScale: 0.012,
+    });
+    this.sudaneseGoldMat = new THREE.MeshStandardMaterial({
+      color: 0xe6b835,
+      emissive: 0x6b4c08,
+      emissiveIntensity: 0.2,
+      roughness: 0.28,
+      metalness: 0.82,
+    });
+
     this.hoverboardDeckMat = new THREE.MeshStandardMaterial({
-      color: 0x0f766e,
+      color: 0x1e3a5f,
       roughness: 0.28,
       metalness: 0.52,
     });
     this.hoverboardTrimMat = new THREE.MeshStandardMaterial({
-      color: 0x34d399,
-      emissive: 0x059669,
+      color: 0x38bdf8,
+      emissive: 0x0284c7,
       emissiveIntensity: 0.85,
       roughness: 0.22,
       metalness: 0.65,
     });
     this.hoverboardGlowMat = new THREE.MeshBasicMaterial({
-      color: 0x2dd4bf,
+      color: 0x7dd3fc,
       transparent: true,
       opacity: 0.42,
       side: THREE.DoubleSide,
@@ -516,6 +674,63 @@ export class PlayerCharacter {
       color: initial.accentColor,
       roughness: 0.36,
       metalness: 0.22,
+    });
+    // Dedicated technical garment materials for unmistakable outfit silhouettes
+    this.vestUnderTeeMat = new THREE.MeshStandardMaterial({
+      color: 0x1c232d,
+      roughness: 0.88,
+      metalness: 0.02,
+      envMapIntensity: 0.2,
+      bumpMap: fabricBump,
+      bumpScale: 0.012,
+    });
+    this.vestShellMat = new THREE.MeshStandardMaterial({
+      color: initial.primaryColor,
+      roughness: 0.46,
+      metalness: 0.1,
+      envMapIntensity: 0.44,
+      bumpMap: fabricBump,
+      bumpScale: 0.008,
+      side: THREE.DoubleSide,
+    });
+    this.vestTrimMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.32,
+      metalness: 0.28,
+      envMapIntensity: 0.55,
+    });
+    this.vestHardwareMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.38,
+      metalness: 0.42,
+    });
+    this.jacketZipperMat = new THREE.MeshStandardMaterial({
+      color: 0xdbe4ee,
+      roughness: 0.2,
+      metalness: 0.86,
+      envMapIntensity: 0.95,
+    });
+    this.jacketCollarLiningMat = new THREE.MeshStandardMaterial({
+      color: 0x111827,
+      roughness: 0.82,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
+    });
+    this.hoodClothMat = new THREE.MeshStandardMaterial({
+      color: initial.primaryColor,
+      roughness: 0.84,
+      metalness: 0.0,
+      envMapIntensity: 0.22,
+      bumpMap: fabricBump,
+      bumpScale: 0.015,
+      side: THREE.DoubleSide,
+    });
+    this.hoodInnerMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(initial.primaryColor).multiplyScalar(0.45),
+      roughness: 0.94,
+      metalness: 0.0,
+      envMapIntensity: 0.1,
+      side: THREE.BackSide,
     });
     this.pantsMat = new THREE.MeshStandardMaterial({
       color: initial.pantsColor,
@@ -822,9 +1037,226 @@ export class PlayerCharacter {
       this.hips.add(frontPocketArc);
     });
 
+    // -------------------------------------------------------------------------
+    // DYNAMIC ARTICULATED FLOWING SUDANESE JALABIYA SKIRT (الجلابية السودانية)
+    // Mounted on hips with sculpted flare & 4 hinged hem panels so Sirwal legs
+    // stride, jump, flip, slide & ride hoverboard cleanly with ZERO clipping!
+    // -------------------------------------------------------------------------
+    const skirtHipFlare = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.178, 0.228, 0.22, 24, 1, true),
+      this.jalabiyaMat
+    );
+    skirtHipFlare.position.set(0, -0.018, 0.004);
+    skirtHipFlare.scale.set(1.08, 1.0, 0.84);
+    skirtHipFlare.castShadow = true;
+    this.jalabiyaSkirtGroup.add(skirtHipFlare);
+
+    // Sculpted back billowing robe panel (+Z rear — hero silhouette matching reference images!)
+    this.jalabiyaBackFlap.position.set(0, -0.075, 0.018);
+    const backFlapGeo = new THREE.CylinderGeometry(
+      0.218,
+      0.345,
+      0.68,
+      20,
+      4,
+      true,
+      -Math.PI * 0.38,
+      Math.PI * 0.76
+    );
+    // Soft sculpted billowing hem wave along bottom edge (authentic full-length Sudanese Jalabiya!)
+    const bPos = backFlapGeo.attributes.position;
+    for (let i = 0; i < bPos.count; i++) {
+      const x = bPos.getX(i);
+      const y = bPos.getY(i);
+      const z = bPos.getZ(i);
+      const t = Math.max(0, (0.34 - y) / 0.68);
+      const ripple = Math.sin(x * 16) * 0.019 * t * t;
+      bPos.setXYZ(i, x * (1 + t * 0.16), y, z + t * t * 0.082 + ripple);
+    }
+    backFlapGeo.computeVertexNormals();
+    const backFlapMesh = new THREE.Mesh(backFlapGeo, this.jalabiyaMat);
+    backFlapMesh.position.set(0, -0.325, 0);
+    backFlapMesh.scale.set(1.08, 1.0, 0.88);
+    backFlapMesh.castShadow = true;
+    this.jalabiyaBackFlap.add(backFlapMesh);
+    this.jalabiyaSkirtGroup.add(this.jalabiyaBackFlap);
+
+    // Sculpted front flowing robe panel (-Z front)
+    this.jalabiyaFrontFlap.position.set(0, -0.072, -0.012);
+    const frontFlapGeo = new THREE.CylinderGeometry(
+      0.212,
+      0.305,
+      0.62,
+      18,
+      3,
+      true,
+      Math.PI * 0.65,
+      Math.PI * 0.7
+    );
+    const fPos = frontFlapGeo.attributes.position;
+    for (let i = 0; i < fPos.count; i++) {
+      const x = fPos.getX(i);
+      const y = fPos.getY(i);
+      const z = fPos.getZ(i);
+      const t = Math.max(0, (0.31 - y) / 0.62);
+      const ripple = Math.cos(x * 14) * 0.014 * t * t;
+      fPos.setXYZ(i, x * (1 + t * 0.12), y, z - t * t * 0.036 + ripple);
+    }
+    frontFlapGeo.computeVertexNormals();
+    const frontFlapMesh = new THREE.Mesh(frontFlapGeo, this.jalabiyaMat);
+    frontFlapMesh.position.set(0, -0.295, 0);
+    frontFlapMesh.scale.set(1.06, 1.0, 0.86);
+    frontFlapMesh.castShadow = true;
+    this.jalabiyaFrontFlap.add(frontFlapMesh);
+    this.jalabiyaSkirtGroup.add(this.jalabiyaFrontFlap);
+
+    // Sculpted left & right side skirt flares framing authentic Sudanese Jalabiya side slits
+    const buildSideFlap = (
+      flapGroup: THREE.Group,
+      phiStart: number,
+      xSign: -1 | 1
+    ) => {
+      flapGroup.position.set(xSign * 0.012, -0.072, 0);
+      const sideGeo = new THREE.CylinderGeometry(
+        0.214,
+        0.312,
+        0.6,
+        12,
+        2,
+        true,
+        phiStart,
+        Math.PI * 0.38
+      );
+      const sideMesh = new THREE.Mesh(sideGeo, this.jalabiyaMat);
+      sideMesh.position.set(0, -0.285, 0);
+      sideMesh.scale.set(1.08, 1.0, 0.88);
+      sideMesh.castShadow = true;
+      flapGroup.add(sideMesh);
+      this.jalabiyaSkirtGroup.add(flapGroup);
+    };
+    buildSideFlap(this.jalabiyaRightFlap, Math.PI * 0.31, 1);
+    buildSideFlap(this.jalabiyaLeftFlap, -Math.PI * 0.69, -1);
+
+    this.jalabiyaSkirtGroup.visible = false;
+    this.hips.add(this.jalabiyaSkirtGroup);
+
+    // -------------------------------------------------------------------------
+    // AUTHENTIC SUDANESE «عالله» MID-THIGH LOOSE TUNIC HEM (الزي السوداني «عالله»)
+    // Shorter airy tunic tail (~mid-thigh) with clean side slits so wide Sirwal shows clearly!
+    // -------------------------------------------------------------------------
+    const alallahHipFlare = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.188, 0.222, 0.15, 22, 1, true),
+      this.jalabiyaMat
+    );
+    alallahHipFlare.position.set(0, -0.012, 0.004);
+    alallahHipFlare.scale.set(1.12, 1.0, 0.87);
+    alallahHipFlare.castShadow = true;
+    this.alallahSkirtGroup.add(alallahHipFlare);
+
+    this.alallahBackFlap.position.set(0, -0.06, 0.014);
+    const alallahBackGeo = new THREE.CylinderGeometry(
+      0.218,
+      0.276,
+      0.34,
+      18,
+      3,
+      true,
+      -Math.PI * 0.42,
+      Math.PI * 0.84
+    );
+    const abPos = alallahBackGeo.attributes.position;
+    for (let i = 0; i < abPos.count; i++) {
+      const x = abPos.getX(i);
+      const y = abPos.getY(i);
+      const z = abPos.getZ(i);
+      const t = Math.max(0, (0.17 - y) / 0.34);
+      const wave = Math.sin(x * 18) * 0.012 * t * t;
+      abPos.setXYZ(i, x * (1 + t * 0.1), y, z + t * t * 0.044 + wave);
+    }
+    alallahBackGeo.computeVertexNormals();
+    const alallahBackMesh = new THREE.Mesh(alallahBackGeo, this.jalabiyaMat);
+    alallahBackMesh.position.set(0, -0.165, 0);
+    alallahBackMesh.scale.set(1.11, 1.0, 0.88);
+    alallahBackMesh.castShadow = true;
+    this.alallahBackFlap.add(alallahBackMesh);
+    this.alallahSkirtGroup.add(this.alallahBackFlap);
+
+    this.alallahFrontFlap.position.set(0, -0.06, -0.012);
+    const alallahFrontGeo = new THREE.CylinderGeometry(
+      0.214,
+      0.262,
+      0.32,
+      16,
+      2,
+      true,
+      Math.PI * 0.6,
+      Math.PI * 0.8
+    );
+    const afPos = alallahFrontGeo.attributes.position;
+    for (let i = 0; i < afPos.count; i++) {
+      const x = afPos.getX(i);
+      const y = afPos.getY(i);
+      const z = afPos.getZ(i);
+      const t = Math.max(0, (0.16 - y) / 0.32);
+      afPos.setXYZ(i, x * (1 + t * 0.09), y, z - t * t * 0.024);
+    }
+    alallahFrontGeo.computeVertexNormals();
+    const alallahFrontMesh = new THREE.Mesh(alallahFrontGeo, this.jalabiyaMat);
+    alallahFrontMesh.position.set(0, -0.155, 0);
+    alallahFrontMesh.scale.set(1.1, 1.0, 0.88);
+    alallahFrontMesh.castShadow = true;
+    this.alallahFrontFlap.add(alallahFrontMesh);
+    this.alallahSkirtGroup.add(this.alallahFrontFlap);
+
+    this.alallahSkirtGroup.visible = false;
+    this.hips.add(this.alallahSkirtGroup);
+
     // 2-Segment Spine: Lower Lumbar (torso) -> Upper Thoracic Chest (upperChest)
     this.torso.position.set(0, 0.08, 0);
     this.hips.add(this.torso);
+
+    // Relaxed Sudanese Jalabiya Lower Waist Drape (merges seamlessly into skirt!)
+    const jalabiyaLowerDrape = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.184, 0.194, 0.275, 22),
+      this.jalabiyaMat
+    );
+    jalabiyaLowerDrape.position.y = 0.122;
+    jalabiyaLowerDrape.scale.set(1.09, 1, 0.82);
+    jalabiyaLowerDrape.castShadow = true;
+    this.jalabiyaLowerGroup.add(jalabiyaLowerDrape);
+    this.jalabiyaLowerGroup.visible = false;
+    this.torso.add(this.jalabiyaLowerGroup);
+
+    // Relaxed Loose Sudanese «عالله» Lower Waist Drape (wider airy boxy cotton silhouette!)
+    const alallahLowerDrape = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.196, 0.208, 0.275, 22),
+      this.jalabiyaMat
+    );
+    alallahLowerDrape.position.y = 0.125;
+    alallahLowerDrape.scale.set(1.13, 1, 0.86);
+    alallahLowerDrape.castShadow = true;
+    this.alallahLowerGroup.add(alallahLowerDrape);
+    this.alallahLowerGroup.visible = false;
+    this.torso.add(this.alallahLowerGroup);
+
+    // Embroidered Sudanese Sadiriya Vest Lower Skirt Band (on torso, layered over Jalabiya!)
+    const sadiriyaLowerBody = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.191, 0.184, 0.195, 22, 1, true, -Math.PI * 0.9, Math.PI * 1.8),
+      this.vestShellMat
+    );
+    sadiriyaLowerBody.position.y = 0.145;
+    sadiriyaLowerBody.scale.set(1.11, 1, 0.84);
+    this.sadiriyaLowerGroup.add(sadiriyaLowerBody);
+
+    const sadiriyaLowerBorder = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.188, 0.187, 0.044, 22, 1, true, -Math.PI * 0.9, Math.PI * 1.8),
+      this.sudaneseTextileMat
+    );
+    sadiriyaLowerBorder.position.y = 0.068;
+    sadiriyaLowerBorder.scale.set(1.125, 1, 0.855);
+    this.sadiriyaLowerGroup.add(sadiriyaLowerBorder);
+    this.sadiriyaLowerGroup.visible = false;
+    this.torso.add(this.sadiriyaLowerGroup);
 
     // Smooth athletic teen T-shirt lower body
     const lowerTorso = new THREE.Mesh(
@@ -835,6 +1267,7 @@ export class PlayerCharacter {
     lowerTorso.scale.set(1.05, 1, 0.73);
     lowerTorso.castShadow = true;
     this.torso.add(lowerTorso);
+    this.torsoBaseMeshes.push(lowerTorso);
 
     // Crisp white (or trim-colored) bottom hem band right above the denim waistband
     const hemTrim = new THREE.Mesh(
@@ -844,6 +1277,179 @@ export class PlayerCharacter {
     hemTrim.position.y = 0.014;
     hemTrim.scale.set(1.07, 1, 0.75);
     this.torso.add(hemTrim);
+
+    // --- Athletic Jacket Lower Torso Details (Front Zipper Continuation + Angled Zip Hand Pockets + Ribbed Waistband) ---
+    const jacketLowerZipTape = new THREE.Mesh(
+      new THREE.BoxGeometry(0.024, 0.238, 0.012),
+      this.jacketCollarLiningMat
+    );
+    jacketLowerZipTape.position.set(0, 0.132, -0.123);
+    this.jacketLowerGroup.add(jacketLowerZipTape);
+
+    const jacketLowerZipTrack = new THREE.Mesh(
+      new THREE.BoxGeometry(0.008, 0.236, 0.014),
+      this.jacketZipperMat
+    );
+    jacketLowerZipTrack.position.set(0, 0.132, -0.126);
+    this.jacketLowerGroup.add(jacketLowerZipTrack);
+
+    [-1, 1].forEach((side) => {
+      const pocketWelt = new THREE.Mesh(
+        new THREE.BoxGeometry(0.014, 0.105, 0.014),
+        this.jacketCollarLiningMat
+      );
+      pocketWelt.position.set(side * 0.108, 0.102, -0.106);
+      pocketWelt.rotation.y = side * -0.46;
+      pocketWelt.rotation.z = side * -0.22;
+      this.jacketLowerGroup.add(pocketWelt);
+
+      const pocketZipLine = new THREE.Mesh(
+        new THREE.BoxGeometry(0.005, 0.095, 0.015),
+        this.jacketZipperMat
+      );
+      pocketZipLine.position.set(side * 0.11, 0.102, -0.109);
+      pocketZipLine.rotation.y = side * -0.46;
+      pocketZipLine.rotation.z = side * -0.22;
+      this.jacketLowerGroup.add(pocketZipLine);
+    });
+
+    const jacketHemBand = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.166, 0.164, 0.044, 20),
+      this.secondaryClothMat
+    );
+    jacketHemBand.position.y = 0.022;
+    jacketHemBand.scale.set(1.09, 1, 0.78);
+    this.jacketLowerGroup.add(jacketHemBand);
+    this.jacketLowerGroup.visible = false;
+    this.torso.add(this.jacketLowerGroup);
+
+    // --- Modest Hoodie Lower Torso Details (Beveled Kangaroo Pocket + Heavyweight Ribbed Knit Waist Hem) ---
+    const hoodieRibHem = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.168, 0.162, 0.056, 22),
+      this.secondaryClothMat
+    );
+    hoodieRibHem.position.y = 0.026;
+    hoodieRibHem.scale.set(1.11, 1, 0.8);
+    this.hoodieLowerGroup.add(hoodieRibHem);
+
+    // Subtle horizontal knit rib seams on waistband
+    [0.012, 0.036].forEach((ry) => {
+      const ribRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.165, 0.0045, 6, 24),
+        this.secondaryClothMat
+      );
+      ribRing.rotation.x = Math.PI / 2;
+      ribRing.position.y = ry;
+      ribRing.scale.set(1.11, 0.8, 1);
+      this.hoodieLowerGroup.add(ribRing);
+    });
+
+    // Sculpted relaxed lower fleece drape
+    const hoodieLowerDrape = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.178, 0.169, 0.215, 20),
+      this.primaryClothMat
+    );
+    hoodieLowerDrape.position.y = 0.15;
+    hoodieLowerDrape.scale.set(1.08, 1, 0.77);
+    hoodieLowerDrape.castShadow = true;
+    this.hoodieLowerGroup.add(hoodieLowerDrape);
+
+    // Authentic beveled front kangaroo pouch pocket (ExtrudeGeometry) sitting flush on lower abdomen (-Z)
+    const pouchShape = new THREE.Shape();
+    pouchShape.moveTo(-0.084, 0.054);
+    pouchShape.lineTo(0.084, 0.054);
+    pouchShape.lineTo(0.122, -0.022);
+    pouchShape.quadraticCurveTo(0.122, -0.052, 0.096, -0.054);
+    pouchShape.lineTo(-0.096, -0.054);
+    pouchShape.quadraticCurveTo(-0.122, -0.052, -0.122, -0.022);
+    pouchShape.closePath();
+
+    const pouchGeo = new THREE.ExtrudeGeometry(pouchShape, {
+      depth: 0.018,
+      bevelEnabled: true,
+      bevelThickness: 0.008,
+      bevelSize: 0.006,
+      bevelSegments: 3,
+    });
+    pouchGeo.center();
+    // Curve pouch gently around front abdomen contour so outer edges tuck flush into torso sides
+    const pAttr = pouchGeo.attributes.position;
+    for (let i = 0; i < pAttr.count; i++) {
+      const px = pAttr.getX(i);
+      const pz = pAttr.getZ(i);
+      pAttr.setZ(i, pz + px * px * 1.45);
+    }
+    pouchGeo.computeVertexNormals();
+
+    const kangarooPouch = new THREE.Mesh(pouchGeo, this.primaryClothMat);
+    kangarooPouch.position.set(0, 0.108, -0.132);
+    kangarooPouch.castShadow = true;
+    this.hoodieLowerGroup.add(kangarooPouch);
+
+    // Recessed dark-stitched diagonal hand entry welts on left & right of kangaroo pocket
+    [-1, 1].forEach((side) => {
+      const entryWelt = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.0065, 0.072, 4, 8),
+        this.secondaryClothMat
+      );
+      entryWelt.position.set(side * 0.106, 0.12, -0.119);
+      entryWelt.rotation.y = side * -0.45;
+      entryWelt.rotation.z = side * 0.44;
+      this.hoodieLowerGroup.add(entryWelt);
+    });
+
+    const pouchTopStitch = new THREE.Mesh(
+      new THREE.BoxGeometry(0.164, 0.007, 0.008),
+      this.secondaryClothMat
+    );
+    pouchTopStitch.position.set(0, 0.162, -0.136);
+    this.hoodieLowerGroup.add(pouchTopStitch);
+
+    this.hoodieLowerGroup.visible = false;
+    this.torso.add(this.hoodieLowerGroup);
+
+    // --- Racing Vest Lower Torso Details (Segmented Padded Aero Lower Vest + Lower Hem Trim) ---
+    const vestLowerShell = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.181, 0.167, 0.215, 20),
+      this.vestShellMat
+    );
+    vestLowerShell.position.y = 0.145;
+    vestLowerShell.scale.set(1.09, 1, 0.79);
+    vestLowerShell.castShadow = true;
+    this.vestLowerGroup.add(vestLowerShell);
+
+    // Horizontal quilted racing baffle ribs around lower vest
+    [0.085, 0.165].forEach((by) => {
+      const baffle = new THREE.Mesh(
+        new THREE.TorusGeometry(0.174, 0.0065, 6, 24),
+        this.vestHardwareMat
+      );
+      baffle.rotation.x = Math.PI / 2;
+      baffle.position.y = by;
+      baffle.scale.set(1.1, 0.8, 1);
+      this.vestLowerGroup.add(baffle);
+    });
+
+    // Dark side stretch gussets (cinched athletic waist panels on ±X)
+    [-1, 1].forEach((side) => {
+      const sideGusset = new THREE.Mesh(
+        new THREE.BoxGeometry(0.022, 0.21, 0.076),
+        this.vestHardwareMat
+      );
+      sideGusset.position.set(side * 0.186, 0.145, 0);
+      this.vestLowerGroup.add(sideGusset);
+    });
+
+    const vestLowerPiping = new THREE.Mesh(
+      new THREE.TorusGeometry(0.167, 0.0085, 8, 24),
+      this.vestHardwareMat
+    );
+    vestLowerPiping.rotation.x = Math.PI / 2;
+    vestLowerPiping.position.y = 0.04;
+    vestLowerPiping.scale.set(1.09, 0.79, 1);
+    this.vestLowerGroup.add(vestLowerPiping);
+    this.vestLowerGroup.visible = false;
+    this.torso.add(this.vestLowerGroup);
 
     // Upper Thoracic Chest & Shoulder Ribcage (counter-rotates smoothly against pelvis!)
     this.upperChest.position.set(0, 0.23, 0);
@@ -857,6 +1463,7 @@ export class PlayerCharacter {
     upperTorso.scale.set(1.08, 1, 0.74);
     upperTorso.castShadow = true;
     this.upperChest.add(upperTorso);
+    this.torsoBaseMeshes.push(upperTorso);
 
     // Signature bold horizontal chest/back stripe matching reference red+white tee
     const chestStripe = new THREE.Mesh(
@@ -878,6 +1485,7 @@ export class PlayerCharacter {
     shoulderYoke.scale.set(0.78, 1.0, 0.92);
     shoulderYoke.castShadow = true;
     this.upperChest.add(shoulderYoke);
+    this.torsoBaseMeshes.push(shoulderYoke);
 
     const trapSlope = new THREE.Mesh(
       new THREE.CylinderGeometry(0.078, 0.164, 0.095, 14),
@@ -886,38 +1494,410 @@ export class PlayerCharacter {
     trapSlope.position.set(0, 0.305, -0.004);
     trapSlope.scale.set(1.06, 1, 0.7);
     this.upperChest.add(trapSlope);
+    this.torsoBaseMeshes.push(trapSlope);
 
-    // Jacket-only seam & chevron accents (hidden when wearing clean short-sleeve T-shirt)
-    [-0.16, 0.16].forEach((sx) => {
-      const sidePanel = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.042, 0.036, 0.26, 10),
-        this.secondaryClothMat
+    // -------------------------------------------------------------------------
+    // AUTHENTIC SUDANESE JALABIYA UPPER BODY (الجلابية السودانية — الصدر والياقة)
+    // Soft tailored drape, mandarin stand collar, traditional vertical front placket
+    // & subtle pleated rear yoke folds matching both reference images!
+    // -------------------------------------------------------------------------
+    const jalabiyaUpperBody = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.205, 0.186, 0.295, 22),
+      this.jalabiyaMat
+    );
+    jalabiyaUpperBody.position.y = 0.155;
+    jalabiyaUpperBody.scale.set(1.1, 1, 0.8);
+    jalabiyaUpperBody.castShadow = true;
+    this.jalabiyaUpperGroup.add(jalabiyaUpperBody);
+
+    const jalabiyaShoulderYoke = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.072, 0.255, 8, 16),
+      this.jalabiyaMat
+    );
+    jalabiyaShoulderYoke.rotation.z = Math.PI / 2;
+    jalabiyaShoulderYoke.position.set(0, 0.246, 0.0);
+    jalabiyaShoulderYoke.scale.set(0.84, 1.0, 0.96);
+    jalabiyaShoulderYoke.castShadow = true;
+    this.jalabiyaUpperGroup.add(jalabiyaShoulderYoke);
+
+    // Traditional Sudanese Jalabiya mandarin collar ring
+    const jalabiyaCollar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.088, 0.098, 0.056, 20, 1, true, -Math.PI * 0.92, Math.PI * 1.84),
+      this.jalabiyaMat
+    );
+    jalabiyaCollar.position.set(0, 0.342, 0.002);
+    this.jalabiyaUpperGroup.add(jalabiyaCollar);
+
+    const jalabiyaCollarEdge = new THREE.Mesh(
+      new THREE.TorusGeometry(0.089, 0.008, 8, 22),
+      this.jalabiyaTrimMat
+    );
+    jalabiyaCollarEdge.rotation.x = Math.PI / 2;
+    jalabiyaCollarEdge.position.set(0, 0.368, 0.002);
+    this.jalabiyaUpperGroup.add(jalabiyaCollarEdge);
+
+    // Subtle traditional front vertical placket slit & tonal embroidered piping (-Z front)
+    const jalabiyaPlacket = new THREE.Mesh(
+      new THREE.BoxGeometry(0.036, 0.22, 0.012),
+      this.jalabiyaTrimMat
+    );
+    jalabiyaPlacket.position.set(0, 0.21, -0.155);
+    this.jalabiyaUpperGroup.add(jalabiyaPlacket);
+
+    // Sculpted rear shoulder-blade yoke seam (visible from rear camera!)
+    const jalabiyaBackYoke = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.012, 0.014),
+      this.jalabiyaTrimMat
+    );
+    jalabiyaBackYoke.position.set(0, 0.248, 0.146);
+    this.jalabiyaUpperGroup.add(jalabiyaBackYoke);
+
+    this.jalabiyaUpperGroup.visible = false;
+    this.upperChest.add(this.jalabiyaUpperGroup);
+
+    // -------------------------------------------------------------------------
+    // AUTHENTIC SUDANESE «عالله» UPPER TUNIC (قميص عالله الفضفاض — بدون ياقة وبأكمام واسعة)
+    // Relaxed airy cotton cut with soft collarless open V-notch neckline & shoulder yoke!
+    // -------------------------------------------------------------------------
+    const alallahUpperBody = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.214, 0.198, 0.295, 22),
+      this.jalabiyaMat
+    );
+    alallahUpperBody.position.y = 0.155;
+    alallahUpperBody.scale.set(1.14, 1, 0.84);
+    alallahUpperBody.castShadow = true;
+    this.alallahUpperGroup.add(alallahUpperBody);
+
+    const alallahShoulderYoke = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.076, 0.272, 8, 16),
+      this.jalabiyaMat
+    );
+    alallahShoulderYoke.rotation.z = Math.PI / 2;
+    alallahShoulderYoke.position.set(0, 0.244, 0.0);
+    alallahShoulderYoke.scale.set(0.86, 1.0, 0.98);
+    alallahShoulderYoke.castShadow = true;
+    this.alallahUpperGroup.add(alallahShoulderYoke);
+
+    // Collarless rolled cotton neckline trim + subtle traditional front V-slit placket (-Z)
+    const alallahNeckRim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.092, 0.009, 8, 24),
+      this.jalabiyaTrimMat
+    );
+    alallahNeckRim.rotation.x = Math.PI / 2 + 0.14;
+    alallahNeckRim.position.set(0, 0.338, 0.002);
+    this.alallahUpperGroup.add(alallahNeckRim);
+
+    const alallahChestPlacket = new THREE.Mesh(
+      new THREE.BoxGeometry(0.032, 0.185, 0.012),
+      this.jalabiyaTrimMat
+    );
+    alallahChestPlacket.position.set(0, 0.228, -0.164);
+    this.alallahUpperGroup.add(alallahChestPlacket);
+
+    // Subtle chest pocket welt & rear pleat yoke seam (clean Sudanese tailor finish)
+    const alallahPocket = new THREE.Mesh(
+      new THREE.BoxGeometry(0.074, 0.076, 0.012),
+      this.jalabiyaTrimMat
+    );
+    alallahPocket.position.set(0.098, 0.185, -0.158);
+    alallahPocket.rotation.y = -0.22;
+    this.alallahUpperGroup.add(alallahPocket);
+
+    const alallahBackYoke = new THREE.Mesh(
+      new THREE.BoxGeometry(0.34, 0.012, 0.014),
+      this.jalabiyaTrimMat
+    );
+    alallahBackYoke.position.set(0, 0.245, 0.156);
+    this.alallahUpperGroup.add(alallahBackYoke);
+
+    this.alallahUpperGroup.visible = false;
+    this.upperChest.add(this.alallahUpperGroup);
+
+    // -------------------------------------------------------------------------
+    // ICONIC EMBROIDERED SUDANESE SHOULDER SHAWL (الشال السوداني المطرز على الكتف)
+    // Draped over left shoulder with embroidered crimson/emerald/gold borders
+    // & billowing rear tail visible cleanly from behind while sprinting!
+    // -------------------------------------------------------------------------
+    const shalShoulderLoop = new THREE.Mesh(
+      new THREE.TorusGeometry(0.115, 0.028, 10, 22),
+      this.sudaneseShalMat
+    );
+    shalShoulderLoop.position.set(-0.145, 0.258, 0.005);
+    shalShoulderLoop.rotation.set(0, Math.PI / 2, 0.14);
+    shalShoulderLoop.scale.set(1.22, 0.72, 1.18);
+    this.sudaneseShalGroup.add(shalShoulderLoop);
+
+    // Front chest drape of the Sudanese Shal (-Z front)
+    const shalFrontDrape = new THREE.Mesh(
+      new THREE.BoxGeometry(0.112, 0.36, 0.018),
+      this.sudaneseShalMat
+    );
+    shalFrontDrape.position.set(-0.125, 0.11, -0.156);
+    shalFrontDrape.rotation.set(0.08, 0.14, 0.08);
+    this.sudaneseShalGroup.add(shalFrontDrape);
+
+    // Hinged billowing rear Shal tail cascading down left back (+Z rear — unmistakable from chase cam!)
+    this.sudaneseShalBackTail.position.set(-0.122, 0.272, 0.146);
+    const shalBackPanel = new THREE.Mesh(
+      new THREE.BoxGeometry(0.122, 0.48, 0.018),
+      this.sudaneseShalMat
+    );
+    shalBackPanel.position.set(0, -0.235, 0.018);
+    shalBackPanel.rotation.x = 0.06;
+    shalBackPanel.castShadow = true;
+    this.sudaneseShalBackTail.add(shalBackPanel);
+
+    // Golden-crimson woven bottom fringe trim on rear Shal hem
+    const shalFringe = new THREE.Mesh(
+      new THREE.BoxGeometry(0.126, 0.032, 0.02),
+      this.sudaneseTextileMat
+    );
+    shalFringe.position.set(0, -0.482, 0.032);
+    this.sudaneseShalBackTail.add(shalFringe);
+
+    this.sudaneseShalGroup.add(this.sudaneseShalBackTail);
+    this.sudaneseShalGroup.visible = false;
+    this.upperChest.add(this.sudaneseShalGroup);
+
+    // -------------------------------------------------------------------------
+    // EMBROIDERED SUDANESE SADIRIYA VEST (السديري السوداني التراثي)
+    // Open-front tailored heritage vest layered neatly over Jalabiya/tunic
+    // with woven Sudanese geometric trim bands!
+    // -------------------------------------------------------------------------
+    const sadiriyaChest = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.212, 0.194, 0.28, 22, 1, true, -Math.PI * 0.88, Math.PI * 1.76),
+      this.vestShellMat
+    );
+    sadiriyaChest.position.set(0, 0.155, 0);
+    sadiriyaChest.scale.set(1.11, 1, 0.82);
+    sadiriyaChest.castShadow = true;
+    this.sadiriyaUpperGroup.add(sadiriyaChest);
+
+    // Woven Sudanese geometric rear back panel medallion, gold frame, buttons & front piping
+    const sadiriyaBackBand = new THREE.Mesh(
+      new THREE.BoxGeometry(0.25, 0.082, 0.016),
+      this.sudaneseTextileMat
+    );
+    sadiriyaBackBand.position.set(0, 0.205, 0.165);
+    this.sadiriyaUpperGroup.add(sadiriyaBackBand);
+
+    const sadiriyaBackGoldTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(0.27, 0.014, 0.018),
+      this.sudaneseGoldMat
+    );
+    sadiriyaBackGoldTrim.position.set(0, 0.25, 0.166);
+    this.sadiriyaUpperGroup.add(sadiriyaBackGoldTrim);
+
+    const sadiriyaBackGoldTrimBot = new THREE.Mesh(
+      new THREE.BoxGeometry(0.27, 0.014, 0.018),
+      this.sudaneseGoldMat
+    );
+    sadiriyaBackGoldTrimBot.position.set(0, 0.16, 0.166);
+    this.sadiriyaUpperGroup.add(sadiriyaBackGoldTrimBot);
+
+    // Ornate golden front Sadiriya buttons & pocket welt
+    for (let bi = 0; bi < 4; bi++) {
+      const btn = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.011, 0.011, 0.01, 10),
+        this.sudaneseGoldMat
       );
-      sidePanel.position.set(sx, 0.13, 0.0);
-      sidePanel.scale.set(0.5, 1, 1.24);
-      this.jacketDetailsGroup.add(sidePanel);
+      btn.rotation.x = Math.PI / 2;
+      btn.position.set(0.042, 0.25 - bi * 0.062, -0.162);
+      this.sadiriyaUpperGroup.add(btn);
+    }
+    const pocketTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(0.068, 0.016, 0.014),
+      this.sudaneseGoldMat
+    );
+    pocketTrim.position.set(0.105, 0.195, -0.155);
+    pocketTrim.rotation.y = -0.24;
+    this.sadiriyaUpperGroup.add(pocketTrim);
+
+    [-1, 1].forEach((side) => {
+      const shoulderStrap = new THREE.Mesh(
+        new THREE.BoxGeometry(0.092, 0.022, 0.16),
+        this.vestShellMat
+      );
+      shoulderStrap.position.set(side * 0.132, 0.296, 0.0);
+      this.sadiriyaUpperGroup.add(shoulderStrap);
+
+      const frontTrim = new THREE.Mesh(
+        new THREE.BoxGeometry(0.028, 0.27, 0.016),
+        this.sudaneseTextileMat
+      );
+      frontTrim.position.set(side * 0.056, 0.155, -0.158);
+      this.sadiriyaUpperGroup.add(frontTrim);
     });
-    const centerSeam = new THREE.Mesh(
-      new THREE.BoxGeometry(0.012, 0.26, 0.012),
+    this.sadiriyaUpperGroup.visible = false;
+    this.upperChest.add(this.sadiriyaUpperGroup);
+
+    // -------------------------------------------------------------------------
+    // ATHLETIC JACKET (سترة رياضية): Full-Sleeve Zippered Track Jacket
+    // Stand-up funnel collar + full metallic front zipper + chest yoke piping + crest + rear chevron
+    // -------------------------------------------------------------------------
+    // CylinderGeometry theta=PI is -Z (front); thetaStart=-0.88*PI, length=1.76*PI leaves a crisp front zip notch at -Z!
+    const jacketStandCollar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.094, 0.108, 0.094, 22, 1, true, -Math.PI * 0.88, Math.PI * 1.76),
+      this.primaryClothMat
+    );
+    jacketStandCollar.position.set(0, 0.362, 0.004);
+    this.jacketDetailsGroup.add(jacketStandCollar);
+
+    const jacketCollarInner = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.089, 0.102, 0.09, 20, 1, true, -Math.PI * 0.88, Math.PI * 1.76),
+      this.jacketCollarLiningMat
+    );
+    jacketCollarInner.position.set(0, 0.362, 0.004);
+    this.jacketDetailsGroup.add(jacketCollarInner);
+
+    const jacketCollarTopGeo = new THREE.TorusGeometry(0.092, 0.008, 8, 22, Math.PI * 1.76);
+    jacketCollarTopGeo.rotateZ(-Math.PI * 0.38);
+    jacketCollarTopGeo.rotateX(Math.PI / 2);
+    const jacketCollarTopEdge = new THREE.Mesh(
+      jacketCollarTopGeo,
       this.secondaryClothMat
     );
-    centerSeam.position.set(0, 0.14, 0.148);
+    jacketCollarTopEdge.position.set(0, 0.409, 0.004);
+    this.jacketDetailsGroup.add(jacketCollarTopEdge);
+
+    // Full-length front metallic zipper placket + metallic pull tab on upper chest (-Z)
+    const jacketUpperZipTape = new THREE.Mesh(
+      new THREE.BoxGeometry(0.025, 0.335, 0.014),
+      this.jacketCollarLiningMat
+    );
+    jacketUpperZipTape.position.set(0, 0.165, -0.137);
+    jacketUpperZipTape.rotation.x = -0.05;
+    this.jacketDetailsGroup.add(jacketUpperZipTape);
+
+    const jacketUpperZipTeeth = new THREE.Mesh(
+      new THREE.BoxGeometry(0.008, 0.33, 0.016),
+      this.jacketZipperMat
+    );
+    jacketUpperZipTeeth.position.set(0, 0.165, -0.141);
+    jacketUpperZipTeeth.rotation.x = -0.05;
+    this.jacketDetailsGroup.add(jacketUpperZipTeeth);
+
+    const zipperPull = new THREE.Mesh(
+      new THREE.BoxGeometry(0.014, 0.026, 0.008),
+      this.jacketZipperMat
+    );
+    zipperPull.position.set(0, 0.315, -0.145);
+    zipperPull.rotation.x = 0.25;
+    this.jacketDetailsGroup.add(zipperPull);
+
+    // Crisp horizontal contrast sport chest stripe / piping wrapping front chest
+    [-1, 1].forEach((side) => {
+      const frontPipe = new THREE.Mesh(
+        new THREE.BoxGeometry(0.155, 0.016, 0.012),
+        this.vestTrimMat
+      );
+      frontPipe.position.set(side * 0.098, 0.228, -0.132);
+      frontPipe.rotation.y = side * -0.26;
+      frontPipe.rotation.z = side * -0.14;
+      this.jacketDetailsGroup.add(frontPipe);
+
+      const sidePanel = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.044, 0.038, 0.27, 10),
+        this.secondaryClothMat
+      );
+      sidePanel.position.set(side * 0.17, 0.14, 0.0);
+      sidePanel.scale.set(0.55, 1, 1.32);
+      this.jacketDetailsGroup.add(sidePanel);
+    });
+
+    // Left-chest metallic sport shield emblem
+    const jacketCrest = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.022, 0.018, 0.008, 6),
+      this.jacketZipperMat
+    );
+    jacketCrest.rotation.x = Math.PI / 2;
+    jacketCrest.position.set(0.088, 0.182, -0.142);
+    jacketCrest.rotation.y = -0.18;
+    this.jacketDetailsGroup.add(jacketCrest);
+
+    // Rear athletic seam & bold modern Sudanese Heritage woven back stripe (+Z)
+    const centerSeam = new THREE.Mesh(
+      new THREE.BoxGeometry(0.012, 0.27, 0.012),
+      this.secondaryClothMat
+    );
+    centerSeam.position.set(0, 0.145, 0.148);
     this.jacketDetailsGroup.add(centerSeam);
-    const backStripeLeft = new THREE.Mesh(
-      new THREE.BoxGeometry(0.14, 0.02, 0.012),
-      this.accentTrimMat
+
+    const jacketSudanBackBand = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.068, 0.016),
+      this.sudaneseModernStripeMat
     );
-    backStripeLeft.position.set(-0.06, 0.215, 0.156);
-    backStripeLeft.rotation.z = 0.26;
-    this.jacketDetailsGroup.add(backStripeLeft);
-    const backStripeRight = new THREE.Mesh(
-      new THREE.BoxGeometry(0.14, 0.02, 0.012),
-      this.accentTrimMat
+    jacketSudanBackBand.position.set(0, 0.202, 0.154);
+    this.jacketDetailsGroup.add(jacketSudanBackBand);
+
+    const jacketSudanFrontBand = new THREE.Mesh(
+      new THREE.BoxGeometry(0.29, 0.056, 0.014),
+      this.sudaneseModernStripeMat
     );
-    backStripeRight.position.set(0.06, 0.215, 0.156);
-    backStripeRight.rotation.z = -0.26;
-    this.jacketDetailsGroup.add(backStripeRight);
+    jacketSudanFrontBand.position.set(0, 0.205, -0.136);
+    this.jacketDetailsGroup.add(jacketSudanFrontBand);
+
+    [-1, 1].forEach((side) => {
+      const backStripe = new THREE.Mesh(
+        new THREE.BoxGeometry(0.145, 0.02, 0.012),
+        this.sudaneseGoldMat
+      );
+      backStripe.position.set(side * 0.064, 0.246, 0.152);
+      backStripe.rotation.z = side * -0.22;
+      this.jacketDetailsGroup.add(backStripe);
+    });
     this.upperChest.add(this.jacketDetailsGroup);
+
+    // -------------------------------------------------------------------------
+    // MODERN SUDANESE HERITAGE HOODIE (هودي الخرطوم التراثي): Tailored Heavyweight Fleece + Nubian Trim
+    // -------------------------------------------------------------------------
+    const hoodieUpperDrape = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.202, 0.178, 0.282, 20),
+      this.primaryClothMat
+    );
+    hoodieUpperDrape.position.y = 0.155;
+    hoodieUpperDrape.scale.set(1.11, 1, 0.78);
+    hoodieUpperDrape.castShadow = true;
+    this.hoodieBodyGroup.add(hoodieUpperDrape);
+
+    // Subtle tonal raglan stitch seams curving from collar down to underarms (front & back)
+    [-1, 1].forEach((side) => {
+      const frontRaglan = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.005, 0.165, 4, 8),
+        this.secondaryClothMat
+      );
+      frontRaglan.position.set(side * 0.132, 0.238, -0.118);
+      frontRaglan.rotation.z = side * 0.68;
+      frontRaglan.rotation.x = 0.18;
+      this.hoodieBodyGroup.add(frontRaglan);
+
+      const backRaglan = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.005, 0.165, 4, 8),
+        this.secondaryClothMat
+      );
+      backRaglan.position.set(side * 0.132, 0.238, 0.12);
+      backRaglan.rotation.z = side * 0.68;
+      backRaglan.rotation.x = -0.18;
+      this.hoodieBodyGroup.add(backRaglan);
+    });
+
+    // Woven Sudanese Heritage geometric chest & back panel on modern hoodie!
+    const hoodieSudanBackBand = new THREE.Mesh(
+      new THREE.BoxGeometry(0.3, 0.066, 0.016),
+      this.sudaneseModernStripeMat
+    );
+    hoodieSudanBackBand.position.set(0, 0.175, 0.158);
+    this.hoodieBodyGroup.add(hoodieSudanBackBand);
+
+    const hoodieSudanFrontBand = new THREE.Mesh(
+      new THREE.BoxGeometry(0.28, 0.056, 0.014),
+      this.sudaneseModernStripeMat
+    );
+    hoodieSudanFrontBand.position.set(0, 0.195, -0.152);
+    this.hoodieBodyGroup.add(hoodieSudanFrontBand);
+
+    this.hoodieBodyGroup.visible = false;
+    this.upperChest.add(this.hoodieBodyGroup);
 
     // Clean crewneck T-shirt collar with crisp white neckline rim (matching reference image!)
     const collar = new THREE.Mesh(
@@ -926,6 +1906,7 @@ export class PlayerCharacter {
     );
     collar.position.set(0, 0.332, 0.004);
     this.collarRing.add(collar);
+    this.torsoBaseMeshes.push(collar);
 
     const collarWhiteRim = new THREE.Mesh(
       new THREE.TorusGeometry(0.083, 0.012, 8, 22),
@@ -983,13 +1964,155 @@ export class PlayerCharacter {
     this.poloCollarGroup.visible = false;
     this.upperChest.add(this.poloCollarGroup);
 
-    // Optional runner vest overlay panels
-    const vestBack = new THREE.Mesh(
-      new THREE.BoxGeometry(0.3, 0.34, 0.045),
-      this.accentTrimMat
+    // -------------------------------------------------------------------------
+    // RACING VEST (سترة سباق): Sleeveless Padded Aero Gilet over Contrasting Base Shirt
+    // Open athletic V-neck + sculpted shoulder straps + dark armhole piping + sternum buckle + "01" bib + rear aero backplate
+    // -------------------------------------------------------------------------
+    // Contoured sleeveless main upper vest shell (open front V-cutout centered at -Z exposing dark base tee underneath!)
+    const vestMainWrap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.203, 0.181, 0.265, 22, 1, true, -Math.PI * 0.82, Math.PI * 1.64),
+      this.vestShellMat
     );
-    vestBack.position.set(0, 0.11, 0.142);
-    this.vestOverlay.add(vestBack);
+    vestMainWrap.position.y = 0.145;
+    vestMainWrap.scale.set(1.09, 1, 0.79);
+    vestMainWrap.castShadow = true;
+    this.vestOverlay.add(vestMainWrap);
+
+    // Sculpted left & right front chest vest panels framing the crisp athletic V-neck
+    [-1, 1].forEach((side) => {
+      const chestPanel = new THREE.Mesh(
+        new THREE.BoxGeometry(0.112, 0.235, 0.036),
+        this.vestShellMat
+      );
+      chestPanel.position.set(side * 0.095, 0.15, -0.132);
+      chestPanel.rotation.y = side * -0.22;
+      chestPanel.castShadow = true;
+      this.vestOverlay.add(chestPanel);
+
+      // Angled dark V-neck collar piping framing the exposed compression base tee
+      const vNeckTrim = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.007, 0.155, 4, 8),
+        this.vestHardwareMat
+      );
+      vNeckTrim.position.set(side * 0.044, 0.236, -0.142);
+      vNeckTrim.rotation.z = side * 0.34;
+      vNeckTrim.rotation.x = 0.14;
+      this.vestOverlay.add(vNeckTrim);
+
+      // Padded shoulder vest straps bridging cleanly over shoulders to back plate
+      const shoulderStrap = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.032, 0.14, 6, 10),
+        this.vestShellMat
+      );
+      shoulderStrap.rotation.x = Math.PI / 2;
+      shoulderStrap.position.set(side * 0.125, 0.295, -0.002);
+      shoulderStrap.scale.set(1.25, 1.0, 0.52);
+      shoulderStrap.castShadow = true;
+      this.vestOverlay.add(shoulderStrap);
+
+      // Contrasting dark sleeveless armhole piping rings making the sleeveless cut unmistakably clear!
+      const armholeRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.088, 0.011, 8, 22),
+        this.vestHardwareMat
+      );
+      armholeRing.rotation.y = Math.PI / 2;
+      armholeRing.position.set(side * 0.204, 0.212, 0.0);
+      armholeRing.scale.set(0.88, 1.18, 1.0);
+      this.vestOverlay.add(armholeRing);
+
+      // Reflective silver racing harness stripes down front shoulder straps
+      const frontHarness = new THREE.Mesh(
+        new THREE.BoxGeometry(0.016, 0.24, 0.01),
+        this.vestTrimMat
+      );
+      frontHarness.position.set(side * 0.108, 0.176, -0.152);
+      frontHarness.rotation.y = side * -0.2;
+      this.vestOverlay.add(frontHarness);
+    });
+
+    // Horizontal sternum chest strap + metallic quick-release racing buckle
+    const sternumStrap = new THREE.Mesh(
+      new THREE.BoxGeometry(0.22, 0.022, 0.014),
+      this.vestHardwareMat
+    );
+    sternumStrap.position.set(0, 0.192, -0.151);
+    this.vestOverlay.add(sternumStrap);
+
+    const sternumBuckle = new THREE.Mesh(
+      new THREE.BoxGeometry(0.044, 0.03, 0.018),
+      this.jacketZipperMat
+    );
+    sternumBuckle.position.set(0, 0.192, -0.154);
+    this.vestOverlay.add(sternumBuckle);
+
+    // Procedural Crisp White & Emerald "01" Runner's Racing Bib Plate on front chest!
+    const bibCanvas = document.createElement('canvas');
+    bibCanvas.width = 256;
+    bibCanvas.height = 176;
+    const bibCtx = bibCanvas.getContext('2d');
+    if (bibCtx) {
+      bibCtx.fillStyle = '#f8fafc';
+      bibCtx.fillRect(0, 0, 256, 176);
+      bibCtx.fillStyle = '#10b981';
+      bibCtx.fillRect(0, 0, 256, 32);
+      bibCtx.fillStyle = '#0f172a';
+      bibCtx.fillRect(0, 158, 256, 18);
+      bibCtx.strokeStyle = '#cbd5e1';
+      bibCtx.lineWidth = 6;
+      bibCtx.strokeRect(3, 3, 250, 170);
+      bibCtx.fillStyle = '#0f172a';
+      bibCtx.font = '900 96px system-ui, -apple-system, sans-serif';
+      bibCtx.textAlign = 'center';
+      bibCtx.textBaseline = 'middle';
+      bibCtx.fillText('01', 128, 100);
+    }
+    const bibTexture = new THREE.CanvasTexture(bibCanvas);
+    bibTexture.colorSpace = THREE.SRGBColorSpace;
+    const bibPlateMat = new THREE.MeshStandardMaterial({
+      map: bibTexture,
+      roughness: 0.42,
+      metalness: 0.05,
+    });
+    const bibPlate = new THREE.Mesh(
+      new THREE.BoxGeometry(0.164, 0.112, 0.008),
+      bibPlateMat
+    );
+    bibPlate.position.set(0, 0.088, -0.154);
+    this.vestOverlay.add(bibPlate);
+
+    // Contoured rear aero racing backplate + dark breathable mesh core + reflective racing stripes (+Z)
+    const vestBackPlate = new THREE.Mesh(
+      new THREE.BoxGeometry(0.28, 0.27, 0.032),
+      this.vestShellMat
+    );
+    vestBackPlate.position.set(0, 0.15, 0.145);
+    vestBackPlate.castShadow = true;
+    this.vestOverlay.add(vestBackPlate);
+
+    const vestBackMeshVent = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, 0.18, 0.014),
+      this.vestHardwareMat
+    );
+    vestBackMeshVent.position.set(0, 0.145, 0.16);
+    this.vestOverlay.add(vestBackMeshVent);
+
+    [-1, 1].forEach((side) => {
+      const rearReflector = new THREE.Mesh(
+        new THREE.BoxGeometry(0.02, 0.21, 0.014),
+        this.vestTrimMat
+      );
+      rearReflector.position.set(side * 0.105, 0.152, 0.162);
+      this.vestOverlay.add(rearReflector);
+    });
+
+    const rearTopBar = new THREE.Mesh(
+      new THREE.BoxGeometry(0.22, 0.022, 0.014),
+      this.vestTrimMat
+    );
+    rearTopBar.position.set(0, 0.252, 0.162);
+    this.vestOverlay.add(rearTopBar);
+
+    this.vestOverlay.visible = false;
     this.upperChest.add(this.vestOverlay);
 
     // Stylized Pixar/Subway-Surfers Head & Neck (expressive Pixar proportions, zero exposed eyes!)
@@ -1252,7 +2375,7 @@ export class PlayerCharacter {
     // -------------------------------------------------------------------------
 
     // Accessory 1: Black Sport Sunglasses (نظارة شمسية — 100% Opaque Dark Glossy Lenses)
-    const glassesFrameMat = new THREE.MeshStandardMaterial({
+    this.glassesFrameMat = new THREE.MeshStandardMaterial({
       color: 0x111419,
       roughness: 0.26,
       metalness: 0.34,
@@ -1288,7 +2411,7 @@ export class PlayerCharacter {
       lensWrap.rotation.y = side * -0.18;
 
       // Matte sport outer rim
-      const rim = new THREE.Mesh(sunLensGeo, glassesFrameMat);
+      const rim = new THREE.Mesh(sunLensGeo, this.glassesFrameMat);
       rim.scale.set(1.12, 1.14, 0.9);
       rim.position.z = 0.001;
       lensWrap.add(rim);
@@ -1304,14 +2427,14 @@ export class PlayerCharacter {
     // Sleek upper brow bar & nose bridge connecting both sport lenses
     const sunBrowBar = new THREE.Mesh(
       new THREE.BoxGeometry(0.042, 0.011, 0.01),
-      glassesFrameMat
+      this.glassesFrameMat
     );
     sunBrowBar.position.set(0, 0.184, -0.141);
     this.sunglassesGroup.add(sunBrowBar);
 
     const sunBridge = new THREE.Mesh(
       new THREE.BoxGeometry(0.03, 0.009, 0.01),
-      glassesFrameMat
+      this.glassesFrameMat
     );
     sunBridge.position.set(0, 0.172, -0.143);
     this.sunglassesGroup.add(sunBridge);
@@ -1321,7 +2444,7 @@ export class PlayerCharacter {
       const tx = side * 0.118;
       const templeFront = new THREE.Mesh(
         new THREE.BoxGeometry(0.011, 0.014, 0.145),
-        glassesFrameMat
+        this.glassesFrameMat
       );
       templeFront.position.set(tx, 0.174, -0.054);
       templeFront.rotation.y = side * -0.06;
@@ -1329,7 +2452,7 @@ export class PlayerCharacter {
 
       const earHook = new THREE.Mesh(
         new THREE.BoxGeometry(0.011, 0.036, 0.014),
-        glassesFrameMat
+        this.glassesFrameMat
       );
       earHook.position.set(side * 0.123, 0.156, 0.016);
       earHook.rotation.x = 0.22;
@@ -1338,8 +2461,230 @@ export class PlayerCharacter {
     this.sunglassesGroup.visible = false;
     this.headGroup.add(this.sunglassesGroup);
 
+    // Accessory 5 (NEW): Dark Sport Visor (واقي بصري رياضي داكن — Sleek Wrap-Around Reflective Shield)
+    const visorShieldMat = new THREE.MeshStandardMaterial({
+      color: 0x050911,
+      roughness: 0.08,
+      metalness: 0.86,
+      envMapIntensity: 1.15,
+      side: THREE.DoubleSide,
+    });
+    const visorFrameMat = new THREE.MeshStandardMaterial({
+      color: 0x151a22,
+      roughness: 0.36,
+      metalness: 0.32,
+    });
+    const visorAccentMat = new THREE.MeshStandardMaterial({
+      color: 0x10b981,
+      roughness: 0.28,
+      metalness: 0.4,
+    });
+    const visorBackingMat = new THREE.MeshStandardMaterial({
+      color: 0x030508,
+      roughness: 0.85,
+      metalness: 0.05,
+      side: THREE.DoubleSide,
+    });
+
+    // Curved wrap-around panoramic visor spanning across the entire eye line (-Z centered at theta = PI)
+    const visorShield = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.146, 0.144, 0.066, 28, 1, true, Math.PI * 0.63, Math.PI * 0.74),
+      visorShieldMat
+    );
+    visorShield.position.set(0, 0.168, -0.008);
+    this.sportVisorGroup.add(visorShield);
+
+    // Inner solid blackout layer behind shield so zero eye gap peeks from side or underside
+    const visorBlackout = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.141, 0.14, 0.062, 24, 1, true, Math.PI * 0.65, Math.PI * 0.7),
+      visorBackingMat
+    );
+    visorBlackout.position.set(0, 0.168, -0.006);
+    this.sportVisorGroup.add(visorBlackout);
+
+    // Sculpted upper aero brow rail + subtle emerald sport stripe (curved along front -Z face)
+    const visorTopBar = new THREE.Mesh(
+      new THREE.TorusGeometry(0.147, 0.009, 8, 26, Math.PI * 0.76),
+      visorFrameMat
+    );
+    visorTopBar.rotation.x = -Math.PI / 2;
+    visorTopBar.rotation.z = Math.PI * 0.12;
+    visorTopBar.position.set(0, 0.201, -0.008);
+    this.sportVisorGroup.add(visorTopBar);
+
+    const visorAccentStripe = new THREE.Mesh(
+      new THREE.TorusGeometry(0.151, 0.0038, 6, 24, Math.PI * 0.64),
+      visorAccentMat
+    );
+    visorAccentStripe.rotation.x = -Math.PI / 2;
+    visorAccentStripe.rotation.z = Math.PI * 0.18;
+    visorAccentStripe.position.set(0, 0.202, -0.009);
+    this.sportVisorGroup.add(visorAccentStripe);
+
+    [-1, 1].forEach((side) => {
+      const arm = new THREE.Mesh(
+        new THREE.BoxGeometry(0.012, 0.018, 0.132),
+        visorFrameMat
+      );
+      arm.position.set(side * 0.128, 0.175, -0.025);
+      arm.rotation.y = side * -0.05;
+      this.sportVisorGroup.add(arm);
+
+      const earTip = new THREE.Mesh(
+        new THREE.BoxGeometry(0.012, 0.036, 0.015),
+        visorFrameMat
+      );
+      earTip.position.set(side * 0.129, 0.158, 0.036);
+      earTip.rotation.x = 0.2;
+      this.sportVisorGroup.add(earTip);
+    });
+    this.sportVisorGroup.visible = false;
+    this.headGroup.add(this.sportVisorGroup);
+
+    // Accessory 6 (NEW): Tinted Ski Goggles (نظارة تزلج رياضية معتمة — Cushioned Frame + Panoramic Opaque Lens + Strap)
+    const skiFrameMat = new THREE.MeshStandardMaterial({
+      color: 0x1c222b,
+      roughness: 0.44,
+      metalness: 0.18,
+    });
+    const skiFoamMat = new THREE.MeshStandardMaterial({
+      color: 0x0e1116,
+      roughness: 0.92,
+      metalness: 0.02,
+    });
+    const skiLensMat = new THREE.MeshStandardMaterial({
+      color: 0x090e1c,
+      roughness: 0.1,
+      metalness: 0.74,
+      envMapIntensity: 1.05,
+    });
+    const skiStrapMat = new THREE.MeshStandardMaterial({
+      color: 0x161b22,
+      roughness: 0.84,
+      metalness: 0.04,
+    });
+
+    const skiShape = new THREE.Shape();
+    skiShape.moveTo(-0.088, 0.032);
+    skiShape.quadraticCurveTo(0, 0.04, 0.088, 0.032);
+    skiShape.quadraticCurveTo(0.106, 0.004, 0.092, -0.028);
+    skiShape.quadraticCurveTo(0.042, -0.038, 0.016, -0.02);
+    skiShape.quadraticCurveTo(0, -0.01, -0.016, -0.02);
+    skiShape.quadraticCurveTo(-0.042, -0.038, -0.092, -0.028);
+    skiShape.quadraticCurveTo(-0.106, 0.004, -0.088, 0.032);
+
+    const skiOuterGeo = new THREE.ExtrudeGeometry(skiShape, {
+      depth: 0.024,
+      bevelEnabled: true,
+      bevelThickness: 0.006,
+      bevelSize: 0.005,
+      bevelSegments: 2,
+    });
+    skiOuterGeo.center();
+
+    const skiChassis = new THREE.Mesh(skiOuterGeo, skiFrameMat);
+    skiChassis.position.set(0, 0.17, -0.136);
+    this.skiGogglesGroup.add(skiChassis);
+
+    const skiFoam = new THREE.Mesh(skiOuterGeo, skiFoamMat);
+    skiFoam.scale.set(0.96, 0.94, 0.85);
+    skiFoam.position.set(0, 0.17, -0.123);
+    this.skiGogglesGroup.add(skiFoam);
+
+    const skiLensGeo = new THREE.ExtrudeGeometry(skiShape, {
+      depth: 0.01,
+      bevelEnabled: true,
+      bevelThickness: 0.004,
+      bevelSize: 0.002,
+      bevelSegments: 2,
+    });
+    skiLensGeo.center();
+    const skiLens = new THREE.Mesh(skiLensGeo, skiLensMat);
+    skiLens.scale.set(0.88, 0.84, 1.0);
+    skiLens.position.set(0, 0.17, -0.149);
+    this.skiGogglesGroup.add(skiLens);
+
+    // Wide elastic head strap wrapping cleanly around temples and rear of head
+    const skiStrap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.139, 0.139, 0.034, 28, 1, true, -Math.PI * 0.68, Math.PI * 1.36),
+      skiStrapMat
+    );
+    skiStrap.position.set(0, 0.17, 0.008);
+    this.skiGogglesGroup.add(skiStrap);
+
+    [-1, 1].forEach((side) => {
+      const buckle = new THREE.Mesh(
+        new THREE.BoxGeometry(0.012, 0.036, 0.022),
+        visorAccentMat
+      );
+      buckle.position.set(side * 0.126, 0.17, -0.088);
+      buckle.rotation.y = side * -0.28;
+      this.skiGogglesGroup.add(buckle);
+    });
+    this.skiGogglesGroup.visible = false;
+    this.headGroup.add(this.skiGogglesGroup);
+
+    // Accessory 7 (NEW): Classic Round Black Shades (نظارة دائرية سوداء كلاسيكية — Circular Opaque Lenses + Metallic Rim)
+    this.roundRimMat = new THREE.MeshStandardMaterial({
+      color: 0x262930,
+      roughness: 0.24,
+      metalness: 0.82,
+      envMapIntensity: 0.9,
+    });
+    const roundLensMat = new THREE.MeshStandardMaterial({
+      color: 0x060709,
+      roughness: 0.1,
+      metalness: 0.25,
+      envMapIntensity: 0.85,
+    });
+    const roundLensGeo = new THREE.CylinderGeometry(0.038, 0.038, 0.008, 24);
+    roundLensGeo.rotateX(Math.PI / 2);
+    const roundRimGeo = new THREE.TorusGeometry(0.039, 0.0042, 10, 26);
+
+    [-1, 1].forEach((side) => {
+      const wrap = new THREE.Group();
+      wrap.position.set(side * 0.052, 0.168, -0.137);
+      wrap.rotation.y = side * -0.15;
+
+      const lens = new THREE.Mesh(roundLensGeo, roundLensMat);
+      wrap.add(lens);
+
+      const rim = new THREE.Mesh(roundRimGeo, this.roundRimMat);
+      wrap.add(rim);
+
+      this.roundShadesGroup.add(wrap);
+    });
+
+    // Arched keyhole bridge connecting the two circular lenses
+    const roundBridge = new THREE.Mesh(
+      new THREE.TorusGeometry(0.015, 0.0034, 8, 16, Math.PI),
+      this.roundRimMat
+    );
+    roundBridge.position.set(0, 0.174, -0.142);
+    this.roundShadesGroup.add(roundBridge);
+
+    [-1, 1].forEach((side) => {
+      const temple = new THREE.Mesh(
+        new THREE.BoxGeometry(0.006, 0.007, 0.145),
+        this.roundRimMat
+      );
+      temple.position.set(side * 0.114, 0.174, -0.056);
+      temple.rotation.y = side * -0.06;
+      this.roundShadesGroup.add(temple);
+
+      const earHook = new THREE.Mesh(
+        new THREE.BoxGeometry(0.008, 0.034, 0.012),
+        this.roundRimMat
+      );
+      earHook.position.set(side * 0.12, 0.156, 0.016);
+      earHook.rotation.x = 0.22;
+      this.roundShadesGroup.add(earHook);
+    });
+    this.roundShadesGroup.visible = false;
+    this.headGroup.add(this.roundShadesGroup);
+
     // Accessory 2: Opaque Medical Glasses (نظارة طبية معتمة — Classic Rectangular Frame + 100% Opaque Dark Lenses)
-    const medFrameMat = new THREE.MeshStandardMaterial({
+    this.medFrameMat = new THREE.MeshStandardMaterial({
       color: 0x16181d,
       roughness: 0.34,
       metalness: 0.22,
@@ -1419,7 +2764,7 @@ export class PlayerCharacter {
       eyeUnit.position.set(mx, 0.168, -0.136);
       eyeUnit.rotation.y = side * -0.12;
 
-      const rimMesh = new THREE.Mesh(medRimGeo, medFrameMat);
+      const rimMesh = new THREE.Mesh(medRimGeo, this.medFrameMat);
       eyeUnit.add(rimMesh);
 
       // 100% opaque dark medical lens (zero transparency — eyes never visible!)
@@ -1441,7 +2786,7 @@ export class PlayerCharacter {
     // Optical keyhole nose bridge
     const medBridge = new THREE.Mesh(
       new THREE.BoxGeometry(0.026, 0.008, 0.009),
-      medFrameMat
+      this.medFrameMat
     );
     medBridge.position.set(0, 0.175, -0.141);
     this.medicalGlassesGroup.add(medBridge);
@@ -1450,7 +2795,7 @@ export class PlayerCharacter {
     [-1, 1].forEach((side) => {
       const templeArm = new THREE.Mesh(
         new THREE.BoxGeometry(0.008, 0.009, 0.148),
-        medFrameMat
+        this.medFrameMat
       );
       templeArm.position.set(side * 0.115, 0.175, -0.056);
       templeArm.rotation.y = side * -0.08;
@@ -1458,7 +2803,7 @@ export class PlayerCharacter {
 
       const earCurve = new THREE.Mesh(
         new THREE.BoxGeometry(0.008, 0.034, 0.011),
-        medFrameMat
+        this.medFrameMat
       );
       earCurve.position.set(side * 0.123, 0.158, 0.017);
       earCurve.rotation.x = 0.24;
@@ -1468,7 +2813,7 @@ export class PlayerCharacter {
     this.headGroup.add(this.medicalGlassesGroup);
 
     // Accessory 3: Gojo-Inspired Sleek Black Eye Blindfold (عصابة سوداء — Full Eye Wrap + Rear Knot & Tails)
-    const headbandMat = new THREE.MeshStandardMaterial({
+    this.headbandMat = new THREE.MeshStandardMaterial({
       color: 0x121418,
       roughness: 0.9,
       metalness: 0.02,
@@ -1480,7 +2825,7 @@ export class PlayerCharacter {
     // Wide cylindrical cloth wrap encircling the entire head cleanly across the eye line
     const bandWrap = new THREE.Mesh(
       new THREE.CylinderGeometry(0.149, 0.147, 0.07, 28, 1, true),
-      headbandMat
+      this.headbandMat
     );
     bandWrap.position.set(0, 0.174, 0.005);
     bandWrap.scale.set(0.965, 1.0, 1.075);
@@ -1491,7 +2836,7 @@ export class PlayerCharacter {
     // Layered fabric fold edges (top, middle crease, bottom) matching the reference sheet's realistic cloth wrap!
     const bandTopFold = new THREE.Mesh(
       new THREE.TorusGeometry(0.149, 0.0088, 8, 28),
-      headbandMat
+      this.headbandMat
     );
     bandTopFold.rotation.x = Math.PI / 2 + 0.04;
     bandTopFold.position.set(0, 0.206, 0.005);
@@ -1500,7 +2845,7 @@ export class PlayerCharacter {
 
     const bandMidFold = new THREE.Mesh(
       new THREE.TorusGeometry(0.1505, 0.0064, 6, 26),
-      headbandMat
+      this.headbandMat
     );
     bandMidFold.rotation.x = Math.PI / 2 + 0.09;
     bandMidFold.position.set(0, 0.174, 0.005);
@@ -1509,7 +2854,7 @@ export class PlayerCharacter {
 
     const bandBotFold = new THREE.Mesh(
       new THREE.TorusGeometry(0.147, 0.0088, 8, 28),
-      headbandMat
+      this.headbandMat
     );
     bandBotFold.rotation.x = Math.PI / 2 + 0.03;
     bandBotFold.position.set(0, 0.142, 0.005);
@@ -1519,7 +2864,7 @@ export class PlayerCharacter {
     // Rear sculpted cloth knot (visible cleanly from behind!)
     const bandKnot = new THREE.Mesh(
       new THREE.SphereGeometry(0.025, 10, 8),
-      headbandMat
+      this.headbandMat
     );
     bandKnot.position.set(0.006, 0.168, 0.163);
     bandKnot.scale.set(1.22, 0.85, 0.72);
@@ -1529,7 +2874,7 @@ export class PlayerCharacter {
     this.headbandTailL.position.set(-0.004, 0.164, 0.165);
     const tailMeshL = new THREE.Mesh(
       new THREE.CapsuleGeometry(0.012, 0.095, 6, 8),
-      headbandMat
+      this.headbandMat
     );
     tailMeshL.position.set(-0.026, -0.046, 0.018);
     tailMeshL.scale.set(1.25, 1.0, 0.36);
@@ -1540,7 +2885,7 @@ export class PlayerCharacter {
     this.headbandTailR.position.set(0.016, 0.164, 0.165);
     const tailMeshR = new THREE.Mesh(
       new THREE.CapsuleGeometry(0.012, 0.115, 6, 8),
-      headbandMat
+      this.headbandMat
     );
     tailMeshR.position.set(0.044, -0.042, 0.012);
     tailMeshR.scale.set(1.3, 1.0, 0.35);
@@ -1709,23 +3054,291 @@ export class PlayerCharacter {
     this.capGroup.add(capBand);
     this.headGroup.add(this.capGroup);
 
-    // Raised Hoodie Hood (realistic cloth drape from behind)
-    const hoodShell = new THREE.Mesh(
-      new THREE.SphereGeometry(0.15, 16, 14),
-      this.primaryClothMat
-    );
-    hoodShell.position.set(0, 0.165, 0.02);
-    hoodShell.scale.set(0.98, 1.12, 1.06);
-    hoodShell.castShadow = true;
-    this.hoodGroup.add(hoodShell);
+    // -------------------------------------------------------------------------
+    // PRO SCULPTED OPEN-FACE HOODIE HOOD (هودي محتشم احترافي)
+    // Anatomically tailored outer shell + shadowed interior lining + continuous rolled TubeGeometry face rim
+    // + crossed throat cowl + metallic eyelets + curved gravity-draped drawstrings with brushed metal aglets
+    // Covers ONLY head & hair cleanly while leaving the entire face & chosen eye-hiding accessory 100% clear!
+    // -------------------------------------------------------------------------
+    const hoodCordMat = new THREE.MeshStandardMaterial({
+      color: 0xe8edf3,
+      roughness: 0.72,
+      metalness: 0.02,
+    });
+    const hoodMetalMat = new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1,
+      roughness: 0.22,
+      metalness: 0.88,
+      envMapIntensity: 0.95,
+    });
 
-    const hoodSeam = new THREE.Mesh(
-      new THREE.BoxGeometry(0.018, 0.24, 0.032),
-      this.accentTrimMat
+    // 1. Vertex-contoured tailored hood shell (organic streetwear back-crown drape + neck flare, NOT a stiff ball!)
+    const buildHoodShellGeo = (radius: number) => {
+      const geo = new THREE.SphereGeometry(
+        radius,
+        28,
+        20,
+        -Math.PI * 0.23,
+        Math.PI * 1.46,
+        0,
+        Math.PI * 0.87
+      );
+      const pos = geo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        let x = pos.getX(i);
+        let y = pos.getY(i);
+        let z = pos.getZ(i);
+        // Gentle tapered streetwear hood peak & relaxed drape toward the back (+Z)
+        if (z > 0.02) {
+          const backFactor = Math.min(1, (z - 0.02) / radius);
+          const crownFactor = Math.max(0, 1 - Math.abs(y - 0.065) / 0.15);
+          z += backFactor * crownFactor * 0.036;
+          x *= 1 - backFactor * crownFactor * 0.06;
+        }
+        // Subtle natural collar flare at the bottom neck edge (y < -0.05) so it merges seamlessly into shoulders
+        if (y < -0.05) {
+          const flare = Math.min(1, (-0.05 - y) / 0.11);
+          x *= 1 + flare * 0.14;
+          z += flare * 0.016;
+        }
+        pos.setXYZ(i, x, y, z);
+      }
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    const hoodOuterShell = new THREE.Mesh(
+      buildHoodShellGeo(0.164),
+      this.hoodClothMat
     );
-    hoodSeam.position.set(0, 0.172, 0.154);
+    hoodOuterShell.position.set(0, 0.168, 0.01);
+    hoodOuterShell.scale.set(1.01, 1.07, 1.05);
+    hoodOuterShell.castShadow = true;
+    this.hoodGroup.add(hoodOuterShell);
+
+    // 2. Deep shadowed interior hood lining visible around the open face cavity for authentic layered fabric depth
+    const hoodInnerLining = new THREE.Mesh(
+      buildHoodShellGeo(0.155),
+      this.hoodInnerMat
+    );
+    hoodInnerLining.position.set(0, 0.168, 0.01);
+    hoodInnerLining.scale.set(1.01, 1.07, 1.05);
+    this.hoodGroup.add(hoodInnerLining);
+
+    // 3. Continuous organic double-hem rolled face opening frame (TubeGeometry along 3D CatmullRomCurve3)
+    const faceOpeningCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0.044, 0.044, -0.098),
+      new THREE.Vector3(0.112, 0.088, -0.092),
+      new THREE.Vector3(0.142, 0.164, -0.082),
+      new THREE.Vector3(0.118, 0.252, -0.094),
+      new THREE.Vector3(0.0, 0.302, -0.104),
+      new THREE.Vector3(-0.118, 0.252, -0.094),
+      new THREE.Vector3(-0.142, 0.164, -0.082),
+      new THREE.Vector3(-0.112, 0.088, -0.092),
+      new THREE.Vector3(-0.044, 0.044, -0.098),
+    ]);
+    const hoodFaceRim = new THREE.Mesh(
+      new THREE.TubeGeometry(faceOpeningCurve, 40, 0.017, 10, false),
+      this.hoodClothMat
+    );
+    hoodFaceRim.castShadow = true;
+    this.hoodGroup.add(hoodFaceRim);
+
+    // Inner contrast stitch piping tucked just inside the face rim
+    const hoodInnerPiping = new THREE.Mesh(
+      new THREE.TubeGeometry(faceOpeningCurve, 34, 0.0085, 8, false),
+      this.secondaryClothMat
+    );
+    hoodInnerPiping.position.set(0, 0, 0.012);
+    hoodInnerPiping.scale.set(0.95, 0.96, 1.0);
+    this.hoodGroup.add(hoodInnerPiping);
+
+    // 4. Tailored overlapped crossed throat cowl + shoulder-draping collar base
+    const hoodShoulderBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.106, 0.156, 0.072, 24),
+      this.hoodClothMat
+    );
+    hoodShoulderBase.position.set(0, 0.014, 0.006);
+    hoodShoulderBase.scale.set(1.12, 1.0, 0.86);
+    hoodShoulderBase.castShadow = true;
+    this.hoodGroup.add(hoodShoulderBase);
+
+    // Left & right crossed throat hood lapels overlapping cleanly under the chin
+    [-1, 1].forEach((side) => {
+      const cowlLapel = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.022, 0.082, 6, 10),
+        this.hoodClothMat
+      );
+      cowlLapel.position.set(side * 0.032, 0.042, -0.098 + (side > 0 ? -0.004 : 0.002));
+      cowlLapel.rotation.z = side * 0.92;
+      cowlLapel.rotation.x = 0.24;
+      cowlLapel.scale.set(0.86, 1.0, 0.62);
+      this.hoodGroup.add(cowlLapel);
+    });
+
+    // 5. Brushed metallic drawstring eyelets + naturally draped curved TubeGeometry cords + metallic aglets
+    [-1, 1].forEach((side) => {
+      const eyelet = new THREE.Mesh(
+        new THREE.TorusGeometry(0.0082, 0.0024, 8, 16),
+        hoodMetalMat
+      );
+      eyelet.position.set(side * 0.046, 0.024, -0.118);
+      eyelet.rotation.y = side * -0.22;
+      this.hoodGroup.add(eyelet);
+
+      const cordCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.046, 0.022, -0.12),
+        new THREE.Vector3(side * 0.052, -0.028, -0.136),
+        new THREE.Vector3(side * 0.049, -0.086, -0.145),
+        new THREE.Vector3(side * 0.044, -0.134, -0.147),
+      ]);
+      const cordMesh = new THREE.Mesh(
+        new THREE.TubeGeometry(cordCurve, 14, 0.0048, 8, false),
+        hoodCordMat
+      );
+      this.hoodGroup.add(cordMesh);
+
+      const aglet = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.0056, 0.0054, 0.022, 10),
+        hoodMetalMat
+      );
+      aglet.position.set(side * 0.044, -0.144, -0.147);
+      this.hoodGroup.add(aglet);
+    });
+
+    // 6. Refined contoured crown-to-back center hood seam (smooth TubeGeometry hugging outer shell!)
+    const rearSeamCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.312, -0.092),
+      new THREE.Vector3(0, 0.344, 0.018),
+      new THREE.Vector3(0, 0.304, 0.148),
+      new THREE.Vector3(0, 0.196, 0.214),
+      new THREE.Vector3(0, 0.068, 0.172),
+    ]);
+    const hoodSeam = new THREE.Mesh(
+      new THREE.TubeGeometry(rearSeamCurve, 22, 0.0065, 8, false),
+      this.secondaryClothMat
+    );
     this.hoodGroup.add(hoodSeam);
+
+    this.hoodGroup.visible = false;
     this.headGroup.add(this.hoodGroup);
+
+    // -------------------------------------------------------------------------
+    // SCULPTED 3D SUDANESE IMMA (العمامة السودانية الأصيلة)
+    // Layered coiled linen turban wraps + domed crown + crisp overlapping diagonal folds
+    // Matches BOTH reference images (Snow White Imma for Mohammed/Ali, Striped Heritage Imma for Omar!)
+    // -------------------------------------------------------------------------
+    const addImmaMesh = (geo: THREE.BufferGeometry, pos: [number, number, number], rot: [number, number, number], scale: [number, number, number]) => {
+      const m = new THREE.Mesh(geo, this.immaWhiteMat);
+      m.position.set(pos[0], pos[1], pos[2]);
+      m.rotation.set(rot[0], rot[1], rot[2]);
+      m.scale.set(scale[0], scale[1], scale[2]);
+      m.castShadow = true;
+      this.immaGroup.add(m);
+      this.immaMeshes.push(m);
+      return m;
+    };
+
+    // Inner cushioned crown dome resting neatly above brow & nape hairline
+    addImmaMesh(
+      new THREE.SphereGeometry(0.154, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.62),
+      [0, 0.228, 0.008],
+      [0.08, 0, 0],
+      [1.08, 0.92, 1.1]
+    );
+
+    // Lower primary wrap coil hugging around temples and back of skull
+    addImmaMesh(
+      new THREE.TorusGeometry(0.146, 0.044, 14, 32),
+      [0, 0.244, 0.006],
+      [Math.PI / 2 + 0.08, 0, 0],
+      [1.06, 1.09, 0.96]
+    );
+
+    // Mid overlapping diagonal wrap coil #1 (sweeping left-to-right upward)
+    addImmaMesh(
+      new THREE.TorusGeometry(0.142, 0.042, 14, 32),
+      [0.005, 0.276, 0.005],
+      [Math.PI / 2 + 0.22, 0.16, 0.12],
+      [1.08, 1.1, 0.92]
+    );
+
+    // Mid overlapping diagonal wrap coil #2 (counter-crossed fold for authentic wrapped look!)
+    addImmaMesh(
+      new THREE.TorusGeometry(0.136, 0.04, 14, 32),
+      [-0.006, 0.296, 0.008],
+      [Math.PI / 2 - 0.18, -0.15, -0.1],
+      [1.05, 1.07, 0.92]
+    );
+
+    // Upper sculpted crown fold coil completing the rounded Sudanese Imma silhouette
+    addImmaMesh(
+      new THREE.TorusGeometry(0.106, 0.038, 12, 28),
+      [0, 0.328, 0.006],
+      [Math.PI / 2 + 0.12, 0.1, 0.06],
+      [1.06, 1.06, 0.88]
+    );
+
+    // Soft top tuck cap so crown never shows a hollow hole from elevated camera angle
+    addImmaMesh(
+      new THREE.SphereGeometry(0.118, 20, 14),
+      [0, 0.332, 0.008],
+      [0, 0, 0],
+      [1.06, 0.56, 1.06]
+    );
+
+    // Sculpted rear tucked cotton fold & short authentic Sudanese Azaba tail (عذبة العمامة)
+    addImmaMesh(
+      new THREE.CapsuleGeometry(0.034, 0.095, 8, 12),
+      [0.038, 0.268, 0.146],
+      [0.18, 0.24, -0.92],
+      [1.04, 1.02, 0.74]
+    );
+    addImmaMesh(
+      new THREE.CapsuleGeometry(0.028, 0.115, 8, 12),
+      [0.056, 0.195, 0.156],
+      [0.22, 0.12, -0.28],
+      [1.1, 1.0, 0.56]
+    );
+
+    this.immaGroup.position.set(0, -0.01, 0);
+    this.immaGroup.scale.setScalar(1.1);
+    this.immaGroup.visible = true;
+    this.headGroup.add(this.immaGroup);
+
+    // -------------------------------------------------------------------------
+    // SCULPTED 3D EMBROIDERED SUDANESE TAGIA SKULLCAP (الطاقية السودانية المطرزة)
+    // Authentic flat-topped cylindrical Sudanese embroidered cap worn with Sadiriya
+    // or modern Khartoum streetwear for rich male wardrobe variety!
+    // -------------------------------------------------------------------------
+    const tagiaBand = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.154, 0.157, 0.112, 26),
+      this.sudaneseTagiaMat
+    );
+    tagiaBand.position.set(0, 0.264, 0.006);
+    tagiaBand.scale.set(1.03, 1.0, 1.06);
+    tagiaBand.castShadow = true;
+    this.tagiaGroup.add(tagiaBand);
+
+    const tagiaCrown = new THREE.Mesh(
+      new THREE.SphereGeometry(0.154, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.44),
+      this.tagiaCrownMat
+    );
+    tagiaCrown.position.set(0, 0.296, 0.006);
+    tagiaCrown.scale.set(1.03, 0.42, 1.06);
+    this.tagiaGroup.add(tagiaCrown);
+
+    const tagiaRim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.156, 0.01, 8, 28),
+      this.sudaneseGoldMat
+    );
+    tagiaRim.rotation.x = Math.PI / 2;
+    tagiaRim.position.set(0, 0.21, 0.006);
+    tagiaRim.scale.set(1.03, 1.06, 1.0);
+    this.tagiaGroup.add(tagiaRim);
+
+    this.tagiaGroup.visible = false;
+    this.headGroup.add(this.tagiaGroup);
 
     // Sculpted ergonomic athletic backpack (optional, mounted on upperChest posterior +Z)
     this.backpackGroup.position.set(0, 0.09, 0.195);
@@ -2175,6 +3788,24 @@ export class PlayerCharacter {
       this.hoverboardGroup.add(sidePin);
     });
 
+    // Subtle golden Nubian/Sudanese diamond inlays along the Sapphire Blue hoverboard deck
+    const nubianGoldMat = new THREE.MeshStandardMaterial({
+      color: 0xf4c430,
+      emissive: 0xb45309,
+      emissiveIntensity: 0.35,
+      roughness: 0.28,
+      metalness: 0.72,
+    });
+    [-0.36, 0, 0.36].forEach((dz) => {
+      const diamond = new THREE.Mesh(
+        new THREE.BoxGeometry(0.085, 0.007, 0.085),
+        nubianGoldMat
+      );
+      diamond.rotation.y = Math.PI / 4;
+      diamond.position.set(0, HOVERBOARD_DECK_TOP_Y + 0.0035, dz);
+      this.hoverboardGroup.add(diamond);
+    });
+
     // Sculpted upturned aerodynamic nose & tail kicktails (visible silhouette during Ollie jumps!)
     const kickShape = new THREE.Shape();
     kickShape.moveTo(-0.18, 0);
@@ -2617,6 +4248,7 @@ export class PlayerCharacter {
     deltoid.scale.set(0.92, 1.04, 0.94);
     deltoid.castShadow = true;
     shoulder.add(deltoid);
+    this.upperArmSleeveMeshes.push(deltoid);
 
     const shortSleeveUpper = new THREE.Mesh(
       new THREE.CylinderGeometry(0.056, 0.051, 0.132, 12),
@@ -2625,6 +4257,17 @@ export class PlayerCharacter {
     shortSleeveUpper.position.y = -0.068;
     shortSleeveUpper.castShadow = true;
     shoulder.add(shortSleeveUpper);
+    this.upperArmSleeveMeshes.push(shortSleeveUpper);
+
+    // Crisp athletic track-jacket outer sleeve racing stripe (upper arm, visible ONLY on athletic_jacket!)
+    const upperSleeveStripe = new THREE.Mesh(
+      new THREE.BoxGeometry(0.01, 0.24, 0.02),
+      this.vestTrimMat
+    );
+    upperSleeveStripe.position.set(sideSign * 0.05, -0.128, 0);
+    upperSleeveStripe.visible = false;
+    shoulder.add(upperSleeveStripe);
+    this.jacketSleeveStripeMeshes.push(upperSleeveStripe);
 
     // Crisp short-sleeve contrast cuff (generous crisp white cuff matching reference!)
     const shortSleeveCuff = new THREE.Mesh(
@@ -2635,7 +4278,38 @@ export class PlayerCharacter {
     shoulder.add(shortSleeveCuff);
     this.shortSleeveCuffMeshes.push(shortSleeveCuff);
 
-    // Lower bicep (bare skin on short-sleeve tee, primary cloth on long-sleeve jacket)
+    // Authentic Wide Flared Sudanese Jalabiya / Embroidered Tunic Sleeve (أكمام الجلابية الواسعة)
+    const jalabiyaSleeve = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.066, 0.088, 0.22, 16, 1, true),
+      this.jalabiyaMat
+    );
+    jalabiyaSleeve.position.set(sideSign * 0.004, -0.112, 0);
+    jalabiyaSleeve.castShadow = true;
+    jalabiyaSleeve.visible = false;
+    shoulder.add(jalabiyaSleeve);
+    this.jalabiyaSleeveMeshes.push(jalabiyaSleeve);
+
+    const jalabiyaSleeveCap = new THREE.Mesh(
+      new THREE.SphereGeometry(0.068, 14, 12),
+      this.jalabiyaMat
+    );
+    jalabiyaSleeveCap.scale.set(0.98, 1.06, 0.98);
+    jalabiyaSleeveCap.castShadow = true;
+    jalabiyaSleeveCap.visible = false;
+    shoulder.add(jalabiyaSleeveCap);
+    this.jalabiyaSleeveMeshes.push(jalabiyaSleeveCap);
+
+    const jalabiyaSleeveHem = new THREE.Mesh(
+      new THREE.TorusGeometry(0.086, 0.0085, 8, 18),
+      this.jalabiyaMat
+    );
+    jalabiyaSleeveHem.rotation.x = Math.PI / 2;
+    jalabiyaSleeveHem.position.set(sideSign * 0.004, -0.22, 0);
+    jalabiyaSleeveHem.visible = false;
+    shoulder.add(jalabiyaSleeveHem);
+    this.jalabiyaSleeveMeshes.push(jalabiyaSleeveHem);
+
+    // Lower bicep (bare skin on short-sleeve tee & sleeveless racing vest, primary cloth on jacket/hoodie)
     const lowerBicep = new THREE.Mesh(
       new THREE.CylinderGeometry(0.048, 0.044, 0.125, 14),
       this.skinMat
@@ -2667,11 +4341,21 @@ export class PlayerCharacter {
     elbow.add(forearm);
     this.bareArmMeshes.push(forearm);
 
+    // Athletic track-jacket forearm racing stripe (visible ONLY on athletic_jacket!)
+    const forearmStripe = new THREE.Mesh(
+      new THREE.BoxGeometry(0.009, 0.21, 0.018),
+      this.vestTrimMat
+    );
+    forearmStripe.position.set(sideSign * 0.04, -0.114, 0);
+    forearmStripe.visible = false;
+    elbow.add(forearmStripe);
+    this.jacketSleeveStripeMeshes.push(forearmStripe);
+
     const cuff = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.04, 0.038, 0.034, 12),
+      new THREE.CylinderGeometry(0.042, 0.04, 0.044, 14),
       this.secondaryClothMat
     );
-    cuff.position.y = -0.23;
+    cuff.position.y = -0.226;
     elbow.add(cuff);
     this.longSleeveCuffMeshes.push(cuff);
 
@@ -2731,6 +4415,18 @@ export class PlayerCharacter {
     thigh.castShadow = true;
     hip.add(thigh);
 
+    // Wide flowing Sudanese Sirwal thigh volume (shown on «عالله» outfit!)
+    const wideSirwalThigh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.132, 0.118, 0.41, 16),
+      this.pantsMat
+    );
+    wideSirwalThigh.position.set(0, -0.205, 0.004);
+    wideSirwalThigh.scale.set(1.06, 1, 1.14);
+    wideSirwalThigh.castShadow = true;
+    wideSirwalThigh.visible = false;
+    hip.add(wideSirwalThigh);
+    this.wideSirwalMeshes.push(wideSirwalThigh);
+
     // Optional outer-thigh Cargo Pocket with Flap (shown on Ali's beige cargo pants matching reference!)
     const sideSign = xPos < 0 ? -1 : 1;
     const cargoPocket = new THREE.Group();
@@ -2778,6 +4474,18 @@ export class PlayerCharacter {
     lowerShin.position.set(0, -0.282, 0.0);
     lowerShin.castShadow = true;
     knee.add(lowerShin);
+
+    // Wide flowing Sudanese Sirwal calf drape tapering smoothly into gathered ankle cuff (shown on «عالله»!)
+    const wideSirwalCalf = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.114, 0.082, 0.375, 16),
+      this.pantsMat
+    );
+    wideSirwalCalf.position.set(0, -0.185, 0.004);
+    wideSirwalCalf.scale.set(1.06, 1, 1.12);
+    wideSirwalCalf.castShadow = true;
+    wideSirwalCalf.visible = false;
+    knee.add(wideSirwalCalf);
+    this.wideSirwalMeshes.push(wideSirwalCalf);
 
     // Softly bunched/gathered denim ankle cuff folds draping naturally over sneaker collar (matching reference!)
     const bunchedFoldUpper = new THREE.Mesh(
@@ -3001,137 +4709,231 @@ export class PlayerCharacter {
 
   public applyCustomization(c: CharacterCustomization): void {
     this.restoreShadowMaterials();
-    this.primaryClothMat.color.set(c.primaryColor);
-    this.secondaryClothMat.color.set(c.primaryColor).multiplyScalar(0.8);
-    this.accentTrimMat.color.set(c.accentColor);
-    this.pantsMat.color.set(c.pantsColor);
-    this.pantsDetailMat.color.set(c.pantsColor).multiplyScalar(0.76);
-    this.shoeMat.color.set(c.shoeColor);
-    this.skinMat.color.set(c.skinColor || '#e4ad84');
-    this.skinShadowMat.color
-      .set(c.skinColor || '#e4ad84')
-      .multiplyScalar(0.76);
-    this.hairMat.color.set(c.hairColor || '#2d1a0f');
-    this.hairFadeMat.color
-      .set(c.hairColor || '#2d1a0f')
-      .lerp(new THREE.Color(c.skinColor || '#e4ad84'), 0.2);
 
-    const isShortTee = c.outfitStyle === 'short_sleeve_tee';
-    const isAliPolo = isShortTee && c.characterId === 'ali';
-    this.shirtStripeGroup.visible = isShortTee && Boolean(c.shirtStripeColor);
+    // -------------------------------------------------------------------------
+    // AUTHENTIC SUDANESE MALE WARDROBE & UNIFIED ACCESSORIES (Strictly Male!)
+    // 4 Clear Outfits:
+    //   1. short_sleeve_tee -> جلابية (Sudanese Jalabiya + Shal + Sirwal)
+    //   2. runner_vest      -> جلابية وسديري (White Jalabiya + Embroidered Sadiriya Vest)
+    //   3. athletic_jacket  -> عالله (Loose Mid-Thigh Sudanese Tunic + Wide Sleeves + Wide Sirwal)
+    //   4. modest_hoodie    -> بنطال مع فنيلة سادة (Clean Solid Plain Short-Sleeve Tee + Pants)
+    // Unified Single-Choice Accessories:
+    //   imma | tagia | headband | sunglasses | medical_glasses | low_cap | round_shades
+    //   All tinted live by `c.accessoryColor`!
+    // -------------------------------------------------------------------------
+    const isJalabiyaOnly = c.outfitStyle === 'short_sleeve_tee';
+    const isJalabiyaSadiriya = c.outfitStyle === 'runner_vest';
+    const isAlallah = c.outfitStyle === 'athletic_jacket';
+    const isPlainTeePants = c.outfitStyle === 'modest_hoodie';
+
+    const useJalabiya = isJalabiyaOnly || isJalabiyaSadiriya;
+    const useSadiriya = isJalabiyaSadiriya;
+
+    // Authentic warm Sudanese brown skin tone & crisp black hair per male character
+    const sudaneseSkinHex =
+      c.characterId === 'omar'
+        ? '#462614'
+        : c.characterId === 'ali'
+        ? '#6b3e24'
+        : '#5a331d';
+    const sudaneseHairHex = '#120f0e';
+
+    this.skinMat.color.set(sudaneseSkinHex);
+    this.skinShadowMat.color.set(sudaneseSkinHex).multiplyScalar(0.74);
+    this.hairMat.color.set(sudaneseHairHex);
+    this.hairFadeMat.color
+      .set(sudaneseHairHex)
+      .lerp(new THREE.Color(sudaneseSkinHex), 0.22);
+
+    // Direct WYSIWYG garment coloring honoring every chosen color swatch
+    const primaryHex = c.primaryColor || '#f8fafc';
+    const pantsHex = c.pantsColor || '#f8fafc';
+    const shoeHex = c.shoeColor || '#1b1f26';
+
+    // On Jalabiya + Sadiriya, keep the underlying Jalabiya crisp white while `primaryColor` colors the Sadiriya vest!
+    const jalabiyaBaseHex = isJalabiyaSadiriya ? '#fafbfd' : primaryHex;
+    this.jalabiyaMat.color.set(jalabiyaBaseHex);
+    this.jalabiyaTrimMat.color.set(jalabiyaBaseHex).multiplyScalar(0.9);
+
+    this.primaryClothMat.color.set(primaryHex);
+    this.secondaryClothMat.color.set(primaryHex).multiplyScalar(0.84);
+    this.accentTrimMat.color.set(c.accentColor || primaryHex);
+    this.pantsMat.color.set(pantsHex);
+    this.pantsDetailMat.color.set(pantsHex).multiplyScalar(0.84);
+    this.shoeMat.color.set(shoeHex);
+
+    // Sadiriya vest color (if player selects crisp white while over white Jalabiya, warm ivory-pearl keeps vest distinct)
+    const sadiriyaHex =
+      primaryHex.toLowerCase() === '#f8fafc' ? '#e7decb' : primaryHex;
+    this.vestShellMat.color.set(sadiriyaHex);
+
+    const primaryLum =
+      this.primaryClothMat.color.r * 0.299 +
+      this.primaryClothMat.color.g * 0.587 +
+      this.primaryClothMat.color.b * 0.114;
+    this.vestUnderTeeMat.color.set(primaryLum < 0.18 ? '#d5dce6' : '#1b222c');
+
+    this.shirtStripeGroup.visible = false;
     if (c.shirtStripeColor) {
       this.shirtStripeMat.color.set(c.shirtStripeColor);
     }
+    // Plain tee hem & collar match primary tee color seamlessly (100% solid plain shirt!)
     this.cuffTrimMat.color.set(
-      isShortTee ? c.cuffColor || c.primaryColor : c.primaryColor
+      useJalabiya || isAlallah ? jalabiyaBaseHex : primaryHex
     );
-    this.jacketDetailsGroup.visible = !isShortTee;
 
-    // Bare teen forearms on short-sleeve T-shirt; full sleeves on jacket/hoodie/vest
-    const armMat = isShortTee ? this.skinMat : this.primaryClothMat;
+    // Assign base torso & upper-arm sleeve materials cleanly
+    const baseGarmentMat =
+      useJalabiya || isAlallah ? this.jalabiyaMat : this.primaryClothMat;
+    for (const mesh of this.torsoBaseMeshes) {
+      mesh.material = baseGarmentMat;
+    }
+    for (const mesh of this.upperArmSleeveMeshes) {
+      mesh.material = baseGarmentMat;
+    }
+
+    // All 4 outfits show bare Sudanese forearms cleanly (wide sleeves on Jalabiya/Sadiriya/Alallah, short sleeves on plain tee)
     for (const mesh of this.bareArmMeshes) {
-      mesh.material = armMat;
+      mesh.material = this.skinMat;
     }
     for (const cuff of this.shortSleeveCuffMeshes) {
-      cuff.visible = isShortTee;
+      cuff.visible = false;
     }
     for (const cuff of this.longSleeveCuffMeshes) {
-      cuff.visible = !isShortTee;
+      cuff.visible = false;
+    }
+    for (const stripe of this.jacketSleeveStripeMeshes) {
+      stripe.visible = false;
     }
     for (const cargo of this.cargoPocketMeshes) {
-      cargo.visible = c.characterId === 'ali';
+      cargo.visible = false;
     }
 
-    this.vestOverlay.visible = c.outfitStyle === 'runner_vest';
-    this.poloCollarGroup.visible = isAliPolo;
-    this.collarRing.visible = c.outfitStyle !== 'runner_vest' && !isAliPolo;
+    // Wide flared Sudanese sleeves on Jalabiya, Jalabiya+Sadiriya & Alallah (hidden on Plain Tee)
+    for (const sMesh of this.jalabiyaSleeveMeshes) {
+      sMesh.visible = useJalabiya || isAlallah;
+      sMesh.material = this.jalabiyaMat;
+    }
+
+    // Wide flowing Sudanese Sirwal legs on «عالله» outfit
+    for (const sirwalMesh of this.wideSirwalMeshes) {
+      sirwalMesh.visible = isAlallah;
+    }
+
+    // Toggle the 4 distinct 3D garment layers cleanly
+    this.jalabiyaUpperGroup.visible = useJalabiya;
+    this.jalabiyaLowerGroup.visible = useJalabiya;
+    this.jalabiyaSkirtGroup.visible = useJalabiya;
+    this.sudaneseShalGroup.visible = isJalabiyaOnly;
+
+    this.sadiriyaUpperGroup.visible = useSadiriya;
+    this.sadiriyaLowerGroup.visible = useSadiriya;
+
+    this.alallahUpperGroup.visible = isAlallah;
+    this.alallahLowerGroup.visible = isAlallah;
+    this.alallahSkirtGroup.visible = isAlallah;
+
+    // Hide legacy athletic jacket, racing vest & hoodie layers completely
+    this.jacketDetailsGroup.visible = false;
+    this.jacketLowerGroup.visible = false;
+    this.vestOverlay.visible = false;
+    this.vestLowerGroup.visible = false;
+    this.hoodieBodyGroup.visible = false;
+    this.hoodieLowerGroup.visible = false;
+    this.poloCollarGroup.visible = false;
+    this.collarRing.visible = isPlainTeePants;
 
     this.userWantsBackpack = c.backpack !== 'none';
-    this.backpackGroup.visible = this.userWantsBackpack && !this.jetpackGroup.visible;
+    this.backpackGroup.visible =
+      this.userWantsBackpack && !this.jetpackGroup.visible;
     if (c.backpack === 'slim_pack') {
       this.backpackGroup.scale.set(0.86, 0.88, 0.74);
     } else if (c.backpack === 'sport_bag') {
       this.backpackGroup.scale.set(1.06, 1.05, 1.08);
     }
 
-    // Hair style switching (Omar's curly coily hair vs stylized tousled hair)
+    // -------------------------------------------------------------------------
+    // UNIFIED SINGLE-CHOICE ACCESSORIES + FULL «لون الإكسسوار» TINTING
+    // Imma & Tagia live directly in Accessories alongside Black Headband,
+    // Sunglasses, Opaque Medical Glasses, Low Cap & Round Shades.
+    // Ski Goggles & Sport Visor are permanently removed.
+    // -------------------------------------------------------------------------
+    const rawAcc = c.accessory;
+    const effAccessory =
+      !rawAcc || rawAcc === 'none' || rawAcc === 'hood_up' || rawAcc === 'sport_cap'
+        ? 'imma'
+        : rawAcc;
+
+    const showImma = effAccessory === 'imma';
+    const showTagia = effAccessory === 'tagia';
+    const showHeadband = effAccessory === 'headband';
+    const showLowCap = effAccessory === 'low_cap';
+    const showSunglasses = effAccessory === 'sunglasses';
+    const showMedGlasses = effAccessory === 'medical_glasses';
+    const showRoundShades = effAccessory === 'round_shades';
+
+    // Apply player-selected Accessory Color across EVERY accessory!
+    const accColorHex =
+      c.accessoryColor ||
+      (showHeadband || showSunglasses || showMedGlasses || showRoundShades
+        ? '#181a1f'
+        : '#f8fafc');
+
+    this.immaWhiteMat.color.set(accColorHex);
+    this.sudaneseTagiaMat.color.set(accColorHex);
+    this.tagiaCrownMat.color.set(accColorHex);
+    this.headbandMat.color.set(accColorHex);
+    this.lowCapMat.color.set(accColorHex);
+    this.lowCapClaspMat.color.set(accColorHex).multiplyScalar(0.65);
+    this.glassesFrameMat.color.set(accColorHex);
+    this.medFrameMat.color.set(accColorHex);
+    this.roundRimMat.color.set(accColorHex);
+
+    for (const m of this.immaMeshes) {
+      m.material = this.immaWhiteMat;
+    }
+
+    this.immaGroup.visible = showImma;
+    this.tagiaGroup.visible = showTagia;
+    this.headbandGroup.visible = showHeadband;
+    this.lowCapGroup.visible = showLowCap;
+    this.sunglassesGroup.visible = showSunglasses;
+    this.sunglassesGroup.scale.setScalar(1.0);
+    this.sunglassesGroup.position.set(0, 0, 0);
+    this.medicalGlassesGroup.visible = showMedGlasses;
+    this.medicalGlassesGroup.scale.setScalar(1.0);
+    this.medicalGlassesGroup.position.set(0, 0, 0);
+    this.roundShadesGroup.visible = showRoundShades;
+
+    // Permanently hide removed accessories & unused hoodie/sport cap headwear
+    this.sportVisorGroup.visible = false;
+    this.skiGogglesGroup.visible = false;
+    this.capGroup.visible = false;
+    this.hoodGroup.visible = false;
+
+    // Dynamic hair crown adaptation:
+    // Tuck top crown hair neatly inside Imma, Tagia & Low Cap; display full Sudanese hair with Headband & Glasses!
     const isCurly = c.hairStyle === 'curly_short';
-    const showHood =
-      c.accessory === 'hood_up' || c.outfitStyle === 'modest_hoodie';
-    const wearingCap =
-      !showHood && (c.accessory === 'low_cap' || c.accessory === 'sport_cap');
+    const coversCrown = showImma || showTagia || showLowCap;
 
     this.curlyHairGroup.visible = isCurly;
-    this.curlyHairGroup.scale.setScalar(1.13);
-    this.curlyHairGroup.position.set(0, -0.015, 0);
+    this.curlyHairGroup.scale.setScalar(coversCrown ? 1.04 : 1.0);
+    this.curlyHairGroup.position.set(0, coversCrown ? -0.02 : 0, 0);
     for (const topCurl of this.curlyHairTopMeshes) {
-      topCurl.visible = !wearingCap && !showHood;
+      topCurl.visible = !coversCrown;
     }
 
     this.shortCombedHairGroup.visible = !isCurly;
-    this.shortCrownDomeMesh.visible = !wearingCap && !showHood;
+    this.shortCrownDomeMesh.visible = !coversCrown;
     for (const crownMesh of this.shortHairCrownMeshes) {
-      crownMesh.visible = !wearingCap && !showHood;
+      crownMesh.visible = !coversCrown;
     }
 
-    // Character-coordinated Baseball Cap colors matching the reference sheet:
-    // Ali (Blue/White Tee + Beige Pants) -> Warm Sand Beige cap; Mohammed & Omar -> Matte Charcoal Black cap
-    if (c.characterId === 'ali') {
-      this.lowCapMat.color.set('#d8cab4');
-      this.lowCapClaspMat.color.set('#b39f82');
-    } else {
-      this.lowCapMat.color.set('#1c2026');
-      this.lowCapClaspMat.color.set('#101317');
-    }
-
-    // Eye-hiding accessories fitted snugly per hair style (zero clipping, zero floating, zero eye exposure)
-    this.hoodGroup.visible = showHood;
-    this.hoodGroup.scale.setScalar(1.12);
-
-    this.sunglassesGroup.visible = !showHood && c.accessory === 'sunglasses';
-    this.sunglassesGroup.scale.setScalar(1.0);
-    this.sunglassesGroup.position.set(0, 0, 0);
-
-    this.medicalGlassesGroup.visible =
-      !showHood && c.accessory === 'medical_glasses';
-    this.medicalGlassesGroup.scale.setScalar(1.0);
-    this.medicalGlassesGroup.position.set(0, 0, 0);
-
-    this.headbandGroup.visible = !showHood && c.accessory === 'headband';
-    this.headbandGroup.scale.setScalar(isCurly ? 1.03 : 1.0);
-    this.headbandGroup.position.set(0, 0, 0);
-
-    this.lowCapGroup.visible = !showHood && c.accessory === 'low_cap';
-    this.lowCapGroup.scale.setScalar(isCurly ? 1.04 : 1.01);
-    this.lowCapGroup.position.set(0, isCurly ? 0.004 : -0.002, 0);
-
-    this.capGroup.visible = !showHood && c.accessory === 'sport_cap';
-    this.capGroup.scale.setScalar(1.13);
-    this.capGroup.position.set(0, -0.014, 0);
-
-    // Hoverboard color styling
-    const boardStyle = c.hoverboardStyle || 'emerald_glide';
-    if (boardStyle === 'golden_sand') {
-      this.hoverboardDeckMat.color.setHex(0x8b6a2c);
-      this.hoverboardTrimMat.color.setHex(0xfbbf24);
-      this.hoverboardTrimMat.emissive.setHex(0xb45309);
-      this.hoverboardGlowMat.color.setHex(0xfde68a);
-    } else if (boardStyle === 'sapphire_aero') {
-      this.hoverboardDeckMat.color.setHex(0x1e3a5f);
-      this.hoverboardTrimMat.color.setHex(0x38bdf8);
-      this.hoverboardTrimMat.emissive.setHex(0x0284c7);
-      this.hoverboardGlowMat.color.setHex(0x7dd3fc);
-    } else if (boardStyle === 'crimson_spark') {
-      this.hoverboardDeckMat.color.setHex(0x5c242b);
-      this.hoverboardTrimMat.color.setHex(0xf97316);
-      this.hoverboardTrimMat.emissive.setHex(0xc2410c);
-      this.hoverboardGlowMat.color.setHex(0xfdba74);
-    } else {
-      this.hoverboardDeckMat.color.setHex(0x0f5c4e);
-      this.hoverboardTrimMat.color.setHex(0x34d399);
-      this.hoverboardTrimMat.emissive.setHex(0x059669);
-      this.hoverboardGlowMat.color.setHex(0x2dd4bf);
-    }
+    // Hoverboard color styling locked to Sapphire Aero («أزرق الياقوت»)
+    this.hoverboardDeckMat.color.setHex(0x1e3a5f);
+    this.hoverboardTrimMat.color.setHex(0x38bdf8);
+    this.hoverboardTrimMat.emissive.setHex(0x0284c7);
+    this.hoverboardGlowMat.color.setHex(0x7dd3fc);
   }
 
   private triggerAirWave(colorHex: number, innerHex: number, localY: number, duration: number): void {
@@ -3451,6 +5253,8 @@ export class PlayerCharacter {
     this.bodyPivot.position.set(0, 0, 0);
     this.bodyPivot.rotation.set(0, 0, 0);
     this.hips.rotation.set(0, 0, 0);
+    this.hoverboardGroup.visible = false;
+    this.jetpackGroup.visible = false;
   }
 
   public triggerDoubleJumpBoost(): void {
@@ -3762,14 +5566,14 @@ export class PlayerCharacter {
           }
         }
         this.slideSparkCooldown -= dt;
-        if (this.slideSparkCooldown <= 0 && this.rollProgress > 0.14 && this.rollProgress < 0.82) {
-          this.slideSparkCooldown = this.isDiveRoll ? 0.075 : 0.11;
+        if (this.slideSparkCooldown <= 0 && this.rollProgress > 0.18 && this.rollProgress < 0.8) {
+          this.slideSparkCooldown = this.isDiveRoll ? 0.12 : 0.17;
           onSlideSpark?.();
         }
       } else {
         this.slideSparkCooldown -= dt;
-        if (this.slideSparkCooldown <= 0 && this.rollProgress < 0.88) {
-          this.slideSparkCooldown = 0.065;
+        if (this.slideSparkCooldown <= 0 && this.rollProgress < 0.82) {
+          this.slideSparkCooldown = 0.14;
           onSlideSpark?.();
         }
       }
@@ -3922,6 +5726,7 @@ export class PlayerCharacter {
       const env = Math.sin(rT * Math.PI);
       const isSlide = this.activeRollVariant === 'R4';
       const isBarrel = this.activeRollVariant === 'R2';
+      const vfxScale = MOTION_CONFIG.roll.vfxIntensityScale;
       const primaryRollHex = this.isDiveRoll
         ? 0xfde047
         : isBarrel
@@ -3930,58 +5735,59 @@ export class PlayerCharacter {
         ? 0xfbbf24
         : 0xe0f2fe;
 
-      // Primary sagittal / barrel spin arc
-      this.spinTrailArc.visible = !isSlide && env > 0.04;
+      // Primary sagittal / barrel spin arc (subtler opacity; hidden on classic R4 slide)
+      this.spinTrailArc.visible = !isSlide && env > 0.05;
       this.spinTrailArc.position.set(0, GAME_TUNING.roll.comHeightY, 0);
-      this.spinTrailArc.scale.setScalar(0.92 + env * 0.24);
+      this.spinTrailArc.scale.setScalar(0.86 + env * 0.18);
       if (isBarrel) {
         this.spinTrailArc.rotation.set(0, Math.PI / 2, this.rollBarrelDir * rT * Math.PI * 2.4);
       } else {
         this.spinTrailArc.rotation.set(-rT * Math.PI * 2.35, 0, 0);
       }
       this.spinTrailMat.color.setHex(primaryRollHex);
-      this.spinTrailMat.opacity = env * (this.isDiveRoll ? 0.74 : 0.62);
+      this.spinTrailMat.opacity = env * (this.isDiveRoll ? 0.64 : 0.52) * vfxScale;
 
-      // Additional Roll VFX 1: Swirling ground-level wind vortex ring
-      this.rollVortexRing.visible = env > 0.04;
-      this.rollVortexRing.position.set(0, 0.2 + env * 0.08, 0.05);
+      // Roll VFX 1: Lighter ground-level wind vortex ring (omitted on classic R4 low slide)
+      this.rollVortexRing.visible = !isSlide && env > 0.06;
+      this.rollVortexRing.position.set(0, 0.2 + env * 0.06, 0.05);
       this.rollVortexRing.rotation.set(
         isBarrel ? 0.28 : 0.14,
-        (isBarrel ? this.rollBarrelDir : 1) * rT * Math.PI * 3.8,
+        (isBarrel ? this.rollBarrelDir : 1) * rT * Math.PI * 3.4,
         isBarrel ? this.rollBarrelDir * 0.24 : 0
       );
-      this.rollVortexRing.scale.setScalar(0.74 + env * 0.56);
+      this.rollVortexRing.scale.setScalar(0.68 + env * 0.42);
       this.rollVortexMat.color.setHex(this.isDiveRoll ? 0xfef08a : isBarrel ? 0x7dd3fc : 0xf1f5f9);
-      this.rollVortexMat.opacity = env * (this.isDiveRoll ? 0.68 : 0.52);
+      this.rollVortexMat.opacity = env * (this.isDiveRoll ? 0.56 : 0.42) * vfxScale;
 
-      // Additional Roll VFX 2: Twin flanking curved kinetic wind-slash ribbons
-      const showSlash = env > 0.05;
+      // Roll VFX 2: Lighter flanking curved wind-slash ribbons (omitted on classic R4 low slide)
+      const showSlash = !isSlide && env > 0.08;
       this.rollSlashArcA.visible = showSlash;
       this.rollSlashArcB.visible = showSlash;
       if (showSlash) {
-        const spinPhase = -rT * Math.PI * 2.8;
-        this.rollSlashArcA.position.set(-0.36, 0.44, 0.06);
+        const spinPhase = -rT * Math.PI * 2.6;
+        this.rollSlashArcA.position.set(-0.34, 0.44, 0.06);
         this.rollSlashArcA.rotation.set(spinPhase, 0.18, 0.16);
-        this.rollSlashArcA.scale.setScalar(0.72 + env * 0.28);
+        this.rollSlashArcA.scale.setScalar(0.64 + env * 0.22);
 
-        this.rollSlashArcB.position.set(0.36, 0.44, 0.06);
+        this.rollSlashArcB.position.set(0.34, 0.44, 0.06);
         this.rollSlashArcB.rotation.set(spinPhase + 0.85, -0.18, -0.16);
-        this.rollSlashArcB.scale.setScalar(0.72 + env * 0.28);
+        this.rollSlashArcB.scale.setScalar(0.64 + env * 0.22);
 
         this.rollSlashMat.color.setHex(primaryRollHex);
-        this.rollSlashMat.opacity = env * (this.isDiveRoll ? 0.64 : 0.48);
+        this.rollSlashMat.opacity = env * (this.isDiveRoll ? 0.54 : 0.4) * vfxScale;
       }
 
-      // Additional Roll VFX 3: Ground-hugging kinetic skid glow under the player
-      this.rollSkidGlowMesh.visible = env > 0.04;
-      this.rollSkidGlowMesh.position.set(0, (-heightAboveFloor + 0.045) / 1.02, 0.32 + rT * 0.22);
+      // Roll VFX 3: Subtle ground-hugging kinetic skid glow under the player
+      this.rollSkidGlowMesh.visible = env > 0.05;
+      this.rollSkidGlowMesh.position.set(0, (-heightAboveFloor + 0.045) / 1.02, 0.32 + rT * 0.18);
       this.rollSkidGlowMesh.scale.set(
-        0.85 + env * 0.45,
+        0.78 + env * 0.34,
         1,
-        0.75 + env * (isSlide ? 0.95 : 0.6)
+        0.68 + env * (isSlide ? 0.72 : 0.46)
       );
       this.rollSkidGlowMat.color.setHex(isBarrel ? 0x7dd3fc : 0xfde047);
-      this.rollSkidGlowMat.opacity = env * (isSlide || this.isDiveRoll ? 0.58 : 0.36);
+      this.rollSkidGlowMat.opacity =
+        env * (isSlide ? 0.38 : this.isDiveRoll ? 0.52 : 0.32) * vfxScale;
     } else {
       if (this.spinTrailArc.visible) this.spinTrailArc.visible = false;
       if (this.rollVortexRing.visible) this.rollVortexRing.visible = false;
@@ -4197,7 +6003,11 @@ export class PlayerCharacter {
     });
 
     this.hoverboardGroup.visible =
-      hasHoverboard && !hasFlight && action !== 'gameover' && action !== 'collision';
+      hasHoverboard &&
+      !hasFlight &&
+      action !== 'idle' &&
+      action !== 'gameover' &&
+      action !== 'collision';
     if (this.hoverboardGroup.visible) {
       // Board sits locked at local origin inside bodyPivot so Ollie pitch, carve roll,
       // yaw turn, and hover bob move board + rider together as ONE cohesive unit!
@@ -5473,6 +7283,100 @@ export class PlayerCharacter {
         0.18 + Math.sin(elapsed * (flutterFreq * 0.68) + 0.8) * (isActiveMotion ? 0.16 : 0.03);
     }
 
+    // Secondary dynamic billowing cloth animation on the Sudanese Jalabiya skirt
+    // Reacts smoothly to running stride, wind speed, jump/flight lift, roll/slide tuck & hoverboard stance!
+    if (this.jalabiyaSkirtGroup.visible) {
+      const strideWave = Math.sin(this.runPhase);
+      const doubleWave = Math.cos(this.runPhase * 2);
+      const flutter = Math.sin(elapsed * (12 + speedNorm * 6)) * (isActiveMotion ? 0.065 : 0.014);
+      const compactTuck = Math.min(1, wSlide * 0.95 + wHoverboardSlide * 0.78 + (this.jumpFlipActive ? 0.82 : 0));
+      const airLift = Math.min(1, wJump + wDoubleJump + wFlight * 1.15);
+
+      // Back panel billows heroically behind the runner when sprinting/flying (matching reference silhouette!)
+      const targetBackX =
+        isActiveMotion
+          ? (0.28 + speedNorm * 0.24 + airLift * 0.22 + doubleWave * 0.075 * wRun + flutter) *
+              (1 - compactTuck * 0.65)
+          : 0.06 + Math.sin(elapsed * 2.2) * 0.025;
+      const targetBackZ =
+        THREE.MathUtils.clamp(-lateralVelocity * 0.016, -0.18, 0.18) +
+        strideWave * 0.08 * wRun * (1 - compactTuck);
+
+      // Front panel swings gently ahead of striding knees to prevent leg clipping
+      const maxFrontHip = Math.max(0, p.lHipX, p.rHipX);
+      const targetFrontX =
+        -Math.max(0.08, maxFrontHip * 0.42 + wHoverboard * 0.16) * (1 - compactTuck * 0.55) -
+        flutter * 0.4;
+
+      // Side panels flare softly outward along the traditional Sudanese side slits
+      const sideFlare =
+        (isActiveMotion ? 0.14 + speedNorm * 0.11 + airLift * 0.14 : 0.04) *
+        (1 - compactTuck * 0.68);
+      const sideSway = strideWave * 0.06 * wRun;
+
+      this.jalabiyaBackFlap.rotation.x +=
+        (targetBackX - this.jalabiyaBackFlap.rotation.x) * jointLerp;
+      this.jalabiyaBackFlap.rotation.z +=
+        (targetBackZ - this.jalabiyaBackFlap.rotation.z) * jointLerp;
+      this.jalabiyaFrontFlap.rotation.x +=
+        (targetFrontX - this.jalabiyaFrontFlap.rotation.x) * jointLerp;
+      this.jalabiyaLeftFlap.rotation.z +=
+        (-sideFlare + sideSway - this.jalabiyaLeftFlap.rotation.z) * jointLerp;
+      this.jalabiyaRightFlap.rotation.z +=
+        (sideFlare + sideSway - this.jalabiyaRightFlap.rotation.z) * jointLerp;
+
+      // Slightly shorten skirt Y scale during tight ground rolls/crouch so fabric never scrapes floor
+      const targetSkirtY = 1 - compactTuck * 0.28;
+      this.jalabiyaSkirtGroup.scale.y +=
+        (targetSkirtY - this.jalabiyaSkirtGroup.scale.y) * jointLerp;
+
+      // Billowing Sudanese Shoulder Shal rear tail synced cleanly with sprint wind & turns
+      if (this.sudaneseShalGroup.visible) {
+        const shalLift =
+          (isActiveMotion
+            ? 0.22 + speedNorm * 0.28 + airLift * 0.24 + flutter * 1.15
+            : 0.05 + Math.sin(elapsed * 2.4) * 0.025) *
+          (1 - compactTuck * 0.62);
+        const shalSway =
+          THREE.MathUtils.clamp(-lateralVelocity * 0.018, -0.22, 0.22) +
+          strideWave * 0.07 * wRun;
+        this.sudaneseShalBackTail.rotation.x +=
+          (shalLift - this.sudaneseShalBackTail.rotation.x) * jointLerp;
+        this.sudaneseShalBackTail.rotation.z +=
+          (shalSway - this.sudaneseShalBackTail.rotation.z) * jointLerp;
+      }
+    }
+
+    // Secondary breezy cloth sway on the Sudanese «عالله» mid-thigh tunic hem
+    if (this.alallahSkirtGroup.visible) {
+      const strideWave = Math.sin(this.runPhase);
+      const flutter =
+        Math.sin(elapsed * (11 + speedNorm * 5)) * (isActiveMotion ? 0.05 : 0.012);
+      const compactTuck = Math.min(
+        1,
+        wSlide * 0.9 + wHoverboardSlide * 0.72 + (this.jumpFlipActive ? 0.78 : 0)
+      );
+      const airLift = Math.min(1, wJump + wDoubleJump + wFlight * 1.1);
+      const targetBackX = isActiveMotion
+        ? (0.2 + speedNorm * 0.2 + airLift * 0.18 + flutter) * (1 - compactTuck * 0.62)
+        : 0.04 + Math.sin(elapsed * 2.1) * 0.02;
+      const targetBackZ =
+        THREE.MathUtils.clamp(-lateralVelocity * 0.015, -0.15, 0.15) +
+        strideWave * 0.06 * wRun * (1 - compactTuck);
+      const maxFrontHip = Math.max(0, p.lHipX, p.rHipX);
+      const targetFrontX =
+        -Math.max(0.06, maxFrontHip * 0.36 + wHoverboard * 0.12) *
+          (1 - compactTuck * 0.52) -
+        flutter * 0.35;
+
+      this.alallahBackFlap.rotation.x +=
+        (targetBackX - this.alallahBackFlap.rotation.x) * jointLerp;
+      this.alallahBackFlap.rotation.z +=
+        (targetBackZ - this.alallahBackFlap.rotation.z) * jointLerp;
+      this.alallahFrontFlap.rotation.x +=
+        (targetFrontX - this.alallahFrontFlap.rotation.x) * jointLerp;
+    }
+
     // Subtle organic backpack secondary inertia blended smoothly with run weight
     const targetPackY = 0.09 + -runBounceC2 * 0.014 * wRun;
     const targetPackRotZ = THREE.MathUtils.clamp(-lateralVelocity * 0.008, -0.09, 0.09);
@@ -5514,9 +7418,12 @@ export class ChaserCharacter {
   private readonly shadowPoolTex: THREE.CanvasTexture;
   private readonly swirlTex: THREE.CanvasTexture;
   private readonly wispTex: THREE.CanvasTexture;
+  private readonly labelTex: THREE.CanvasTexture;
   private readonly shadowPoolMat: THREE.MeshBasicMaterial;
   private readonly swirlPoolMat: THREE.MeshBasicMaterial;
   private readonly corePoolMat: THREE.MeshBasicMaterial;
+  private readonly labelMat: THREE.SpriteMaterial;
+  private readonly labelSprite: THREE.Sprite;
   private readonly geometries: THREE.BufferGeometry[] = [];
 
   private visibilityAlpha = 0;
@@ -5525,6 +7432,7 @@ export class ChaserCharacter {
     this.shadowPoolTex = this.createCreepingShadowPoolTexture();
     this.swirlTex = this.createShadowTendrilSwirlTexture();
     this.wispTex = this.createSoftSmokeTexture();
+    this.labelTex = this.createGhaflaLabelTexture();
 
     this.shadowPoolMat = new THREE.MeshBasicMaterial({
       map: this.shadowPoolTex,
@@ -5650,6 +7558,20 @@ export class ChaserCharacter {
       });
     }
 
+    // Layer 6: Smoky «الغفلة» calligraphy nestled organically inside the creeping shadow mist
+    this.labelMat = new THREE.SpriteMaterial({
+      map: this.labelTex,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      fog: true,
+    });
+    this.labelSprite = new THREE.Sprite(this.labelMat);
+    this.labelSprite.position.set(0, 0.38, 0.06);
+    this.labelSprite.scale.set(1.56, 0.48, 1);
+    this.labelSprite.renderOrder = 8;
+    this.root.add(this.labelSprite);
+
     this.root.visible = false;
   }
 
@@ -5745,6 +7667,87 @@ export class ChaserCharacter {
     ctx.fillRect(0, 0, 128, 128);
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private createGhaflaLabelTexture(): THREE.CanvasTexture {
+    const width = 512;
+    const height = 168;
+    const c = document.createElement('canvas');
+    c.width = width;
+    c.height = height;
+    const ctx = c.getContext('2d')!;
+    ctx.clearRect(0, 0, width, height);
+
+    const cx = width * 0.5;
+    const cy = height * 0.54;
+
+    // Subtle organic shadow-mist veil underneath the letters (blends with ground shadow with zero hard oval edges)
+    const mistLobes = [
+      { ox: 0, oy: 12, rx: width * 0.34, ry: height * 0.32, a: 0.32 },
+      { ox: -68, oy: 18, rx: width * 0.18, ry: height * 0.24, a: 0.22 },
+      { ox: 68, oy: 16, rx: width * 0.18, ry: height * 0.24, a: 0.22 },
+    ];
+    for (const lobe of mistLobes) {
+      const g = ctx.createRadialGradient(
+        cx + lobe.ox,
+        cy + lobe.oy,
+        6,
+        cx + lobe.ox,
+        cy + lobe.oy,
+        lobe.rx
+      );
+      g.addColorStop(0, `rgba(10, 4, 20, ${lobe.a})`);
+      g.addColorStop(0.55, `rgba(38, 10, 42, ${lobe.a * 0.52})`);
+      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(cx + lobe.ox, cy + lobe.oy, lobe.rx, lobe.ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.direction = 'rtl';
+    ctx.font = '800 82px "Cairo", "Tajawal", "Noto Sans Arabic", system-ui, sans-serif';
+    ctx.lineJoin = 'round';
+
+    const labelText = 'الغفلة';
+
+    // Deep obsidian-violet smoky halo fusing the letterform into the shadow pool
+    ctx.save();
+    ctx.shadowColor = 'rgba(14, 4, 24, 0.85)';
+    ctx.shadowBlur = 22;
+    ctx.fillStyle = 'rgba(26, 8, 36, 0.65)';
+    ctx.fillText(labelText, cx, cy + 2);
+    ctx.restore();
+
+    // Soft muted dark-rose atmospheric contour (no harsh neon sticker ring)
+    ctx.save();
+    ctx.shadowColor = 'rgba(136, 28, 62, 0.55)';
+    ctx.shadowBlur = 14;
+    ctx.strokeStyle = 'rgba(18, 6, 26, 0.58)';
+    ctx.lineWidth = 4.5;
+    ctx.strokeText(labelText, cx, cy);
+    ctx.restore();
+
+    // Ethereal smoky fill: moonlit ash-lavender top dissolving gently into the dark shadow below
+    const fillGrad = ctx.createLinearGradient(cx, cy - 38, cx, cy + 44);
+    fillGrad.addColorStop(0, 'rgba(230, 218, 236, 0.88)');
+    fillGrad.addColorStop(0.48, 'rgba(184, 146, 176, 0.78)');
+    fillGrad.addColorStop(0.82, 'rgba(98, 44, 78, 0.56)');
+    fillGrad.addColorStop(1, 'rgba(24, 8, 32, 0.2)');
+    ctx.save();
+    ctx.shadowColor = 'rgba(176, 62, 102, 0.42)';
+    ctx.shadowBlur = 8;
+    ctx.fillStyle = fillGrad;
+    ctx.fillText(labelText, cx, cy);
+    ctx.restore();
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    tex.needsUpdate = true;
     return tex;
   }
 
@@ -5874,15 +7877,27 @@ export class ChaserCharacter {
       w.sprite.scale.set(ws * 1.25, ws * 0.62, 1);
       w.mat.opacity = this.visibilityAlpha * env * 0.44;
     }
+
+    // Smoky «الغفلة» phrase emerging smoothly out of the creeping ground shadow mist
+    const labelBob = Math.sin(elapsed * 3.2) * 0.035;
+    const labelDriftX = Math.sin(elapsed * 2.1) * 0.04;
+    const labelScale =
+      (overtaking ? 1.12 : 0.92 + clampedIntensity * 0.14) *
+      (1 + Math.sin(elapsed * 4.4) * 0.025);
+    this.labelSprite.position.set(labelDriftX, 0.38 + labelBob, 0.06);
+    this.labelSprite.scale.set(1.56 * labelScale, 0.48 * labelScale, 1);
+    this.labelMat.opacity = Math.min(0.84, this.visibilityAlpha * 0.86);
   }
 
   public dispose(): void {
     this.shadowPoolTex.dispose();
     this.swirlTex.dispose();
     this.wispTex.dispose();
+    this.labelTex.dispose();
     this.shadowPoolMat.dispose();
     this.swirlPoolMat.dispose();
     this.corePoolMat.dispose();
+    this.labelMat.dispose();
     for (const rb of this.ribbons) {
       rb.mat.dispose();
     }

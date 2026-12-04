@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { PowerUpType } from '../game/types';
 
 interface PowerUpIconProps {
@@ -8,7 +9,7 @@ interface PowerUpIconProps {
 /**
  * Code-authored inline SVG HUD icons matched 1:1 with in-world power-ups.
  */
-export function PowerUpIcon({ type, size = 22 }: PowerUpIconProps) {
+export const PowerUpIcon = memo(function PowerUpIcon({ type, size = 22 }: PowerUpIconProps) {
   switch (type) {
     case 'shield':
       return (
@@ -152,4 +153,4 @@ export function PowerUpIcon({ type, size = 22 }: PowerUpIconProps) {
         </svg>
       );
   }
-}
+});

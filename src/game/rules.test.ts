@@ -6,6 +6,7 @@ import {
   applyChaserPositiveRecovery,
   applyMoralChoice,
   areConsecutiveRowsFair,
+  canAffordAnyStorePurchase,
   canSpawnPowerUpNow,
   canSpawnSuperpowerAtDistance,
   checkObstacleCollision,
@@ -16,6 +17,8 @@ import {
   computeChaserSurface,
   computeCoinLineCount,
   computeDifficultyFactor,
+  computeCoinPickupValue,
+  computeFlightCameraBlend,
   computeGhaflaOutrunState,
   computeGhaflaShadowIntensity,
   computeHoverboardFeetPositions,
@@ -26,6 +29,7 @@ import {
   computeOncomingVehicleSpeedMultiplier,
   computePatternTierWeights,
   computePermanentMultiplier,
+  computePowerSurgeFov,
   computeQuadPointValue,
   computeRemainingAirtime,
   computeRunningSpeed,
@@ -48,8 +52,12 @@ import {
   generateMoralDecisionSet,
   generateProceduralRow,
   getActiveMissions,
+  getCustomizeCameraFraming,
+  getDoubleCharityCoinOffsets,
   getPowerUpForMoralValue,
+  getSkillUpgradeCost,
   getStageForDistance,
+  getUpgradedPowerUpDuration,
   getZoneForDistance,
   HOVERBOARD_DECK_TOP_Y,
   isDistanceInSafeLandingZone,
@@ -73,6 +81,8 @@ import {
   isStyleBonusJumpVariant,
   pickSuggestedMoralValue,
   predictJumpAirtime,
+  resolveCustomizePreviewAngle,
+  resolveOverheadCameraClearance,
   selectJumpVariant,
   selectLaneSweepCoins,
   selectObstaclePattern,
@@ -93,11 +103,14 @@ import {
 import {
   BASE_START_SPEED,
   CHARACTER_PRESETS,
+  COSMETIC_COLORS,
   DAILY_CHALLENGES,
   FAIRNESS_CONFIG,
   GAME_TUNING,
   GHAFLA_OUTRUN_DURATION_S,
   getCharacterPreset,
+  HOVERBOARD_SKINS,
+  LANE_WIDTH,
   MAX_SPEED_MULTIPLIER,
   MORAL_QUIZ_QUESTIONS,
   MOTION_CONFIG,
@@ -111,7 +124,12 @@ import {
   SHADOW_LOSS_SEQUENCE_DURATION_S,
   SHIELD_CLEAR_RANGE,
   SHOP_ITEMS,
+  SKILL_UPGRADE_BONUS_PER_LEVEL_S,
+  SKILL_UPGRADE_COSTS,
+  SKILL_UPGRADE_MAX_LEVEL,
   SPAWNABLE_POWERUPS,
+  STORE_CONSUMABLES,
+  UPGRADEABLE_SKILLS,
 } from './config';
 import { TrafficManager } from './TrafficManager';
 import {
@@ -519,7 +537,7 @@ test('side collisions while changing lanes are classified as side grazes, not fr
   );
 });
 
-test('three playable character presets match Mohammed, Omar, and Ali designs', () => {
+test('three playable character presets match Mohammed, Omar, and Ali Sudanese designs', () => {
   assert.equal(CHARACTER_PRESETS.length, 3);
   assert.deepEqual(
     CHARACTER_PRESETS.map((c) => c.ar),
@@ -527,21 +545,26 @@ test('three playable character presets match Mohammed, Omar, and Ali designs', (
   );
 
   const mohammed = getCharacterPreset('mohammed');
-  assert.equal(mohammed.customization.primaryColor, '#c82218');
-  assert.equal(mohammed.customization.pantsColor, '#1d4db0');
-  assert.equal(mohammed.customization.shoeColor, '#c82218');
-  assert.equal(mohammed.customization.accessory, 'sunglasses');
+  assert.equal(mohammed.customization.primaryColor, '#f8fafc');
+  assert.equal(mohammed.customization.pantsColor, '#f8fafc');
+  assert.equal(mohammed.customization.shoeColor, '#1b1f26');
+  assert.equal(mohammed.customization.accessory, 'imma');
+  assert.equal(mohammed.customization.accessoryColor, '#f8fafc');
   assert.equal(mohammed.customization.outfitStyle, 'short_sleeve_tee');
 
   const omar = getCharacterPreset('omar');
-  assert.equal(omar.customization.primaryColor, '#e6be16');
+  assert.equal(omar.customization.primaryColor, '#f8fafc');
+  assert.equal(omar.customization.outfitStyle, 'athletic_jacket');
   assert.equal(omar.customization.accessory, 'headband');
+  assert.equal(omar.customization.accessoryColor, '#181a1f');
   assert.equal(omar.customization.hairStyle, 'curly_short');
 
   const ali = getCharacterPreset('ali');
-  assert.equal(ali.customization.primaryColor, '#1d76d8');
-  assert.equal(ali.customization.accessory, 'low_cap');
-  assert.equal(ali.customization.pantsColor, '#cbb692');
+  assert.equal(ali.customization.primaryColor, '#188862');
+  assert.equal(ali.customization.outfitStyle, 'runner_vest');
+  assert.equal(ali.customization.accessory, 'tagia');
+  assert.equal(ali.customization.accessoryColor, '#f8fafc');
+  assert.equal(ali.customization.pantsColor, '#f8fafc');
 });
 
 test('biomechanical human sprint gait produces spine counter-torsion, heel-kick recovery, and toe-off drive', () => {
@@ -1487,25 +1510,29 @@ test('P1 structured pattern generator never repeats the same primaryAction 3 tim
   }
 });
 
-test('P1/P2 tuning invariants: 16->30 m/s ramp over ~70s, asymmetric snappy jump gravity, and 9s revive modal timer', () => {
+test('P1/P2 tuning invariants: gradual 16->36 m/s ramp over 3200m, asymmetric snappy jump gravity, and 9s revive modal timer', () => {
   assert.equal(BASE_START_SPEED, 16.0);
-  assert.equal(GAME_TUNING.speed.maxSpeed, 30.0);
+  assert.equal(GAME_TUNING.speed.maxSpeed, 36.0);
+  assert.equal(GAME_TUNING.speed.rampDistanceM, 3200);
   assert.equal(SECOND_CHANCE_DURATION_S, 9.0);
   assert.ok(
     PLAYER_PHYSICS.gravityDown > PLAYER_PHYSICS.gravity,
     'Downward gravity must be stronger than upward gravity for crisp non-floaty landings'
   );
 
-  // Simulate 70 seconds of running and confirm speed ramps smoothly from 16 to ~29-30 m/s
-  let dist = 0;
-  for (let s = 0; s < 70; s++) {
-    const v = computeRunningSpeed(dist, new Set());
-    dist += v;
-  }
-  const speedAt70s = computeRunningSpeed(dist, new Set());
+  // Confirm continuous gradual speed climb across short, medium, and long distances
+  const v0 = computeRunningSpeed(0, new Set());
+  const v500 = computeRunningSpeed(500, new Set());
+  const v1000 = computeRunningSpeed(1000, new Set());
+  const v2000 = computeRunningSpeed(2000, new Set());
+  const v3200 = computeRunningSpeed(3200, new Set());
   assert.ok(
-    speedAt70s >= 28.5 && speedAt70s <= 30.01,
-    `Expected speed near 30 m/s after ~70s (dist=${dist.toFixed(0)}m), got ${speedAt70s.toFixed(2)} m/s`
+    v0 < v500 && v500 < v1000 && v1000 < v2000 && v2000 < v3200,
+    `Expected strictly increasing speed ramp: ${v0.toFixed(2)} < ${v500.toFixed(2)} < ${v1000.toFixed(2)} < ${v2000.toFixed(2)} < ${v3200.toFixed(2)}`
+  );
+  assert.ok(
+    Math.abs(v3200 - 36.0) < 0.01,
+    `Expected max speed 36.0 m/s at 3200m, got ${v3200.toFixed(2)} m/s`
   );
 });
 
@@ -1595,8 +1622,8 @@ test('حماية التوكل shield clears all obstacles within 25 units ahead,
   assert.ok(GAME_TUNING.animation.laneLeanMinRad >= 0.20 && GAME_TUNING.animation.laneLeanMinRad <= 0.22);
   assert.ok(GAME_TUNING.animation.laneLeanMaxRad >= 0.25 && GAME_TUNING.animation.laneLeanMaxRad <= 0.27);
 
-  // Side-vehicle readability fade ~35% opacity
-  assert.equal(GAME_TUNING.readability.vehicleFadeOpacity, 0.35);
+  // Vehicles stay 100% solid and opaque (never fading or disappearing on approach)
+  assert.equal(GAME_TUNING.readability.vehicleFadeOpacity, 1.0);
 });
 
 test('P1 #1 obstacle fairness enforces 1.6s reaction distance and forbids all-3-lane non-jumpable vehicle walls', () => {
@@ -2061,21 +2088,21 @@ test('TrafficManager enforces far-only spawning, car-following headway, zero ove
   }
   assert.equal(warningSawRealVehicle, true, 'Real approaching vehicle must trigger 1.2–3.0s warning');
 
-  // Revive clearance removes any vehicle within 40m ahead
+  // Revive clearance removes any vehicle within the specified ahead corridor
   tm.reset();
   const near = tm.trySpawnVehicle({
     lane: -1,
     kind: 'moving_vehicle',
-    cameraFarOrFogEnd: 10, // spawns at 30m (inside 40m revive clear window)
+    cameraFarOrFogEnd: 10, // spawns at 30m (inside 40m clear range)
   });
   assert.equal(near.spawned, true);
-  const cleared = tm.clearAheadOnRevive(FAIRNESS_CONFIG.grace.reviveClearVehiclesAheadM);
+  const cleared = tm.clearAheadOnRevive(40);
   assert.equal(cleared, 1);
   assert.equal(tm.getActiveCount(), 0);
 });
 
 test('FairnessValidator, FairnessDirector, and 10,000-row self-test guarantee zero unsolvable rows and zero traffic overlaps', () => {
-  // Reaction time scales linearly 1.6s -> 1.2s and never drops below 1.2s
+  // Reaction time scales linearly from start speed to max speed and never drops below floor
   const tStart = computeReactionTime(GAME_TUNING.speed.baseStartSpeed);
   const tMax = computeReactionTime(GAME_TUNING.speed.maxSpeed);
   const tOver = computeReactionTime(GAME_TUNING.speed.maxSpeed + 20);
@@ -2083,9 +2110,12 @@ test('FairnessValidator, FairnessDirector, and 10,000-row self-test guarantee ze
   assert.ok(Math.abs(tMax - FAIRNESS_CONFIG.validator.reactionTimeMaxSpeedS) < 0.001);
   assert.ok(tOver >= FAIRNESS_CONFIG.validator.reactionTimeMinS);
 
-  // 100m difficulty budget scales from 6 -> 14 over 1500m
+  // 100m difficulty budget scales from budgetStart -> budgetMax over budgetRampDistanceM
   assert.equal(computeDifficultyBudgetFor100m(0), FAIRNESS_CONFIG.validator.budgetStart);
-  assert.equal(computeDifficultyBudgetFor100m(1500), FAIRNESS_CONFIG.validator.budgetMax);
+  assert.equal(
+    computeDifficultyBudgetFor100m(FAIRNESS_CONFIG.validator.budgetRampDistanceM),
+    FAIRNESS_CONFIG.validator.budgetMax
+  );
 
   // All-blocked row is rejected as unsolvable
   const blockedRows: ValidatorRow[] = [
@@ -2182,46 +2212,62 @@ test('FairnessValidator, FairnessDirector, and 10,000-row self-test guarantee ze
   assert.equal(report.passed, true, '10,000-row fairness self-test must pass');
 });
 
-test('per-character eye-hiding accessory persistence saves headband, sunglasses, medical_glasses, low_cap, and none independently per character', () => {
+test('per-character accessory and accessoryColor persistence saves imma, tagia, headband, sunglasses, medical_glasses, and low_cap independently per character', () => {
   let save = createDefaultSave();
   assert.equal(save.customization.characterId, 'mohammed');
-  assert.equal(save.characterAccessories?.mohammed, 'sunglasses');
+  assert.equal(save.characterAccessories?.mohammed, 'imma');
   assert.equal(save.characterAccessories?.omar, 'headband');
-  assert.equal(save.characterAccessories?.ali, 'low_cap');
+  assert.equal(save.characterAccessories?.ali, 'tagia');
 
-  // Updating Mohammed to opaque medical_glasses must not alter Omar or Ali
-  save = SaveManager.updateCustomization(save, { accessory: 'medical_glasses' });
+  // Updating Mohammed to opaque medical_glasses + gold accessoryColor must not alter Omar or Ali
+  save = SaveManager.updateCustomization(save, {
+    accessory: 'medical_glasses',
+    accessoryColor: '#d4af37',
+  });
   assert.equal(save.customization.accessory, 'medical_glasses');
+  assert.equal(save.customization.accessoryColor, '#d4af37');
   assert.equal(save.characterAccessories?.mohammed, 'medical_glasses');
+  assert.equal(save.characterAccessoryColors?.mohammed, '#d4af37');
   assert.equal(save.characterAccessories?.omar, 'headband');
-  assert.equal(save.characterAccessories?.ali, 'low_cap');
+  assert.equal(save.characterAccessories?.ali, 'tagia');
 
-  // Switching to Omar restores Omar's headband and keeps Mohammed's medical_glasses
+  // Switching to Omar restores Omar's headband & black color and keeps Mohammed's medical_glasses
   save = SaveManager.selectCharacter(save, 'omar');
   assert.equal(save.customization.characterId, 'omar');
   assert.equal(save.customization.accessory, 'headband');
+  assert.equal(save.customization.accessoryColor, '#181a1f');
   assert.equal(save.characterAccessories?.mohammed, 'medical_glasses');
 
-  // Setting Omar to low_cap, then switching to Ali keeps Ali's low_cap independently
-  save = SaveManager.updateCustomization(save, { accessory: 'low_cap' });
+  // Setting Omar to low_cap + crimson, then switching to Ali keeps Ali's tagia independently
+  save = SaveManager.updateCustomization(save, {
+    accessory: 'low_cap',
+    accessoryColor: '#c82218',
+  });
   assert.equal(save.characterAccessories?.omar, 'low_cap');
+  assert.equal(save.characterAccessoryColors?.omar, '#c82218');
 
   save = SaveManager.selectCharacter(save, 'ali');
   assert.equal(save.customization.characterId, 'ali');
-  assert.equal(save.customization.accessory, 'low_cap');
+  assert.equal(save.customization.accessory, 'tagia');
+  assert.equal(save.customization.accessoryColor, '#f8fafc');
 
-  // Setting Ali to none persists none for Ali only
-  save = SaveManager.updateCustomization(save, { accessory: 'none' });
-  assert.equal(save.customization.accessory, 'none');
-  assert.equal(save.characterAccessories?.ali, 'none');
+  // Setting Ali to sunglasses + emerald persists for Ali only
+  save = SaveManager.updateCustomization(save, {
+    accessory: 'sunglasses',
+    accessoryColor: '#188862',
+  });
+  assert.equal(save.customization.accessory, 'sunglasses');
+  assert.equal(save.characterAccessories?.ali, 'sunglasses');
 
-  // Switching back to Mohammed restores Mohammed's saved medical_glasses
+  // Switching back to Mohammed restores Mohammed's saved medical_glasses & gold
   save = SaveManager.selectCharacter(save, 'mohammed');
   assert.equal(save.customization.accessory, 'medical_glasses');
+  assert.equal(save.customization.accessoryColor, '#d4af37');
 
-  // Switching back to Omar restores Omar's saved low_cap
+  // Switching back to Omar restores Omar's saved low_cap & crimson
   save = SaveManager.selectCharacter(save, 'omar');
   assert.equal(save.customization.accessory, 'low_cap');
+  assert.equal(save.customization.accessoryColor, '#c82218');
 });
 
 test('J4 360-degree spin and salute lingers facing camera at 180°, peaks salute arm cleanly, and triggers occasionally on normal jumps', () => {
@@ -2367,3 +2413,452 @@ test('bus_with_ramp climbing & ramp-to-roof transition never collide at high spe
     true
   );
 });
+
+test('revive grace config grants 8s Tawakkul shield with immediate-only obstacle clearance', () => {
+  assert.equal(FAIRNESS_CONFIG.grace.reviveShieldDurationS, 8.0);
+  assert.equal(FAIRNESS_CONFIG.grace.reviveGraceS, 0.0);
+  assert.ok(
+    FAIRNESS_CONFIG.grace.reviveImmediateClearMarginM > 0 &&
+      FAIRNESS_CONFIG.grace.reviveImmediateClearMarginM <= 4.0,
+    'Revive immediate clear margin should only remove the collided obstacle, not a long ahead corridor'
+  );
+});
+
+test('dual-mode roll alternates evenly between classic original low slide (R4) and acrobatic roll with reduced VFX scale', () => {
+  assert.equal(MOTION_CONFIG.roll.classicSlideChance, 0.5);
+  assert.ok(
+    MOTION_CONFIG.roll.vfxIntensityScale > 0.3 && MOTION_CONFIG.roll.vfxIntensityScale < 0.8,
+    `Expected subtler roll VFX scale, got ${MOTION_CONFIG.roll.vfxIntensityScale}`
+  );
+
+  const rng = createSeededRng(2026);
+  let classicCount = 0;
+  let acrobaticCount = 0;
+  let last: 'R1' | 'R2' | 'R3' | 'R4' | 'R5' | null = null;
+  let streak = 0;
+  let maxClassicRun = 0;
+  let maxAcroRun = 0;
+  let curClassicRun = 0;
+  let curAcroRun = 0;
+
+  for (let i = 0; i < 300; i++) {
+    const res = selectRollVariant({
+      isAirborne: false,
+      timeSinceLaneChangeS: 1.0,
+      overheadBarrierTravelS: 0,
+      bufferedAtLanding: false,
+      lastVariant: last,
+      consecutiveCount: streak,
+      rng,
+    });
+    if (res.variant === 'R4') {
+      classicCount += 1;
+      curClassicRun += 1;
+      curAcroRun = 0;
+      maxClassicRun = Math.max(maxClassicRun, curClassicRun);
+    } else {
+      assert.ok(
+        res.variant === 'R1' || res.variant === 'R5',
+        `Expected R1 or R5 for acrobatic ground roll, got ${res.variant}`
+      );
+      acrobaticCount += 1;
+      curAcroRun += 1;
+      curClassicRun = 0;
+      maxAcroRun = Math.max(maxAcroRun, curAcroRun);
+    }
+    last = res.variant;
+    streak = res.nextConsecutiveCount;
+  }
+
+  assert.ok(
+    classicCount >= 110 && classicCount <= 190,
+    `Expected balanced ~50/50 split between classic R4 and acrobatic roll, got classic=${classicCount}, acrobatic=${acrobaticCount}`
+  );
+  assert.ok(
+    maxClassicRun <= MOTION_CONFIG.roll.maxConsecutiveRepeats,
+    `Classic roll streak ${maxClassicRun} exceeded max ${MOTION_CONFIG.roll.maxConsecutiveRepeats}`
+  );
+  assert.ok(
+    maxAcroRun <= MOTION_CONFIG.roll.maxConsecutiveRepeats,
+    `Acrobatic roll streak ${maxAcroRun} exceeded max ${MOTION_CONFIG.roll.maxConsecutiveRepeats}`
+  );
+});
+
+test('denser obstacle chunks maintain uniform rhythmic spacing and stay 100% fair', () => {
+  const director = new FairnessDirector(
+    {
+      UNFAIR_PATTERN_REJECTED: 0,
+      CHUNK_RETRIES: 0,
+      OVERLAP_RESOLVED: 0,
+      SPAWN_REJECTED: 0,
+    },
+    createSeededRng(404)
+  );
+  const speed = 22;
+  const chunk = director.generateValidatedChunk({
+    startS: 40,
+    rowCount: 16,
+    playerSpeed: speed,
+    distanceM: 600,
+    startState: {
+      lane: 0,
+      lastAction: 'none',
+      lockoutUntilS: 0,
+      lastLaneChangeT: -10,
+      lastLaneChangeDir: 0,
+    },
+    dynamicVehicles: [],
+    trafficEnabled: false,
+  });
+
+  const minExpectedGap = speed * computeReactionTime(speed);
+  const maxExpectedGap =
+    minExpectedGap + (0.01 + FAIRNESS_CONFIG.validator.regularSpacingJitterMaxS + 0.005) * speed;
+  let obstacleRows = 0;
+  let totalObstacles = 0;
+  for (let i = 0; i < chunk.rows.length; i++) {
+    const row = chunk.rows[i];
+    if (i > 0) {
+      const gap = row.s - chunk.rows[i - 1].s;
+      assert.ok(
+        gap >= minExpectedGap - 0.05 && gap <= maxExpectedGap,
+        `Expected uniform rhythmic row gap in [${minExpectedGap.toFixed(2)}, ${maxExpectedGap.toFixed(2)}], got ${gap.toFixed(2)}`
+      );
+    }
+    let countInRow = 0;
+    for (const lane of [-1, 0, 1] as const) {
+      if (row.obstacleKinds[lane]) countInRow += 1;
+    }
+    if (countInRow > 0) {
+      obstacleRows += 1;
+      totalObstacles += countInRow;
+    }
+  }
+  assert.ok(
+    obstacleRows > 0 && totalObstacles / obstacleRows >= 1.5,
+    `Expected rich multi-lane obstacle density (>=1.5/row), got ${(totalObstacles / Math.max(1, obstacleRows)).toFixed(2)}`
+  );
+});
+
+test('Sudanese headwear accessories, black headband, and accessoryColor persist per character and removed accessories sanitize safely', () => {
+  let save = createDefaultSave();
+
+  save = SaveManager.updateCustomization(save, {
+    accessory: 'imma',
+    accessoryColor: '#188862',
+  });
+  assert.equal(save.customization.accessory, 'imma');
+  assert.equal(save.customization.accessoryColor, '#188862');
+
+  save = SaveManager.selectCharacter(save, 'omar');
+  save = SaveManager.updateCustomization(save, {
+    accessory: 'headband',
+    accessoryColor: '#c82218',
+    outfitStyle: 'modest_hoodie',
+    primaryColor: '#1d76d8',
+  });
+  assert.equal(save.customization.accessory, 'headband');
+  assert.equal(save.customization.accessoryColor, '#c82218');
+  assert.equal(save.customization.outfitStyle, 'modest_hoodie');
+
+  save = SaveManager.selectCharacter(save, 'ali');
+  save = SaveManager.updateCustomization(save, {
+    accessory: 'tagia',
+    accessoryColor: '#d4af37',
+  });
+  assert.equal(save.customization.accessory, 'tagia');
+  assert.equal(save.customization.accessoryColor, '#d4af37');
+
+  // Legacy removed accessories (ski_goggles / sport_visor) sanitize cleanly to character default
+  save = SaveManager.updateCustomization(save, {
+    accessory: 'ski_goggles' as unknown as typeof save.customization.accessory,
+  });
+  assert.equal(save.customization.accessory, getCharacterPreset('ali').customization.accessory);
+
+  // Switching back to Mohammed and Omar preserves each character's own accessory & accessoryColor
+  save = SaveManager.selectCharacter(save, 'mohammed');
+  assert.equal(save.customization.accessory, 'imma');
+  assert.equal(save.customization.accessoryColor, '#188862');
+
+  save = SaveManager.selectCharacter(save, 'omar');
+  assert.equal(save.customization.accessory, 'headband');
+  assert.equal(save.customization.accessoryColor, '#c82218');
+
+  // Resetting Omar restores Omar's preset defaults cleanly including accessoryColor and clears backpack
+  const omarPreset = getCharacterPreset('omar');
+  save = SaveManager.resetCharacterCustomization(save);
+  assert.equal(save.customization.characterId, 'omar');
+  assert.equal(save.customization.outfitStyle, omarPreset.customization.outfitStyle);
+  assert.equal(save.customization.primaryColor, omarPreset.customization.primaryColor);
+  assert.equal(save.customization.pantsColor, omarPreset.customization.pantsColor);
+  assert.equal(save.customization.shoeColor, omarPreset.customization.shoeColor);
+  assert.equal(save.customization.accessory, omarPreset.customization.accessory);
+  assert.equal(save.customization.accessoryColor, omarPreset.customization.accessoryColor);
+  assert.equal(save.customization.backpack, 'none');
+});
+
+test('full-body customization camera keeps head and shoes inside upper viewport above bottom sheet', () => {
+  const projectNdcY = (worldY: number, posY: number, posZ: number, lookY: number, fovDeg: number) => {
+    const pitch = Math.atan2(lookY - posY, posZ);
+    const dy = worldY - posY;
+    const dz = posZ;
+    // Rotate into camera space where camera looks along -Z pitched down by `pitch`
+    const camY = dy * Math.cos(pitch) - dz * Math.sin(pitch);
+    const camZ = dy * Math.sin(pitch) + dz * Math.cos(pitch);
+    const halfTan = Math.tan(((fovDeg * Math.PI) / 180) * 0.5);
+    return camY / (camZ * halfTan);
+  };
+
+  for (const [isPortrait, fovDeg] of [
+    [false, 57],
+    [true, 67],
+  ] as const) {
+    const framing = getCustomizeCameraFraming(isPortrait);
+    const shoesNdcY = projectNdcY(0.0, framing.posY, framing.posZ, framing.lookY, fovDeg);
+    const headTopNdcY = projectNdcY(1.72, framing.posY, framing.posZ, framing.lookY, fovDeg);
+    assert.ok(
+      shoesNdcY >= -0.02,
+      `Expected shoes above bottom sheet (ndcY >= -0.02) for isPortrait=${isPortrait}, got ${shoesNdcY.toFixed(3)}`
+    );
+    assert.ok(
+      headTopNdcY <= 0.88,
+      `Expected head top cleanly below top bar (ndcY <= 0.88) for isPortrait=${isPortrait}, got ${headTopNdcY.toFixed(3)}`
+    );
+  }
+});
+
+test('smart customization preview angle flips to rear for rear-only edits and front for face/outfit edits', () => {
+  assert.equal(resolveCustomizePreviewAngle({ backpack: 'sport_bag' }, 'front'), 'rear');
+  assert.equal(resolveCustomizePreviewAngle({ accessory: 'hood_up' }, 'front'), 'rear');
+  assert.equal(resolveCustomizePreviewAngle({ accessory: 'imma' }, 'rear'), 'front');
+  assert.equal(resolveCustomizePreviewAngle({ accessory: 'tagia' }, 'rear'), 'front');
+  assert.equal(resolveCustomizePreviewAngle({ accessory: 'headband' }, 'rear'), 'front');
+  assert.equal(resolveCustomizePreviewAngle({ accessory: 'round_shades' }, 'rear'), 'front');
+  assert.equal(resolveCustomizePreviewAngle({ characterId: 'omar' }, 'rear'), 'front');
+  assert.equal(resolveCustomizePreviewAngle({ outfitStyle: 'athletic_jacket' }, 'rear'), 'front');
+  assert.equal(resolveCustomizePreviewAngle({ outfitStyle: 'modest_hoodie' }, 'rear'), 'front');
+  assert.equal(resolveCustomizePreviewAngle({ primaryColor: '#1d76d8' }, 'rear'), 'rear');
+});
+
+test('character presets define signature & suggested values and all preset colors exist in 6-swatch palettes', () => {
+  assert.equal(COSMETIC_COLORS.primary.length, 6);
+  assert.equal(COSMETIC_COLORS.pants.length, 6);
+  assert.equal(COSMETIC_COLORS.shoes.length, 6);
+  assert.equal(COSMETIC_COLORS.accessory.length, 6);
+
+  const primaryHexes = new Set(COSMETIC_COLORS.primary.map((c) => c.hex.toLowerCase()));
+  const pantsHexes = new Set(COSMETIC_COLORS.pants.map((c) => c.hex.toLowerCase()));
+  const shoeHexes = new Set(COSMETIC_COLORS.shoes.map((c) => c.hex.toLowerCase()));
+  const accessoryHexes = new Set(COSMETIC_COLORS.accessory.map((c) => c.hex.toLowerCase()));
+
+  for (const preset of CHARACTER_PRESETS) {
+    assert.ok(preset.valueAr.length > 0 && preset.valueEn.length > 0);
+    assert.equal(preset.suggestedValues.length, 2);
+    assert.notEqual(
+      preset.customization.accessory,
+      'none',
+      `Preset ${preset.id} must have a default accessory`
+    );
+    assert.ok(
+      primaryHexes.has(preset.customization.primaryColor.toLowerCase()),
+      `${preset.id} primaryColor missing from palette`
+    );
+    assert.ok(
+      pantsHexes.has(preset.customization.pantsColor.toLowerCase()),
+      `${preset.id} pantsColor missing from palette`
+    );
+    assert.ok(
+      shoeHexes.has(preset.customization.shoeColor.toLowerCase()),
+      `${preset.id} shoeColor missing from palette`
+    );
+    assert.ok(
+      accessoryHexes.has(preset.customization.accessoryColor.toLowerCase()),
+      `${preset.id} accessoryColor missing from palette`
+    );
+  }
+});
+
+test('Store skill duration upgrades scale +1.5s per level across 5 levels starting at 1,000 and cap cleanly', () => {
+  assert.equal(SKILL_UPGRADE_MAX_LEVEL, 5);
+  assert.equal(SKILL_UPGRADE_BONUS_PER_LEVEL_S, 1.5);
+  assert.equal(SKILL_UPGRADE_COSTS.length, 5);
+  assert.equal(UPGRADEABLE_SKILLS.length, 6);
+  assert.equal(SKILL_UPGRADE_COSTS[0], 1000);
+  for (const cost of SKILL_UPGRADE_COSTS) {
+    assert.ok(cost >= 1000, `Expected upgrade cost >= 1000, got ${cost}`);
+  }
+
+  assert.equal(getSkillUpgradeCost(0), SKILL_UPGRADE_COSTS[0]);
+  assert.equal(getSkillUpgradeCost(4), SKILL_UPGRADE_COSTS[4]);
+  assert.equal(getSkillUpgradeCost(5), null);
+
+  let save = { ...createDefaultSave(), valuesBalance: 25000 };
+  const baseMagnet = POWERUP_DEFS.magnet.duration;
+  assert.equal(getUpgradedPowerUpDuration('magnet', save.skillUpgrades), baseMagnet);
+
+  let spent = 0;
+  for (let lv = 0; lv < SKILL_UPGRADE_MAX_LEVEL; lv++) {
+    const cost = SKILL_UPGRADE_COSTS[lv];
+    const res = SaveManager.upgradeSkill(save, 'magnet');
+    assert.equal(res.success, true);
+    spent += cost;
+    save = res.next;
+    assert.equal(save.skillUpgrades.magnet, lv + 1);
+    assert.equal(save.valuesBalance, 25000 - spent);
+    assert.equal(
+      getUpgradedPowerUpDuration('magnet', save.skillUpgrades),
+      baseMagnet + (lv + 1) * 1.5
+    );
+  }
+
+  // Attempting to upgrade past level 5 must fail without deducting balance
+  const beyondMax = SaveManager.upgradeSkill(save, 'magnet');
+  assert.equal(beyondMax.success, false);
+  assert.equal(beyondMax.next.valuesBalance, save.valuesBalance);
+  assert.equal(beyondMax.next.skillUpgrades.magnet, 5);
+
+  // Insufficient balance rejects upgrade cleanly
+  const broke = { ...createDefaultSave(), valuesBalance: 999 };
+  assert.equal(SaveManager.upgradeSkill(broke, 'flight').success, false);
+});
+
+test('Store consumables are single-unit only (no packs), start at 1,000, and consume properly', () => {
+  assert.equal(STORE_CONSUMABLES.length, 3);
+  for (const item of STORE_CONSUMABLES) {
+    assert.equal(item.quantity, 1, `Expected single-unit consumable for ${item.id}`);
+    assert.ok(item.priceValues >= 1000, `Expected price >= 1000 for ${item.id}`);
+  }
+  assert.equal(STORE_CONSUMABLES[0].priceValues, 1000);
+
+  let save = { ...createDefaultSave(), valuesBalance: 6000 };
+
+  const startBoards = save.hoverboardCharges;
+  const r1 = SaveManager.buyStoreConsumable(save, 'hoverboard_1');
+  assert.equal(r1.success, true);
+  save = r1.next;
+  assert.equal(save.hoverboardCharges, startBoards + 1);
+
+  const r2 = SaveManager.buyStoreConsumable(save, 'headstart_1');
+  assert.equal(r2.success, true);
+  save = r2.next;
+  assert.equal(save.headstartCharges, 1);
+
+  const r3 = SaveManager.buyStoreConsumable(save, 'revive_ticket_1');
+  assert.equal(r3.success, true);
+  save = r3.next;
+  assert.equal(save.reviveTickets, 1);
+
+  const cHead = SaveManager.consumeHeadstart(save);
+  assert.equal(cHead.ok, true);
+  assert.equal(cHead.next.headstartCharges, 0);
+
+  const cTick = SaveManager.consumeReviveTicket(cHead.next);
+  assert.equal(cTick.ok, true);
+  assert.equal(cTick.next.reviveTickets, 0);
+
+  // Consuming with 0 charges returns ok=false
+  const emptySave = createDefaultSave();
+  assert.equal(SaveManager.consumeHeadstart(emptySave).ok, false);
+  assert.equal(SaveManager.consumeReviveTicket(emptySave).ok, false);
+});
+
+test('Hoverboard is restricted to Sapphire Blue (أزرق الياقوت) and store affordability starts at 1,000', () => {
+  assert.equal(HOVERBOARD_SKINS.length, 1);
+  assert.equal(HOVERBOARD_SKINS[0].style, 'sapphire_aero');
+  assert.equal(HOVERBOARD_SKINS[0].ar, 'أزرق الياقوت');
+
+  const save = createDefaultSave();
+  assert.equal(save.customization.hoverboardStyle, 'sapphire_aero');
+  for (const preset of CHARACTER_PRESETS) {
+    assert.equal(preset.customization.hoverboardStyle, 'sapphire_aero');
+    const selected = SaveManager.selectCharacter(save, preset.id);
+    assert.equal(selected.customization.hoverboardStyle, 'sapphire_aero');
+  }
+
+  // Affordability helper starts at 1,000
+  assert.equal(canAffordAnyStorePurchase({ ...save, valuesBalance: 0 }), false);
+  assert.equal(canAffordAnyStorePurchase({ ...save, valuesBalance: 999 }), false);
+  assert.equal(canAffordAnyStorePurchase({ ...save, valuesBalance: 1000 }), true);
+});
+
+test('camera stability: overhead barriers never plunge elevated chase or flight camera downward, flight blend is continuous, and FOV surge stays non-negative', () => {
+  // 1. Flight blend is continuous: 0 at takeoff/touchdown (playerY=0), 1 at flightAltitude
+  assert.equal(computeFlightCameraBlend(false, 6.5, 6.5), 0);
+  assert.equal(computeFlightCameraBlend(true, 0, 6.5), 0);
+  const midBlend = computeFlightCameraBlend(true, 3.25, 6.5);
+  assert.ok(midBlend > 0.45 && midBlend < 0.55);
+  assert.equal(computeFlightCameraBlend(true, 6.5, 6.5), 1);
+
+  const overheadRow = [
+    { kind: 'overhead_barrier' as const, x: 0, z: 6.5 },
+    { kind: 'low_tunnel' as const, x: 2.4, z: 7.0 },
+  ];
+
+  // 2. Normal/sliding chase camera at 4.55m (above 3.25m barrier top) must NEVER plunge downward!
+  const slideCamY = resolveOverheadCameraClearance({
+    targetY: 4.47,
+    targetX: 0,
+    camZ: 6.5,
+    flightBlend: 0,
+    margin: 0.42,
+    obstacles: overheadRow,
+  });
+  assert.equal(slideCamY, 4.47);
+
+  // 3. Flying camera at 9.63m passing directly over overhead_barrier must NEVER plunge!
+  const flightCamY = resolveOverheadCameraClearance({
+    targetY: 9.63,
+    targetX: 0,
+    camZ: 6.5,
+    flightBlend: 1,
+    margin: 0.42,
+    obstacles: overheadRow,
+  });
+  assert.equal(flightCamY, 9.63);
+
+  // 4. If a low camera ever entered inside the solid beam band (e.g. 2.1m), lift cleanly above roof instead of slamming to floor
+  const insideBeamCamY = resolveOverheadCameraClearance({
+    targetY: 2.1,
+    targetX: 0,
+    camZ: 6.5,
+    flightBlend: 0,
+    margin: 0.42,
+    obstacles: overheadRow,
+  });
+  assert.ok(insideBeamCamY >= OBSTACLE_SPECS.overhead_barrier.height + 0.42);
+
+  // 5. Power-up FOV surge stays >= 0 even if timer exceeds 0.65s
+  assert.ok(computePowerSurgeFov(0.85, 4.5) >= 0);
+  assert.ok(computePowerSurgeFov(0.325, 4.5) > 4.4);
+  assert.equal(computePowerSurgeFov(0, 4.5), 0);
+});
+
+test('Double Charity spawns side-by-side left/right golden coins inside the same lane with natural x2 pair scoring and vehicles stay 100% opaque', () => {
+  // Normal mode: single centered coin column
+  assert.deepEqual(getDoubleCharityCoinOffsets(false), [0]);
+
+  // Double Charity active: symmetric left & right offsets inside the same 3.0m lane
+  const pairOffsets = getDoubleCharityCoinOffsets(true);
+  assert.equal(pairOffsets.length, 2);
+  assert.ok(pairOffsets[0] < 0 && pairOffsets[1] > 0);
+  assert.equal(pairOffsets[0], -pairOffsets[1]);
+  assert.ok(Math.abs(pairOffsets[1]) < LANE_WIDTH * 0.4, 'both coins remain cleanly within their lane');
+  assert.ok(Math.abs(pairOffsets[1]) < 1.24, 'both coins are caught together within player pickup half-width');
+
+  // Collecting both paired coins awards baseValue (1) each -> total = 2 (natural x2, never x4)
+  const leftAward = computeCoinPickupValue(true, true);
+  const rightAward = computeCoinPickupValue(true, true);
+  assert.equal(leftAward, GAME_TUNING.coins.baseValue);
+  assert.equal(leftAward + rightAward, GAME_TUNING.coins.baseValue * 2);
+
+  // Unpaired fallback still respects score_multiplier
+  assert.equal(computeCoinPickupValue(false, false), GAME_TUNING.coins.baseValue);
+  assert.equal(computeCoinPickupValue(true, false), GAME_TUNING.coins.multiplierValue);
+
+  // Vehicles never fade or become transparent on approach
+  assert.equal(GAME_TUNING.readability.vehicleFadeOpacity, 1.0);
+});
+
+
+
+

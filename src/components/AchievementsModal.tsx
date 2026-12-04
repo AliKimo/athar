@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Award, Check, Lock, X } from 'lucide-react';
 import { ACHIEVEMENTS } from '../game/config';
 import type { Language, SaveData } from '../game/types';
@@ -11,7 +12,7 @@ interface AchievementsModalProps {
   onClose: () => void;
 }
 
-export function AchievementsModal({
+export const AchievementsModal = memo(function AchievementsModal({
   t,
   lang,
   save,
@@ -126,4 +127,4 @@ export function AchievementsModal({
       </div>
     </div>
   );
-}
+});

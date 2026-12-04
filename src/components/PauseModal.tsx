@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Home, Play, RotateCcw, Settings } from 'lucide-react';
 import type { Translations } from '../i18n/translations';
 
@@ -9,7 +10,7 @@ interface PauseModalProps {
   onExit: () => void;
 }
 
-export function PauseModal({
+export const PauseModal = memo(function PauseModal({
   t,
   onResume,
   onRestart,
@@ -68,4 +69,4 @@ export function PauseModal({
       </div>
     </div>
   );
-}
+});

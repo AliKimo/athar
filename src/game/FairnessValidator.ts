@@ -442,7 +442,8 @@ export class FairnessDirector {
   private consecutiveAction: RequiredAction = 'none';
   private consecutiveActionCount = 0;
   private rowsSinceBreather = 0;
-  private nextBreatherTarget = 5;
+  private lastCommittedWasBreather = false;
+  private nextBreatherTarget = 10;
   private budgetHistory: { distanceM: number; cost: number }[] = [];
 
   constructor(counters: FairnessCounters, rng: () => number = Math.random) {
@@ -459,6 +460,7 @@ export class FairnessDirector {
     this.consecutiveAction = 'none';
     this.consecutiveActionCount = 0;
     this.rowsSinceBreather = 0;
+    this.lastCommittedWasBreather = false;
     this.nextBreatherTarget = this.sampleBreatherInterval();
     this.budgetHistory = [];
   }
@@ -469,14 +471,18 @@ export class FairnessDirector {
     return minR + Math.floor(this.rng() * (maxR - minR + 1));
   }
 
-  private getRolling100mCost(currentDistanceM: number): number {
+  private getRolling100mCost(windowEndWorldDistM: number): number {
     const windowM = FAIRNESS_CONFIG.validator.budgetWindowM;
-    const cutoff = currentDistanceM - windowM;
+    const cutoff = windowEndWorldDistM - windowM;
     while (this.budgetHistory.length > 0 && this.budgetHistory[0].distanceM < cutoff) {
       this.budgetHistory.shift();
     }
     let sum = 0;
-    for (const item of this.budgetHistory) sum += item.cost;
+    for (const item of this.budgetHistory) {
+      if (item.distanceM <= windowEndWorldDistM + 0.01) {
+        sum += item.cost;
+      }
+    }
     return sum;
   }
 
@@ -535,12 +541,13 @@ export class FairnessDirector {
 
     const staticLanes = LANES.filter((l) => laneModes[l] === 'static');
     const minDist = computeMinReactionDistance(playerSpeed);
-    const budgetCap = computeDifficultyBudgetFor100m(distanceM);
-    let simulatedBudget = this.getRolling100mCost(distanceM);
+    const budgetCap = computeDifficultyBudgetFor100m(distanceM + startS);
+    let simulatedBudget = this.getRolling100mCost(distanceM + startS);
 
     let localConsecAction = this.consecutiveAction;
     let localConsecCount = this.consecutiveActionCount;
     let localSinceBreather = this.rowsSinceBreather;
+    let localPrevWasBreather = this.lastCommittedWasBreather;
     let localBreatherTarget = this.nextBreatherTarget;
 
     const rows: ValidatorRow[] = [];
@@ -548,8 +555,10 @@ export class FairnessDirector {
 
     for (let i = 0; i < rowCount; i++) {
       if (i > 0) {
-        // B3: spacing >= speed * T (plus tight organic rhythm headroom for dense, engaging flow)
-        const rhythmExtra = (0.02 + this.rng() * 0.09) * playerSpeed;
+        // B3: uniform rhythmic spacing >= speed * T with tight low-jitter cadence
+        const rhythmExtra =
+          (0.01 + this.rng() * FAIRNESS_CONFIG.validator.regularSpacingJitterMaxS) *
+          playerSpeed;
         cursorS += minDist + rhythmExtra;
       }
 
@@ -564,9 +573,10 @@ export class FairnessDirector {
         [1]: null,
       };
 
-      // B4: Forced breather row every 6-9 obstacle rows or if 100m budget is full
+      // B4: Single breather row every 9-12 obstacle rows (never back-to-back empty rows!)
       const forceBreather =
-        localSinceBreather >= localBreatherTarget || simulatedBudget >= budgetCap;
+        !localPrevWasBreather &&
+        (localSinceBreather >= localBreatherTarget || simulatedBudget >= budgetCap);
 
       if (forceBreather) {
         const coinLane = LANES[Math.floor(this.rng() * LANES.length)];
@@ -580,9 +590,11 @@ export class FairnessDirector {
           dominantAction: 'none',
         });
         localSinceBreather = 0;
+        localPrevWasBreather = true;
         localBreatherTarget = this.sampleBreatherInterval();
         localConsecAction = 'none';
         localConsecCount = 0;
+        simulatedBudget = Math.max(0, simulatedBudget - 4);
         continue;
       }
 
@@ -617,14 +629,14 @@ export class FairnessDirector {
         obstacleKinds[laneA] = kindA;
         cells[laneA] = obstacleKindToGridCell(kindA);
 
-        // Place a second obstacle on another static lane most of the time for richer 3-lane play
+        // Consistently populate a second lane for denser, balanced 3-lane play
         if (
           shuffledStatic.length >= 2 &&
           simulatedBudget + 2 <= budgetCap &&
-          this.rng() < 0.8
+          this.rng() < 0.92
         ) {
           const laneB = shuffledStatic[1];
-          const useBlock = this.rng() < 0.65;
+          const useBlock = this.rng() < 0.68;
           const kindB = this.pickStaticObstacleForCategory(
             useBlock ? 'fullBlock' : 'low',
             distanceM
@@ -632,16 +644,16 @@ export class FairnessDirector {
           obstacleKinds[laneB] = kindB;
           cells[laneB] = obstacleKindToGridCell(kindB);
         }
-        // Optionally fill 3rd lane with a jumpable/overhead obstacle so all 3 lanes stay active yet 100% passable!
+        // Occasionally add a fair passable 3rd-lane low/overhead obstacle (never a 3rd fullBlock)
         if (
           shuffledStatic.length >= 3 &&
           !trafficEnabled &&
           simulatedBudget + 3 <= budgetCap &&
-          this.rng() < 0.34
+          this.rng() < 0.22
         ) {
           const laneC = shuffledStatic[2];
           const kindC = this.pickStaticObstacleForCategory(
-            this.rng() < 0.55 ? 'low' : 'overhead',
+            this.rng() < 0.6 ? 'low' : 'overhead',
             distanceM
           );
           obstacleKinds[laneC] = kindC;
@@ -659,10 +671,10 @@ export class FairnessDirector {
         if (
           shuffledStatic.length >= 2 &&
           simulatedBudget + 2 <= budgetCap &&
-          this.rng() < 0.78
+          this.rng() < 0.88
         ) {
           const laneB = shuffledStatic[1];
-          const useBlock = this.rng() < 0.68;
+          const useBlock = this.rng() < 0.62;
           const kindB = this.pickStaticObstacleForCategory(
             useBlock ? 'fullBlock' : 'low',
             distanceM
@@ -674,7 +686,7 @@ export class FairnessDirector {
           shuffledStatic.length >= 3 &&
           !trafficEnabled &&
           simulatedBudget + 3 <= budgetCap &&
-          this.rng() < 0.32
+          this.rng() < 0.2
         ) {
           const laneC = shuffledStatic[2];
           const kindC = this.pickStaticObstacleForCategory('low', distanceM);
@@ -694,22 +706,20 @@ export class FairnessDirector {
           obstacleKinds[laneB] = kindB;
           cells[laneB] = 'fullBlock';
         }
+        // Keep the 3rd lane either cleanly open or a fair jumpable low obstacle (never a 2nd fullBlock wall beside ramp)
         if (
           shuffledStatic.length >= 3 &&
           !trafficEnabled &&
           simulatedBudget + 3 <= budgetCap &&
-          this.rng() < 0.58
+          this.rng() < 0.36
         ) {
           const laneC = shuffledStatic[2];
-          const kindC = this.pickStaticObstacleForCategory(
-            this.rng() < 0.5 ? 'low' : 'fullBlock',
-            distanceM
-          );
+          const kindC = this.pickStaticObstacleForCategory('low', distanceM);
           obstacleKinds[laneC] = kindC;
           cells[laneC] = obstacleKindToGridCell(kindC);
         }
       } else {
-        // Lane-dodge row: 2 fullBlocks (never 3!) or 1 fullBlock + 1 jump/slide obstacle
+        // Lane-dodge row: 2 fullBlocks with 3rd lane ALWAYS cleanly open, OR 1 fullBlock + 1 passable obstacle
         dominantAction = 'lane';
         const allowTwoBlocks =
           staticLanes.length >= 2 &&
@@ -727,7 +737,7 @@ export class FairnessDirector {
           count === 1 &&
           shuffledStatic.length >= 2 &&
           simulatedBudget + 2 <= budgetCap &&
-          this.rng() < 0.65
+          this.rng() < 0.88
         ) {
           const laneB = shuffledStatic[1];
           const kindB = this.pickStaticObstacleForCategory(
@@ -737,6 +747,7 @@ export class FairnessDirector {
           obstacleKinds[laneB] = kindB;
           cells[laneB] = obstacleKindToGridCell(kindB);
         }
+        // When count === 2, NEVER block or clutter the sole remaining escape lane!
         const openLane = LANES.find((l) => cells[l] === 'empty');
         if (openLane !== undefined) cells[openLane] = 'coin';
       }
@@ -744,6 +755,7 @@ export class FairnessDirector {
       const cost = computeRowDifficultyCost(cells);
       simulatedBudget += cost;
       localSinceBreather += 1;
+      localPrevWasBreather = false;
       if (dominantAction === localConsecAction) {
         localConsecCount += 1;
       } else {
@@ -887,11 +899,13 @@ export class FairnessDirector {
     for (const row of rows) {
       if (row.isBreather) {
         this.rowsSinceBreather = 0;
+        this.lastCommittedWasBreather = true;
         this.nextBreatherTarget = this.sampleBreatherInterval();
         this.consecutiveAction = 'none';
         this.consecutiveActionCount = 0;
       } else {
         this.rowsSinceBreather += 1;
+        this.lastCommittedWasBreather = false;
         this.budgetHistory.push({
           distanceM: baseDistanceM + row.s,
           cost: row.difficultyCost,

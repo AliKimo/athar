@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ENVIRONMENTS,
+  getCharacterPreset,
   SECOND_CHANCE_VALUES_COST,
   STAGES,
 } from './game/config';
 import { GameEngine } from './game/GameEngine';
+import { resolveCustomizePreviewAngle } from './game/rules';
 import { SaveManager } from './game/SaveManager';
 import type {
   CharacterCustomization,
@@ -14,26 +16,57 @@ import type {
   GameSettings,
   GameState,
   HUDState,
+  JumpVariant,
   MenuModal,
+  RollVariant,
   RunSummary,
   SaveData,
-  ShopItemDef,
+  StoreConsumableId,
+  UpgradeableSkillId,
 } from './game/types';
 import { getTranslations } from './i18n/translations';
-import { AchievementsModal } from './components/AchievementsModal';
-import { AppearanceHubModal } from './components/AppearanceHubModal';
-import { CustomizationPanel } from './components/CustomizationPanel';
-import { EnvironmentModal } from './components/EnvironmentModal';
 import { GameOverModal } from './components/GameOverModal';
 import { GameplayHUD } from './components/GameplayHUD';
 import { MainMenu } from './components/MainMenu';
-import { MissionsModal } from './components/MissionsModal';
 import { PauseModal } from './components/PauseModal';
 import { SecondChanceModal } from './components/SecondChanceModal';
-import { SettingsModal } from './components/SettingsModal';
-import { ShopModal } from './components/ShopModal';
-import { StatsModal } from './components/StatsModal';
 import { TutorialOverlay } from './components/TutorialOverlay';
+
+const AchievementsModal = lazy(() =>
+  import('./components/AchievementsModal').then((m) => ({
+    default: m.AchievementsModal,
+  }))
+);
+const AppearanceHubModal = lazy(() =>
+  import('./components/AppearanceHubModal').then((m) => ({
+    default: m.AppearanceHubModal,
+  }))
+);
+const CustomizationPanel = lazy(() =>
+  import('./components/CustomizationPanel').then((m) => ({
+    default: m.CustomizationPanel,
+  }))
+);
+const EnvironmentModal = lazy(() =>
+  import('./components/EnvironmentModal').then((m) => ({
+    default: m.EnvironmentModal,
+  }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({
+    default: m.SettingsModal,
+  }))
+);
+const ShopModal = lazy(() =>
+  import('./components/ShopModal').then((m) => ({
+    default: m.ShopModal,
+  }))
+);
+const StatsModal = lazy(() =>
+  import('./components/StatsModal').then((m) => ({
+    default: m.StatsModal,
+  }))
+);
 
 const INITIAL_HUD: HUDState = {
   gameState: 'title',
@@ -60,6 +93,10 @@ const INITIAL_HUD: HUDState = {
   hoverboardReady: true,
   hoverboardActive: false,
   hoverboardCharges: 3,
+  headstartReady: false,
+  headstartCharges: 0,
+  headstartTimeLeft: 0,
+  reviveTickets: 0,
   revivesUsed: 0,
   secondChanceTimeLeft: 0,
   crashCause: null,
@@ -77,6 +114,8 @@ export default function App() {
   const engineRef = useRef<GameEngine | null>(null);
 
   const [saveData, setSaveData] = useState<SaveData>(() => SaveManager.load());
+  const saveDataRef = useRef<SaveData>(saveData);
+  saveDataRef.current = saveData;
   const [gameState, setGameState] = useState<GameState>('title');
   const [hud, setHud] = useState<HUDState>(INITIAL_HUD);
   const [activeModal, setActiveModal] = useState<MenuModal>('none');
@@ -158,6 +197,7 @@ export default function App() {
 
   const handleRestart = useCallback(() => {
     engineRef.current?.audio.playClick();
+    setActiveModal('none');
     setPauseSettingsOpen(false);
     setRunSummary(null);
     engineRef.current?.startRun(false);
@@ -170,6 +210,25 @@ export default function App() {
       modal === 'customize' || modal === 'appearance' || modal === 'shop';
     if (shouldFaceFront) {
       setCustomizePreviewAngle('front');
+    }
+    if (modal === 'customize') {
+      // Ensure hidden legacy "none" accessory or backpack is normalized before editing
+      setSaveData((prev) => {
+        const needsFix =
+          prev.customization.accessory === 'none' ||
+          prev.customization.backpack !== 'none';
+        if (!needsFix) return prev;
+        const preset = getCharacterPreset(prev.customization.characterId);
+        const next = SaveManager.updateCustomization(prev, {
+          accessory:
+            prev.customization.accessory === 'none'
+              ? preset.customization.accessory
+              : prev.customization.accessory,
+          backpack: 'none',
+        });
+        engineRef.current?.updateCustomization(next.customization);
+        return next;
+      });
     }
     engineRef.current?.setCustomizeCamera(shouldFaceFront);
   }, []);
@@ -199,8 +258,17 @@ export default function App() {
 
   const handleSelectCharacter = useCallback((characterId: CharacterId) => {
     engineRef.current?.audio.playClick();
+    setCustomizePreviewAngle('front');
+    engineRef.current?.setCustomizePreviewAngle('front');
     setSaveData((prev) => {
-      const next = SaveManager.selectCharacter(prev, characterId);
+      let next = SaveManager.selectCharacter(prev, characterId);
+      if (next.customization.accessory === 'none') {
+        const preset = getCharacterPreset(characterId);
+        next = SaveManager.updateCustomization(next, {
+          accessory: preset.customization.accessory,
+          backpack: 'none',
+        });
+      }
       engineRef.current?.updateCustomization(next.customization);
       return next;
     });
@@ -209,6 +277,13 @@ export default function App() {
   const handleUpdateCustomization = useCallback(
     (patch: Partial<CharacterCustomization>) => {
       engineRef.current?.audio.playClick();
+      setCustomizePreviewAngle((prevAngle) => {
+        const nextAngle = resolveCustomizePreviewAngle(patch, prevAngle);
+        if (nextAngle !== prevAngle) {
+          engineRef.current?.setCustomizePreviewAngle(nextAngle);
+        }
+        return nextAngle;
+      });
       setSaveData((prev) => {
         const next = SaveManager.updateCustomization(prev, patch);
         engineRef.current?.updateCustomization(next.customization);
@@ -217,6 +292,17 @@ export default function App() {
     },
     []
   );
+
+  const handleResetCharacterCustomization = useCallback(() => {
+    engineRef.current?.audio.playClick();
+    setCustomizePreviewAngle('front');
+    engineRef.current?.setCustomizePreviewAngle('front');
+    setSaveData((prev) => {
+      const next = SaveManager.resetCharacterCustomization(prev);
+      engineRef.current?.updateCustomization(next.customization);
+      return next;
+    });
+  }, []);
 
   const handleSelectEnvironment = useCallback((envId: EnvironmentId) => {
     engineRef.current?.audio.playClick();
@@ -237,39 +323,41 @@ export default function App() {
     });
   }, []);
 
-  const handleClaimDailyReward = useCallback(() => {
-    setSaveData((prev) => {
-      const res = SaveManager.claimDailyReward(prev);
-      if (res.claimed) {
-        engineRef.current?.audio.playAchievement();
-        engineRef.current?.updateSaveData(res.next);
-      }
-      return res.next;
-    });
+  const handleUpgradeSkill = useCallback((skillId: UpgradeableSkillId): boolean => {
+    const res = SaveManager.upgradeSkill(saveDataRef.current, skillId);
+    if (res.success) {
+      saveDataRef.current = res.next;
+      setSaveData(res.next);
+      engineRef.current?.audio.playAchievement();
+      engineRef.current?.updateSaveData(res.next);
+    } else {
+      engineRef.current?.audio.playClick();
+    }
+    return res.success;
   }, []);
 
-  const handleClaimDailyChallenge = useCallback((challengeId: string) => {
-    setSaveData((prev) => {
-      const res = SaveManager.claimDailyChallenge(prev, challengeId);
-      if (res.claimed) {
-        engineRef.current?.audio.playAchievement();
-        engineRef.current?.updateSaveData(res.next);
-      }
-      return res.next;
-    });
-  }, []);
-
-  const handleBuyOrEquipShopItem = useCallback((item: ShopItemDef) => {
-    setSaveData((prev) => {
-      const res = SaveManager.purchaseShopItem(prev, item.id);
+  const handleBuyConsumable = useCallback(
+    (consumableId: StoreConsumableId): boolean => {
+      const res = SaveManager.buyStoreConsumable(
+        saveDataRef.current,
+        consumableId
+      );
       if (res.success) {
+        saveDataRef.current = res.next;
+        setSaveData(res.next);
         engineRef.current?.audio.playAchievement();
         engineRef.current?.updateSaveData(res.next);
       } else {
         engineRef.current?.audio.playClick();
       }
-      return res.next;
-    });
+      return res.success;
+    },
+    []
+  );
+
+  const handleOpenStoreFromGameOver = useCallback(() => {
+    engineRef.current?.audio.playClick();
+    setActiveModal('shop');
   }, []);
 
   const handleSecondChanceUseValues = useCallback(() => {
@@ -286,6 +374,10 @@ export default function App() {
     });
   }, []);
 
+  const handleSecondChanceUseTicket = useCallback(() => {
+    engineRef.current?.reviveWithSecondChance('ticket');
+  }, []);
+
   const handleResetProgress = useCallback(() => {
     const fresh = SaveManager.reset();
     setSaveData(fresh);
@@ -294,10 +386,94 @@ export default function App() {
 
   const handleReturnToMenu = useCallback(() => {
     engineRef.current?.audio.playClick();
+    setActiveModal('none');
     setPauseSettingsOpen(false);
     setRunSummary(null);
     engineRef.current?.returnToMenu();
   }, []);
+
+  const handlePause = useCallback(() => engineRef.current?.pause(), []);
+  const handleResume = useCallback(() => engineRef.current?.resume(), []);
+  const handleToggleMute = useCallback(() => {
+    setSaveData((prev) => {
+      const next = SaveManager.updateSettings(prev, {
+        muted: !prev.settings.muted,
+      });
+      engineRef.current?.updateSettings(next.settings);
+      return next;
+    });
+  }, []);
+  const handleActivateHoverboard = useCallback(
+    () => engineRef.current?.activateHoverboard(),
+    []
+  );
+  const handleActivateHeadstart = useCallback(
+    () => engineRef.current?.activateHeadstart(),
+    []
+  );
+  const handleMoveLeft = useCallback(
+    () => engineRef.current?.inputMoveLeft(),
+    []
+  );
+  const handleMoveRight = useCallback(
+    () => engineRef.current?.inputMoveRight(),
+    []
+  );
+  const handleJump = useCallback(() => engineRef.current?.inputJump(), []);
+  const handleSlide = useCallback(() => engineRef.current?.inputSlide(), []);
+  const handleForceJumpVariant = useCallback(
+    (v: JumpVariant) => engineRef.current?.forceJumpVariant(v),
+    []
+  );
+  const handleForceRollVariant = useCallback(
+    (v: RollVariant) => engineRef.current?.forceRollVariant(v),
+    []
+  );
+  const handleToggleDebugOverlay = useCallback(
+    (enabled: boolean) => engineRef.current?.setDebugOverlayEnabled(enabled),
+    []
+  );
+  const handleRestartWithSeed = useCallback(
+    (seed: number) => engineRef.current?.setSeedAndRestart(seed),
+    []
+  );
+  const handleRunFairnessSelfTest = useCallback(
+    () => engineRef.current?.runFairnessSelfTestNow() ?? null,
+    []
+  );
+  const handleToggleAutoplayBot = useCallback(
+    (enabled: boolean, mult?: number) =>
+      engineRef.current?.setAutoplayBot(enabled, mult),
+    []
+  );
+  const handleSkipTutorial = useCallback(
+    () => engineRef.current?.skipTutorial(),
+    []
+  );
+  const handleQuizOpenChange = useCallback(
+    (open: boolean) => engineRef.current?.setSecondChanceQuizOpen(open),
+    []
+  );
+  const handleQuizSuccess = useCallback(
+    () => engineRef.current?.reviveWithSecondChance('quiz'),
+    []
+  );
+  const handleDeclineSecondChance = useCallback(
+    () => engineRef.current?.declineSecondChance(),
+    []
+  );
+  const handleOpenPauseSettings = useCallback(
+    () => setPauseSettingsOpen(true),
+    []
+  );
+  const handleClosePauseSettings = useCallback(
+    () => setPauseSettingsOpen(false),
+    []
+  );
+  const handleOpenCustomize = useCallback(
+    () => handleOpenModal('customize'),
+    [handleOpenModal]
+  );
 
   const a11yClasses = [
     saveData.settings.largeText ? 'a11y-large-text' : '',
@@ -326,7 +502,6 @@ export default function App() {
           save={saveData}
           onPlay={handlePlay}
           onStartTraining={handleStartTraining}
-          onSelectCharacter={handleSelectCharacter}
           onOpenModal={handleOpenModal}
         />
       )}
@@ -352,29 +527,20 @@ export default function App() {
           lang={lang}
           muted={saveData.settings.muted}
           showTouchControls={saveData.settings.showTouchControls}
-          onPause={() => engineRef.current?.pause()}
-          onToggleMute={() =>
-            handleUpdateSettings({ muted: !saveData.settings.muted })
-          }
-          onActivateHoverboard={() => engineRef.current?.activateHoverboard()}
-          onMoveLeft={() => engineRef.current?.inputMoveLeft()}
-          onMoveRight={() => engineRef.current?.inputMoveRight()}
-          onJump={() => engineRef.current?.inputJump()}
-          onSlide={() => engineRef.current?.inputSlide()}
-          onForceJumpVariant={(v) => engineRef.current?.forceJumpVariant(v)}
-          onForceRollVariant={(v) => engineRef.current?.forceRollVariant(v)}
-          onToggleDebugOverlay={(enabled) =>
-            engineRef.current?.setDebugOverlayEnabled(enabled)
-          }
-          onRestartWithSeed={(seed) =>
-            engineRef.current?.setSeedAndRestart(seed)
-          }
-          onRunFairnessSelfTest={() =>
-            engineRef.current?.runFairnessSelfTestNow() ?? null
-          }
-          onToggleAutoplayBot={(enabled, mult) =>
-            engineRef.current?.setAutoplayBot(enabled, mult)
-          }
+          onPause={handlePause}
+          onToggleMute={handleToggleMute}
+          onActivateHoverboard={handleActivateHoverboard}
+          onActivateHeadstart={handleActivateHeadstart}
+          onMoveLeft={handleMoveLeft}
+          onMoveRight={handleMoveRight}
+          onJump={handleJump}
+          onSlide={handleSlide}
+          onForceJumpVariant={handleForceJumpVariant}
+          onForceRollVariant={handleForceRollVariant}
+          onToggleDebugOverlay={handleToggleDebugOverlay}
+          onRestartWithSeed={handleRestartWithSeed}
+          onRunFairnessSelfTest={handleRunFairnessSelfTest}
+          onToggleAutoplayBot={handleToggleAutoplayBot}
         />
       )}
 
@@ -385,30 +551,28 @@ export default function App() {
           <TutorialOverlay
             t={t}
             step={hud.tutorialStep}
-            onSkip={() => engineRef.current?.skipTutorial()}
+            onSkip={handleSkipTutorial}
           />
         )}
 
-      {/* Two-Stage Revive Modal (Stage 1: Values Question, Stage 2: 25 Values Balance) */}
+      {/* Multi-Option Revive Modal (Revive Ticket, Values Question, or 25 Values Balance) */}
       {gameState === 'second_chance' && (
         <SecondChanceModal
           t={t}
           lang={lang}
           timeLeft={hud.secondChanceTimeLeft}
           revivesUsed={hud.revivesUsed}
+          reviveTickets={hud.reviveTickets}
           valuesBalance={saveData.valuesBalance}
           runValuesEarned={hud.valuesScore}
           crashCause={hud.crashCause}
           recentRunValues={hud.recentRunValues}
+          onUseTicket={handleSecondChanceUseTicket}
           onUseValues={handleSecondChanceUseValues}
-          onQuizOpenChange={(open) =>
-            engineRef.current?.setSecondChanceQuizOpen(open)
-          }
-          onQuizSuccess={() =>
-            engineRef.current?.reviveWithSecondChance('quiz')
-          }
-          onQuizFail={() => engineRef.current?.declineSecondChance()}
-          onSkip={() => engineRef.current?.declineSecondChance()}
+          onQuizOpenChange={handleQuizOpenChange}
+          onQuizSuccess={handleQuizSuccess}
+          onQuizFail={handleDeclineSecondChance}
+          onSkip={handleDeclineSecondChance}
         />
       )}
 
@@ -416,21 +580,10 @@ export default function App() {
       {gameState === 'paused' && !pauseSettingsOpen && (
         <PauseModal
           t={t}
-          onResume={() => engineRef.current?.resume()}
+          onResume={handleResume}
           onRestart={handleRestart}
-          onOpenSettings={() => setPauseSettingsOpen(true)}
+          onOpenSettings={handleOpenPauseSettings}
           onExit={handleReturnToMenu}
-        />
-      )}
-
-      {/* Pause-triggered Settings */}
-      {gameState === 'paused' && pauseSettingsOpen && (
-        <SettingsModal
-          t={t}
-          settings={saveData.settings}
-          onUpdate={handleUpdateSettings}
-          onResetProgress={handleResetProgress}
-          onClose={() => setPauseSettingsOpen(false)}
         />
       )}
 
@@ -441,104 +594,104 @@ export default function App() {
           t={t}
           lang={lang}
           onRestart={handleRestart}
+          onOpenStore={handleOpenStoreFromGameOver}
           onMainMenu={handleReturnToMenu}
         />
       )}
 
-      {/* Unified Hub 1: Challenges & Values (Daily Challenges, Missions, Achievements, Stats) */}
-      {gameState === 'title' &&
-        (activeModal === 'challenges' || activeModal === 'missions') && (
-          <MissionsModal
+      {/* Lazy-Loaded Modals */}
+      <Suspense fallback={null}>
+        {/* Pause-triggered Settings */}
+        {gameState === 'paused' && pauseSettingsOpen && (
+          <SettingsModal
+            t={t}
+            settings={saveData.settings}
+            onUpdate={handleUpdateSettings}
+            onResetProgress={handleResetProgress}
+            onClose={handleClosePauseSettings}
+          />
+        )}
+
+        {/* Unified Hub: Appearance & Settings (3D Character Customization + Settings & Accessibility) */}
+        {gameState === 'title' && activeModal === 'appearance' && (
+          <AppearanceHubModal
+            t={t}
+            save={saveData}
+            onOpenCustomize={handleOpenCustomize}
+            onUpdateSettings={handleUpdateSettings}
+            onReplayTutorial={handleStartTraining}
+            onResetProgress={handleResetProgress}
+            onClose={handleCloseModal}
+          />
+        )}
+
+        {/* Direct Sub-Modals (Live 3D Full-Body Customize + Standalone Fallbacks) */}
+        {gameState === 'title' && activeModal === 'customize' && (
+          <CustomizationPanel
+            t={t}
+            lang={lang}
+            customization={saveData.customization}
+            previewAngle={customizePreviewAngle}
+            onPreviewAngleChange={handlePreviewAngleChange}
+            onSelectCharacter={handleSelectCharacter}
+            onChange={handleUpdateCustomization}
+            onResetCharacter={handleResetCharacterCustomization}
+            onClose={handleCloseModal}
+          />
+        )}
+
+        {(gameState === 'title' || gameState === 'gameover') &&
+          activeModal === 'shop' && (
+            <ShopModal
+              t={t}
+              lang={lang}
+              save={saveData}
+              onUpgradeSkill={handleUpgradeSkill}
+              onBuyConsumable={handleBuyConsumable}
+              onClose={handleCloseModal}
+            />
+          )}
+
+        {gameState === 'title' && activeModal === 'environments' && (
+          <EnvironmentModal
             t={t}
             lang={lang}
             save={saveData}
-            initialTab={activeModal === 'missions' ? 'missions' : 'daily'}
-            onClaimDailyReward={handleClaimDailyReward}
-            onClaimDailyChallenge={handleClaimDailyChallenge}
+            onSelect={handleSelectEnvironment}
+            onClose={handleCloseModal}
+          />
+        )}
+
+        {gameState === 'title' && activeModal === 'achievements' && (
+          <AchievementsModal
+            t={t}
+            lang={lang}
+            save={saveData}
             onSelectTitle={handleSelectTitle}
             onClose={handleCloseModal}
           />
         )}
 
-      {/* Unified Hub 2: Appearance & Settings (Cosmetics, 3D Customize, 5 Worlds, Settings & Accessibility) */}
-      {gameState === 'title' && activeModal === 'appearance' && (
-        <AppearanceHubModal
-          t={t}
-          lang={lang}
-          save={saveData}
-          onBuyOrEquip={handleBuyOrEquipShopItem}
-          onOpenCustomize={() => handleOpenModal('customize')}
-          onSelectEnvironment={handleSelectEnvironment}
-          onUpdateSettings={handleUpdateSettings}
-          onReplayTutorial={handleStartTraining}
-          onResetProgress={handleResetProgress}
-          onClose={handleCloseModal}
-        />
-      )}
+        {gameState === 'title' && activeModal === 'stats' && (
+          <StatsModal
+            t={t}
+            lang={lang}
+            save={saveData}
+            onClose={handleCloseModal}
+          />
+        )}
 
-      {/* Direct Sub-Modals (Live 3D Rear-View Customize + Standalone Fallbacks) */}
-      {gameState === 'title' && activeModal === 'customize' && (
-        <CustomizationPanel
-          t={t}
-          lang={lang}
-          customization={saveData.customization}
-          previewAngle={customizePreviewAngle}
-          onPreviewAngleChange={handlePreviewAngleChange}
-          onSelectCharacter={handleSelectCharacter}
-          onChange={handleUpdateCustomization}
-          onClose={handleCloseModal}
-        />
-      )}
-
-      {gameState === 'title' && activeModal === 'shop' && (
-        <ShopModal
-          t={t}
-          lang={lang}
-          save={saveData}
-          onBuyOrEquip={handleBuyOrEquipShopItem}
-          onClose={handleCloseModal}
-        />
-      )}
-
-      {gameState === 'title' && activeModal === 'environments' && (
-        <EnvironmentModal
-          t={t}
-          lang={lang}
-          save={saveData}
-          onSelect={handleSelectEnvironment}
-          onClose={handleCloseModal}
-        />
-      )}
-
-      {gameState === 'title' && activeModal === 'achievements' && (
-        <AchievementsModal
-          t={t}
-          lang={lang}
-          save={saveData}
-          onSelectTitle={handleSelectTitle}
-          onClose={handleCloseModal}
-        />
-      )}
-
-      {gameState === 'title' && activeModal === 'stats' && (
-        <StatsModal
-          t={t}
-          lang={lang}
-          save={saveData}
-          onClose={handleCloseModal}
-        />
-      )}
-
-      {gameState === 'title' && activeModal === 'settings' && (
-        <SettingsModal
-          t={t}
-          settings={saveData.settings}
-          onUpdate={handleUpdateSettings}
-          onReplayTutorial={handleStartTraining}
-          onResetProgress={handleResetProgress}
-          onClose={handleCloseModal}
-        />
-      )}
+        {gameState === 'title' && activeModal === 'settings' && (
+          <SettingsModal
+            t={t}
+            settings={saveData.settings}
+            onUpdate={handleUpdateSettings}
+            onReplayTutorial={handleStartTraining}
+            onResetProgress={handleResetProgress}
+            onClose={handleCloseModal}
+          />
+        )}
+      </Suspense>
     </main>
   );
 }

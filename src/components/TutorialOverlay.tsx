@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { ArrowDown, ArrowLeftRight, ArrowUp, Sparkles, X } from 'lucide-react';
 import type { TutorialStep } from '../game/types';
 import type { Translations } from '../i18n/translations';
@@ -10,7 +11,7 @@ interface TutorialOverlayProps {
 
 const STEPS: TutorialStep[] = ['lane', 'jump', 'slide', 'gate'];
 
-export function TutorialOverlay({ step, t, onSkip }: TutorialOverlayProps) {
+export const TutorialOverlay = memo(function TutorialOverlay({ step, t, onSkip }: TutorialOverlayProps) {
   if (step === 'done') return null;
 
   const stepIndex = Math.max(0, STEPS.indexOf(step));
@@ -66,4 +67,4 @@ export function TutorialOverlay({ step, t, onSkip }: TutorialOverlayProps) {
       </div>
     </div>
   );
-}
+});

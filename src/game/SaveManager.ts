@@ -4,9 +4,15 @@ import {
   DAILY_REWARD_SCHEDULE,
   DEFAULT_CUSTOMIZATION,
   DEFAULT_SETTINGS,
+  DEFAULT_SKILL_UPGRADES,
   getCharacterPreset,
+  HOVERBOARD_SKINS,
   SHOP_ITEMS,
+  SKILL_UPGRADE_MAX_LEVEL,
+  STORE_CONSUMABLES,
+  UPGRADEABLE_SKILLS,
 } from './config';
+import { getSkillUpgradeCost } from './rules';
 import type {
   AccessoryStyle,
   CharacterCustomization,
@@ -15,6 +21,9 @@ import type {
   EnvironmentId,
   GameSettings,
   SaveData,
+  SkillUpgradeLevels,
+  StoreConsumableId,
+  UpgradeableSkillId,
 } from './types';
 
 const STORAGE_KEY = 'athar_runner_save_v3';
@@ -41,8 +50,11 @@ export function createDefaultSave(): SaveData {
     version: 3,
     valuesBalance: 50, // Unified single currency & bank: «رصيد القيم»
     hoverboardCharges: 2,
+    headstartCharges: 0,
+    reviveTickets: 0,
+    skillUpgrades: { ...DEFAULT_SKILL_UPGRADES },
     permanentMultiplier: 1.0,
-    ownedShopItems: [],
+    ownedShopItems: ['board_sapphire_aero'],
     lastDailyClaimDate: null,
     dailyStreak: 0,
     dailyChallenges: createDailyChallengeState(),
@@ -75,9 +87,37 @@ export function createDefaultSave(): SaveData {
       omar: CHARACTER_PRESETS[1].customization.accessory,
       ali: CHARACTER_PRESETS[2].customization.accessory,
     },
+    characterAccessoryColors: {
+      mohammed: CHARACTER_PRESETS[0].customization.accessoryColor,
+      omar: CHARACTER_PRESETS[1].customization.accessoryColor,
+      ali: CHARACTER_PRESETS[2].customization.accessoryColor,
+    },
     settings: { ...DEFAULT_SETTINGS },
     selectedTitleId: null,
   };
+}
+
+const VALID_ACTIVE_ACCESSORIES: ReadonlySet<string> = new Set([
+  'imma',
+  'tagia',
+  'headband',
+  'sunglasses',
+  'medical_glasses',
+  'low_cap',
+  'round_shades',
+  'sport_cap',
+  'hood_up',
+  'none',
+]);
+
+function sanitizeAccessory(
+  raw: unknown,
+  fallback: AccessoryStyle
+): AccessoryStyle {
+  if (typeof raw !== 'string') return fallback;
+  // Migrate removed Ski Goggles and Sport Visor gracefully
+  if (raw === 'ski_goggles' || raw === 'sport_visor') return fallback;
+  return VALID_ACTIVE_ACCESSORIES.has(raw) ? (raw as AccessoryStyle) : fallback;
 }
 
 export class SaveManager {
@@ -156,15 +196,39 @@ export class SaveManager {
         valuesBalance: migratedBalance,
         hoverboardCharges:
           typeof parsed.hoverboardCharges === 'number'
-            ? Math.max(0, parsed.hoverboardCharges)
+            ? Math.max(0, Math.floor(parsed.hoverboardCharges))
             : def.hoverboardCharges,
+        headstartCharges:
+          typeof parsed.headstartCharges === 'number'
+            ? Math.max(0, Math.floor(parsed.headstartCharges))
+            : def.headstartCharges,
+        reviveTickets:
+          typeof parsed.reviveTickets === 'number'
+            ? Math.max(0, Math.floor(parsed.reviveTickets))
+            : def.reviveTickets,
+        skillUpgrades: (() => {
+          const out: SkillUpgradeLevels = { ...DEFAULT_SKILL_UPGRADES };
+          const rawUp = parsed.skillUpgrades as Partial<Record<string, unknown>> | undefined;
+          if (rawUp && typeof rawUp === 'object') {
+            for (const skill of UPGRADEABLE_SKILLS) {
+              const v = rawUp[skill];
+              if (typeof v === 'number' && Number.isFinite(v)) {
+                out[skill] = Math.max(0, Math.min(SKILL_UPGRADE_MAX_LEVEL, Math.floor(v)));
+              }
+            }
+          }
+          return out;
+        })(),
         permanentMultiplier:
           typeof parsed.permanentMultiplier === 'number'
             ? Math.max(computedPermMult, parsed.permanentMultiplier)
             : computedPermMult,
-        ownedShopItems: Array.isArray(parsed.ownedShopItems)
-          ? parsed.ownedShopItems
-          : [],
+        ownedShopItems: Array.from(
+          new Set([
+            'board_sapphire_aero',
+            ...(Array.isArray(parsed.ownedShopItems) ? parsed.ownedShopItems : []),
+          ])
+        ),
         lastDailyClaimDate: parsed.lastDailyClaimDate ?? null,
         dailyStreak:
           typeof parsed.dailyStreak === 'number' ? parsed.dailyStreak : 0,
@@ -182,29 +246,72 @@ export class SaveManager {
           : [],
         completedMissions,
         missionProgress: parsed.missionProgress ?? {},
-        customization:
-          parsed.customization &&
-          typeof (parsed.customization as Partial<CharacterCustomization>)
-            .characterId === 'string'
+        customization: (() => {
+          const parsedCust = parsed.customization as Partial<CharacterCustomization> | undefined;
+          const charId =
+            parsedCust && typeof parsedCust.characterId === 'string'
+              ? parsedCust.characterId
+              : def.customization.characterId;
+          const preset = getCharacterPreset(charId);
+          const merged: CharacterCustomization =
+            parsedCust && typeof parsedCust.characterId === 'string'
+              ? {
+                  ...preset.customization,
+                  ...parsedCust,
+                }
+              : {
+                  ...def.customization,
+                  hoverboardStyle:
+                    parsedCust?.hoverboardStyle ?? def.customization.hoverboardStyle,
+                };
+          merged.accessory = sanitizeAccessory(
+            merged.accessory,
+            preset.customization.accessory
+          );
+          if (!merged.accessory || merged.accessory === 'none') {
+            merged.accessory = preset.customization.accessory;
+          }
+          if (!merged.accessoryColor || typeof merged.accessoryColor !== 'string') {
+            merged.accessoryColor = preset.customization.accessoryColor;
+          }
+          merged.backpack = 'none';
+          merged.hoverboardStyle = 'sapphire_aero';
+          return merged;
+        })(),
+        characterAccessories: (() => {
+          const out: Partial<Record<CharacterId, AccessoryStyle>> = {
+            ...def.characterAccessories,
+          };
+          const rawMap = parsed.characterAccessories ?? {};
+          for (const preset of CHARACTER_PRESETS) {
+            if (rawMap[preset.id] !== undefined) {
+              out[preset.id] = sanitizeAccessory(
+                rawMap[preset.id],
+                preset.customization.accessory
+              );
+            }
+          }
+          if (
+            parsed.customization?.characterId &&
+            parsed.customization?.accessory &&
+            parsed.customization.accessory !== 'none'
+          ) {
+            const cId = parsed.customization.characterId as CharacterId;
+            out[cId] = sanitizeAccessory(
+              parsed.customization.accessory,
+              getCharacterPreset(cId).customization.accessory
+            );
+          }
+          return out;
+        })(),
+        characterAccessoryColors: {
+          ...def.characterAccessoryColors,
+          ...(parsed.characterAccessoryColors ?? {}),
+          ...(parsed.customization?.characterId &&
+          typeof parsed.customization?.accessoryColor === 'string'
             ? {
-                ...getCharacterPreset(
-                  (parsed.customization as Partial<CharacterCustomization>)
-                    .characterId
-                ).customization,
-                ...parsed.customization,
-              }
-            : {
-                ...def.customization,
-                hoverboardStyle:
-                  parsed.customization?.hoverboardStyle ??
-                  def.customization.hoverboardStyle,
-              },
-        characterAccessories: {
-          ...def.characterAccessories,
-          ...(parsed.characterAccessories ?? {}),
-          ...(parsed.customization?.characterId && parsed.customization?.accessory
-            ? {
-                [parsed.customization.characterId]: parsed.customization.accessory,
+                [parsed.customization.characterId]:
+                  parsed.customization.accessoryColor,
               }
             : {}),
         },
@@ -347,6 +454,116 @@ export class SaveManager {
     return { next, ok: true };
   }
 
+  static upgradeSkill(
+    data: SaveData,
+    skillId: UpgradeableSkillId
+  ): { next: SaveData; success: boolean; newLevel: number } {
+    const current = Math.max(0, Math.floor(data.skillUpgrades?.[skillId] ?? 0));
+    const cost = getSkillUpgradeCost(current);
+    if (cost === null || data.valuesBalance < cost) {
+      return { next: data, success: false, newLevel: current };
+    }
+    const newLevel = Math.min(SKILL_UPGRADE_MAX_LEVEL, current + 1);
+    const next: SaveData = {
+      ...data,
+      valuesBalance: data.valuesBalance - cost,
+      skillUpgrades: {
+        ...DEFAULT_SKILL_UPGRADES,
+        ...(data.skillUpgrades ?? {}),
+        [skillId]: newLevel,
+      },
+    };
+    SaveManager.save(next);
+    return { next, success: true, newLevel };
+  }
+
+  static buyStoreConsumable(
+    data: SaveData,
+    consumableId: StoreConsumableId
+  ): { next: SaveData; success: boolean } {
+    const def = STORE_CONSUMABLES.find((c) => c.id === consumableId);
+    if (!def || data.valuesBalance < def.priceValues) {
+      return { next: data, success: false };
+    }
+    const next: SaveData = {
+      ...data,
+      valuesBalance: data.valuesBalance - def.priceValues,
+      hoverboardCharges:
+        def.kind === 'hoverboard'
+          ? data.hoverboardCharges + def.quantity
+          : data.hoverboardCharges,
+      headstartCharges:
+        def.kind === 'headstart'
+          ? data.headstartCharges + def.quantity
+          : data.headstartCharges,
+      reviveTickets:
+        def.kind === 'revive_ticket'
+          ? data.reviveTickets + def.quantity
+          : data.reviveTickets,
+    };
+    SaveManager.save(next);
+    return { next, success: true };
+  }
+
+  static buyOrEquipHoverboardSkin(
+    data: SaveData,
+    skinId: string
+  ): { next: SaveData; success: boolean; purchased: boolean } {
+    const skin = HOVERBOARD_SKINS.find((s) => s.id === skinId);
+    if (!skin) return { next: data, success: false, purchased: false };
+
+    const isOwned =
+      skin.priceValues === 0 || data.ownedShopItems.includes(skin.id);
+    if (isOwned) {
+      const next: SaveData = {
+        ...data,
+        ownedShopItems: Array.from(new Set([...data.ownedShopItems, skin.id])),
+        customization: {
+          ...data.customization,
+          hoverboardStyle: skin.style,
+        },
+      };
+      SaveManager.save(next);
+      return { next, success: true, purchased: false };
+    }
+
+    if (data.valuesBalance < skin.priceValues) {
+      return { next: data, success: false, purchased: false };
+    }
+
+    const next: SaveData = {
+      ...data,
+      valuesBalance: data.valuesBalance - skin.priceValues,
+      ownedShopItems: Array.from(new Set([...data.ownedShopItems, skin.id])),
+      customization: {
+        ...data.customization,
+        hoverboardStyle: skin.style,
+      },
+    };
+    SaveManager.save(next);
+    return { next, success: true, purchased: true };
+  }
+
+  static consumeHeadstart(data: SaveData): { next: SaveData; ok: boolean } {
+    if (data.headstartCharges <= 0) return { next: data, ok: false };
+    const next: SaveData = {
+      ...data,
+      headstartCharges: Math.max(0, data.headstartCharges - 1),
+    };
+    SaveManager.save(next);
+    return { next, ok: true };
+  }
+
+  static consumeReviveTicket(data: SaveData): { next: SaveData; ok: boolean } {
+    if (data.reviveTickets <= 0) return { next: data, ok: false };
+    const next: SaveData = {
+      ...data,
+      reviveTickets: Math.max(0, data.reviveTickets - 1),
+    };
+    SaveManager.save(next);
+    return { next, ok: true };
+  }
+
   static markTutorialCompleted(data: SaveData): SaveData {
     if (data.tutorialCompleted) return data;
     const next: SaveData = { ...data, tutorialCompleted: true };
@@ -365,18 +582,28 @@ export class SaveManager {
 
   static selectCharacter(data: SaveData, characterId: CharacterId): SaveData {
     const preset = getCharacterPreset(characterId);
-    const savedAccessory: AccessoryStyle =
-      data.characterAccessories?.[characterId] ?? preset.customization.accessory;
+    const savedAccessory: AccessoryStyle = sanitizeAccessory(
+      data.characterAccessories?.[characterId],
+      preset.customization.accessory
+    );
+    const savedAccessoryColor: string =
+      data.characterAccessoryColors?.[characterId] ??
+      preset.customization.accessoryColor;
     const next: SaveData = {
       ...data,
       customization: {
         ...preset.customization,
         accessory: savedAccessory,
-        hoverboardStyle: data.customization.hoverboardStyle,
+        accessoryColor: savedAccessoryColor,
+        hoverboardStyle: 'sapphire_aero',
       },
       characterAccessories: {
         ...(data.characterAccessories ?? {}),
         [characterId]: savedAccessory,
+      },
+      characterAccessoryColors: {
+        ...(data.characterAccessoryColors ?? {}),
+        [characterId]: savedAccessoryColor,
       },
     };
     SaveManager.save(next);
@@ -387,20 +614,62 @@ export class SaveManager {
     data: SaveData,
     patch: Partial<CharacterCustomization>
   ): SaveData {
+    const targetCharId = patch.characterId ?? data.customization.characterId;
+    const preset = getCharacterPreset(targetCharId);
+    const sanitizedPatch: Partial<CharacterCustomization> = { ...patch };
+    if (sanitizedPatch.accessory !== undefined) {
+      sanitizedPatch.accessory = sanitizeAccessory(
+        sanitizedPatch.accessory,
+        preset.customization.accessory
+      );
+    }
     const nextCustomization: CharacterCustomization = {
       ...data.customization,
-      ...patch,
+      ...sanitizedPatch,
+      hoverboardStyle: 'sapphire_aero',
     };
     const nextCharAccessories: Partial<Record<CharacterId, AccessoryStyle>> = {
       ...(data.characterAccessories ?? {}),
     };
-    if (patch.accessory !== undefined) {
-      nextCharAccessories[nextCustomization.characterId] = patch.accessory;
+    if (sanitizedPatch.accessory !== undefined) {
+      nextCharAccessories[nextCustomization.characterId] =
+        sanitizedPatch.accessory;
+    }
+    const nextCharAccessoryColors: Partial<Record<CharacterId, string>> = {
+      ...(data.characterAccessoryColors ?? {}),
+    };
+    if (sanitizedPatch.accessoryColor !== undefined) {
+      nextCharAccessoryColors[nextCustomization.characterId] =
+        sanitizedPatch.accessoryColor;
     }
     const next: SaveData = {
       ...data,
       customization: nextCustomization,
       characterAccessories: nextCharAccessories,
+      characterAccessoryColors: nextCharAccessoryColors,
+    };
+    SaveManager.save(next);
+    return next;
+  }
+
+  static resetCharacterCustomization(data: SaveData): SaveData {
+    const preset = getCharacterPreset(data.customization.characterId);
+    const nextCustomization: CharacterCustomization = {
+      ...preset.customization,
+      backpack: 'none',
+      hoverboardStyle: 'sapphire_aero',
+    };
+    const next: SaveData = {
+      ...data,
+      customization: nextCustomization,
+      characterAccessories: {
+        ...(data.characterAccessories ?? {}),
+        [preset.id]: preset.customization.accessory,
+      },
+      characterAccessoryColors: {
+        ...(data.characterAccessoryColors ?? {}),
+        [preset.id]: preset.customization.accessoryColor,
+      },
     };
     SaveManager.save(next);
     return next;

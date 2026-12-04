@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BookOpenCheck,
@@ -7,6 +7,7 @@ import {
   Info,
   ShieldCheck,
   SkipForward,
+  Ticket,
   XCircle,
 } from 'lucide-react';
 import {
@@ -25,10 +26,12 @@ interface SecondChanceModalProps {
   lang: Language;
   timeLeft: number;
   revivesUsed: number;
+  reviveTickets: number;
   valuesBalance: number;
   runValuesEarned: number;
   crashCause: CrashCauseKey | null;
   recentRunValues: MoralCategory[];
+  onUseTicket: () => void;
   onUseValues: () => void;
   onQuizOpenChange: (open: boolean) => void;
   onQuizSuccess: () => void;
@@ -36,15 +39,17 @@ interface SecondChanceModalProps {
   onSkip: () => void;
 }
 
-export function SecondChanceModal({
+export const SecondChanceModal = memo(function SecondChanceModal({
   t,
   lang,
   timeLeft,
   revivesUsed,
+  reviveTickets,
   valuesBalance,
   runValuesEarned,
   crashCause,
   recentRunValues,
+  onUseTicket,
   onUseValues,
   onQuizOpenChange,
   onQuizSuccess,
@@ -145,6 +150,23 @@ export function SecondChanceModal({
 
         {!quizMode ? (
           <div className="flex flex-col gap-2.5">
+            {reviveTickets > 0 && (
+              <button
+                type="button"
+                data-testid="revive-ticket-btn"
+                onClick={onUseTicket}
+                className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-b from-[#d97706] to-[#b45309] hover:from-[#f59e0b] hover:to-[#d97706] active:scale-[0.98] text-[#f8fafc] font-extrabold text-base flex items-center justify-between gap-2 border border-[#fde68a]/70 shadow-[0_10px_24px_rgba(217,119,6,0.3)] transition-all cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <Ticket className="w-5 h-5 text-[#fef08a] shrink-0" />
+                  <span>{t.useReviveTicketBtn}</span>
+                </span>
+                <span className="font-mono-num text-xs sm:text-sm font-black tabular-nums shrink-0">
+                  ×{reviveTickets}
+                </span>
+              </button>
+            )}
+
             {isStageOneQuiz ? (
               <button
                 type="button"
@@ -155,7 +177,7 @@ export function SecondChanceModal({
                 <BookOpenCheck className="w-5 h-5 shrink-0" />
                 <span>{t.answerQuizRevive}</span>
               </button>
-            ) : (
+            ) : revivesUsed === 1 ? (
               <button
                 type="button"
                 data-testid="revive-values-btn"
@@ -175,7 +197,7 @@ export function SecondChanceModal({
                   ({valuesBalance.toLocaleString()} {t.valuesBalance})
                 </span>
               </button>
-            )}
+            ) : null}
 
             <p className="text-[11px] sm:text-xs text-[#94a3b8] text-center leading-relaxed">
               {t.reviveProtectionNote}
@@ -290,4 +312,4 @@ export function SecondChanceModal({
       </div>
     </div>
   );
-}
+});

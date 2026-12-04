@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { GraduationCap, X } from 'lucide-react';
 import type { GameSettings } from '../game/types';
 import type { Translations } from '../i18n/translations';
@@ -13,7 +13,7 @@ interface SettingsModalProps {
   embedded?: boolean;
 }
 
-export function SettingsModal({
+export const SettingsModal = memo(function SettingsModal({
   t,
   settings,
   onUpdate,
@@ -279,4 +279,4 @@ export function SettingsModal({
       </div>
     </div>
   );
-}
+});

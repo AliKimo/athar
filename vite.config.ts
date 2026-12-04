@@ -46,5 +46,16 @@ export default defineConfig(() => {
     preview: {
       allowedHosts: true as const,
     },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules/three')) {
+              return 'three';
+            }
+          },
+        },
+      },
+    },
   };
 });

@@ -7,7 +7,11 @@ import {
   FAIRNESS_CONFIG,
   GAME_TUNING,
   GHAFLA_OUTRUN_DURATION_S,
+  HEADSTART_BASE_DURATION_S,
+  HEADSTART_WINDOW_S,
+  LANE_WIDTH,
   MAX_REVIVES_PER_RUN,
+  MAX_TICKET_REVIVES_PER_RUN,
   MOTION_CONFIG,
   NEAR_MISS_BONUS_VALUES,
   OBSTACLE_SPECS,
@@ -47,13 +51,15 @@ import {
   computeChaserCloseness,
   computeChaserSurface,
   computeCoinLineCount,
+  computeCoinPickupValue,
   computeEffectiveMultiplier,
+  computeFlightCameraBlend,
   computeGhaflaOutrunState,
   computeGhaflaShadowIntensity,
   computeInterPatternGap,
   computeMaxCoinGapMeters,
   computeNextPowerUpSpacing,
-  computeQuadPointValue,
+  computePowerSurgeFov,
   computeRunningSpeed,
   computeSafeLandingZone,
   computeSpeedRatio,
@@ -64,8 +70,11 @@ import {
   evaluateSideCollisionEscalation,
   generateMoralDecisionSet,
   getActiveMissions,
+  getCustomizeCameraFraming,
+  getDoubleCharityCoinOffsets,
   getPowerUpForMoralValue,
   getStageForDistance,
+  getUpgradedPowerUpDuration,
   getZoneForDistance,
   isJumpToRollWindow,
   isNearMissPass,
@@ -77,6 +86,7 @@ import {
   overlapsSafeLandingZone,
   pickSuggestedMoralValue,
   predictJumpAirtime,
+  resolveOverheadCameraClearance,
   selectJumpVariant,
   selectLaneSweepCoins,
   selectRollVariant,
@@ -191,6 +201,7 @@ interface ActiveQuadPoint extends InstancedCoinRecord {
   collecting?: boolean;
   collectTimer?: number;
   isSky?: boolean;
+  doubled?: boolean;
 }
 
 export interface EngineCallbacks {
@@ -257,6 +268,7 @@ export class GameEngine {
   private rimLight: THREE.DirectionalLight;
   private skyDome: THREE.Mesh;
   private skyDomeMat: THREE.ShaderMaterial;
+  private khartoumHorizon: THREE.Group;
 
   // World pools & active entities
   private envGroup = new THREE.Group();
@@ -290,11 +302,26 @@ export class GameEngine {
   private lastCrashCause: CrashCauseKey | null = null;
   private joltedObstacle: { mesh: THREE.Group; baseX: number; baseZ: number; timer: number } | null =
     null;
+  private lastCrashedObstacle: ActiveObstacle | null = null;
   private frameId = 0;
   private disposed = false;
   private lastTimestamp = 0;
   private elapsedTime = 0;
   private hudEmitAccum = 0;
+  private lastHudEmitTime = -Infinity;
+  private lastEmittedGameState: GameState | null = null;
+  private lastEmittedCountdownInt = -1;
+  private lastEmittedFeedbackId = -1;
+  private lastEmittedStreakCelebId = -1;
+  private lastEmittedMultToastId = -1;
+  private lastEmittedStyleToastId = -1;
+  private lastEmittedCrashCause: CrashCauseKey | null = null;
+  private lastEmittedStumble = false;
+  private lastEmittedSideHitStage = 0;
+  private lastEmittedTutorialStep: TutorialStep = 'done';
+  private lastEmittedWarningCount = 0;
+  private lastEmittedHeadstartReady = false;
+  private headstartUsedThisRun = false;
 
   // Interactive skippable tutorial
   private tutorialActive = false;
@@ -492,6 +519,7 @@ export class GameEngine {
   private resizeObserver: ResizeObserver;
   private boundKeyDown: (e: KeyboardEvent) => void;
   private boundBlur: () => void;
+  private boundVisibilityChange: () => void;
   private boundTouchStart: (e: TouchEvent) => void;
   private boundTouchMove: (e: TouchEvent) => void;
   private boundTouchEnd: () => void;
@@ -601,11 +629,12 @@ export class GameEngine {
           float sunHalo = pow(sunDot, 7.0) * 0.34 + pow(sunDot, 42.0) * 0.42;
           col = mix(col, uSunColor, clamp(sunHalo, 0.0, 0.65));
 
-          // Subtle low-cost stylized wispy cloud ribbon high in the sky
-          float cloudBand = smoothstep(0.12, 0.36, h) * (1.0 - smoothstep(0.45, 0.78, h));
-          float wisp = sin(dir.x * 5.2 + uTime * 0.06) * cos(dir.z * 3.8 - uTime * 0.04);
-          float cloudMask = smoothstep(0.22, 0.85, wisp * 0.5 + 0.5) * cloudBand * 0.14;
-          col = mix(col, mix(uHorizonColor, vec3(1.0), 0.55), cloudMask);
+          // Stylized sunlit Khartoum cumulus cloud puffs high above the horizon
+          float cloudBand = smoothstep(0.08, 0.3, h) * (1.0 - smoothstep(0.48, 0.82, h));
+          float wispA = sin(dir.x * 5.6 + uTime * 0.05) * cos(dir.z * 4.1 - uTime * 0.035);
+          float wispB = sin(dir.x * 11.4 - dir.z * 7.8 + uTime * 0.03) * 0.5;
+          float cloudMask = smoothstep(0.18, 0.78, (wispA + wispB) * 0.5 + 0.5) * cloudBand * 0.28;
+          col = mix(col, mix(uHorizonColor, vec3(1.0, 0.99, 0.96), 0.76), cloudMask);
 
           gl_FragColor = vec4(col, 1.0);
         }
@@ -627,7 +656,7 @@ export class GameEngine {
     );
     this.builder = new WorldBuilder(this.textures);
     this.obstaclePool = new ObstaclePool(this.builder);
-    this.coinRenderer = new InstancedCoinRenderer(this.builder, 160);
+    this.coinRenderer = new InstancedCoinRenderer(this.builder, 320);
     this.segmentPool = new EnvironmentSegmentPool(this.builder);
     this.obstaclePool.warmup();
     this.playerChar = new PlayerCharacter(
@@ -649,6 +678,11 @@ export class GameEngine {
       this.fairnessCounters,
       this.runRng
     );
+
+    this.khartoumHorizon = this.builder.createKhartoumHorizonDiorama();
+    this.khartoumHorizon.position.set(0, -0.1, -132);
+    this.khartoumHorizon.scale.setScalar(1.16);
+    this.scene.add(this.khartoumHorizon);
 
     this.scene.add(this.envGroup);
     this.scene.add(this.entityGroup);
@@ -674,6 +708,14 @@ export class GameEngine {
     this.boundBlur = () => {
       this.touchActive = false;
     };
+    this.boundVisibilityChange = () => {
+      if (document.hidden) {
+        this.pause();
+        this.audio.setVisibilityMuted(true);
+      } else {
+        this.audio.setVisibilityMuted(false);
+      }
+    };
     this.boundTouchStart = (e) => this.handleTouchStart(e);
     this.boundTouchMove = (e) => this.handleTouchMove(e);
     this.boundTouchEnd = () => this.handleTouchEnd();
@@ -685,6 +727,7 @@ export class GameEngine {
 
     window.addEventListener('keydown', this.boundKeyDown);
     window.addEventListener('blur', this.boundBlur);
+    document.addEventListener('visibilitychange', this.boundVisibilityChange);
     window.addEventListener('touchstart', this.boundTouchStart, {
       passive: false,
     });
@@ -751,6 +794,7 @@ export class GameEngine {
     this.hemiLight.color.setHex(def.hemiSky);
     this.hemiLight.groundColor.setHex(def.hemiGround);
     this.hemiLight.intensity = def.hemiIntensity;
+    this.khartoumHorizon.visible = envId !== 'desert_road';
 
     for (const oldSeg of this.segments) {
       this.envGroup.remove(oldSeg);
@@ -802,9 +846,10 @@ export class GameEngine {
     this.isCustomizeCamera = active;
     if (active) {
       const isPortrait = this.camera.aspect < 0.85;
+      const frame = getCustomizeCameraFraming(isPortrait);
       this.customizePreviewAngle = 'front';
-      this.camPos.set(0, 1.38, isPortrait ? 2.86 : 2.66);
-      this.camLook.set(0, 0.74, 0);
+      this.camPos.set(0, frame.posY, frame.posZ);
+      this.camLook.set(0, frame.lookY, 0);
       this.playerChar.root.rotation.y = this.getCustomizeTurntableYaw('front');
       this.camera.position.copy(this.camPos);
       this.camera.lookAt(this.camLook);
@@ -816,10 +861,6 @@ export class GameEngine {
 
   public setCustomizePreviewAngle(angle: CustomizePreviewAngle): void {
     this.customizePreviewAngle = angle;
-    if (this.gameState === 'title' && this.isCustomizeCamera) {
-      this.playerChar.root.rotation.y = this.getCustomizeTurntableYaw(angle);
-      this.renderer.render(this.scene, this.camera);
-    }
   }
 
   public updateSaveData(data: SaveData): void {
@@ -891,6 +932,7 @@ export class GameEngine {
     this.quadCombo = 0;
     this.quadComboTimer = 0;
     this.joltedObstacle = null;
+    this.lastCrashedObstacle = null;
     for (const p of this.x2CoinPopups) {
       p.active = false;
       p.life = 0;
@@ -1087,8 +1129,11 @@ export class GameEngine {
     this.secondChanceTimer = 0;
     this.revivesUsed = 0;
     this.secondChancePaused = false;
+    this.headstartUsedThisRun = false;
+    this.lastEmittedHeadstartReady = false;
     this.lastCrashCause = null;
     this.joltedObstacle = null;
+    this.lastCrashedObstacle = null;
 
     // Reset MOTION_CONFIG stunt state
     this.lastJumpVariant = null;
@@ -1220,23 +1265,73 @@ export class GameEngine {
     z: number,
     isSky = false
   ): void {
-    const x = laneToX(lane);
-    const id = this.nextEntityId++;
-    this.activeQuadPoints.push({
-      id,
-      lane,
-      x,
-      y,
-      baseY: y,
-      z,
-      rotY: (id * 0.45) % (Math.PI * 2),
-      scale: 1,
-      visible: !(this.activePowerUps.has('flight') && !isSky),
-      showShadow: !isSky && y < 1.85,
-      shadowY: 0,
-      collected: false,
-      isSky,
-    });
+    const centerX = laneToX(lane);
+    const hasDoubleCharity = this.activePowerUps.has('score_multiplier');
+    const offsets = getDoubleCharityCoinOffsets(hasDoubleCharity);
+    const hiddenByFlight = this.activePowerUps.has('flight') && !isSky;
+    for (let k = 0; k < offsets.length; k++) {
+      const id = this.nextEntityId++;
+      this.activeQuadPoints.push({
+        id,
+        lane,
+        x: centerX + offsets[k],
+        y,
+        baseY: y,
+        z,
+        rotY: (id * 0.45) % (Math.PI * 2),
+        scale: 1,
+        visible: !hiddenByFlight,
+        showShadow: !isSky && y < 1.85,
+        shadowY: 0,
+        collected: false,
+        isSky,
+        doubled: hasDoubleCharity,
+      });
+    }
+  }
+
+  /**
+   * Immediately converts all uncollected single coins ahead on the road into
+   * parallel left & right pairs inside their same lane when «دبل الصدقة» activates.
+   */
+  private doubleExistingCoinsAhead(): void {
+    const offsetX = GAME_TUNING.coins.doubleCharityOffsetX;
+    const existingCount = this.activeQuadPoints.length;
+    let sparklesEmitted = 0;
+
+    for (let i = 0; i < existingCount; i++) {
+      const qp = this.activeQuadPoints[i];
+      if (qp.collected || qp.collecting || qp.doubled || qp.z > 1.2) continue;
+
+      const centerX = laneToX(qp.lane);
+      qp.x = centerX - offsetX;
+      qp.doubled = true;
+
+      const twinId = this.nextEntityId++;
+      this.activeQuadPoints.push({
+        id: twinId,
+        lane: qp.lane,
+        x: centerX + offsetX,
+        y: qp.y,
+        baseY: qp.baseY,
+        z: qp.z,
+        rotY: (twinId * 0.45) % (Math.PI * 2),
+        scale: qp.scale,
+        visible: qp.visible,
+        showShadow: qp.showShadow,
+        shadowY: qp.shadowY,
+        collected: false,
+        isSky: qp.isSky,
+        doubled: true,
+      });
+
+      if (sparklesEmitted < 8 && qp.visible && qp.z > -42 && qp.z < -1.5) {
+        sparklesEmitted++;
+        this.emitVfx(centerX, qp.y, qp.z, 0xfacc15, 2, 1.4, 1.2, 0.36);
+      }
+    }
+
+    this.coinRenderer.sync(this.activeQuadPoints);
   }
 
   private spawnSkyQuadTrail(startZ = -14): void {
@@ -2081,6 +2176,7 @@ export class GameEngine {
     this.audio.setMusicDucked(false);
     this.audio.stopAmbient();
     this.clearRunEntities();
+    this.activePowerUps.clear();
     this.safeLandingZone = null;
     this.flightDescentTimer = 0;
     this.postFlightTouchdownTimer = 0;
@@ -2136,10 +2232,14 @@ export class GameEngine {
     this.callbacks.onSaveUpdated?.(updatedSave);
 
     const def = POWERUP_DEFS.hoverboard;
+    const hoverDur = getUpgradedPowerUpDuration(
+      'hoverboard',
+      this.saveData.skillUpgrades
+    );
     this.activePowerUps.set('hoverboard', {
       type: 'hoverboard',
-      remaining: def.duration,
-      duration: def.duration,
+      remaining: hoverDur,
+      duration: hoverDur,
     });
     this.audio.playHoverboard();
     this.vibrateDevice(25);
@@ -2168,6 +2268,67 @@ export class GameEngine {
     this.emitHud();
   }
 
+  private isHeadstartReady(): boolean {
+    return (
+      (this.gameState === 'playing' || this.gameState === 'recovering') &&
+      !this.tutorialActive &&
+      !this.headstartUsedThisRun &&
+      this.runElapsedS <= HEADSTART_WINDOW_S &&
+      this.distance < 110 &&
+      this.saveData.headstartCharges > 0 &&
+      !this.activePowerUps.has('flight')
+    );
+  }
+
+  public activateHeadstart(): void {
+    if (!this.isHeadstartReady()) return;
+    const consumed = SaveManager.consumeHeadstart(this.saveData);
+    if (!consumed.ok) return;
+
+    this.saveData = consumed.next;
+    this.callbacks.onSaveUpdated?.(consumed.next);
+    this.headstartUsedThisRun = true;
+
+    const flightLevel = this.saveData.skillUpgrades?.flight ?? 0;
+    const headstartDuration = HEADSTART_BASE_DURATION_S + flightLevel * 0.75;
+    const pDef = POWERUP_DEFS.flight;
+
+    this.activePowerUps.set('flight', {
+      type: 'flight',
+      remaining: headstartDuration,
+      duration: headstartDuration,
+    });
+    this.isSliding = false;
+    this.slideTimer = 0;
+    this.rollElapsedS = 0;
+    this.rollCamDip = 0;
+    this.rollCamPullBack = 0;
+    this.queuedSlide = false;
+    this.flightDescentTimer = 0;
+    this.powerSurgeTimer = 0.65;
+
+    this.safeLandingZone = computeSafeLandingZone({
+      currentDistance: this.distance,
+      flightRemaining: headstartDuration,
+      flightSpeed: Math.max(this.currentSpeed, BASE_START_SPEED * 1.2),
+    });
+    this.clearEntitiesInSafeLandingZone();
+    for (const qp of this.activeQuadPoints) {
+      if (!qp.isSky) qp.visible = false;
+    }
+    for (const m of this.activeMorals) {
+      m.mesh.visible = false;
+    }
+    this.spawnSkyQuadTrail(-14);
+
+    this.playerChar.triggerPowerActivationVfx(pDef.hex);
+    this.audio.playFlight();
+    this.vibrateDevice(30);
+    this.emitVfx(this.playerX, this.playerY + 0.9, 0, pDef.hex, 20, 4.8, 4.4, 1.05);
+    this.emitVfx(this.playerX, this.playerY + 1.1, 0, 0xfbbf24, 14, 4.2, 4.8, 0.9);
+    this.emitHud(true);
+  }
+
   /**
    * Pauses the Second Chance countdown & automatically ducks background music
    * whenever the Values Question screen is displayed.
@@ -2181,14 +2342,33 @@ export class GameEngine {
   }
 
   /**
-   * Two-stage revive (Max 2 per run):
+   * Multi-option revive:
    * - Stage 1 (revivesUsed === 0): Answer a Values Question correctly
    * - Stage 2 (revivesUsed === 1): Spend 25 from unified «رصيد القيم»
-   * Grants 2.0s clearly visible protection + clears immediate obstacles + resumes cleanly.
+   * - Store Revive Ticket (up to MAX_TICKET_REVIVES_PER_RUN): Instant ticket revive
+   * Resumes from the exact loss position, removes ONLY the immediate collided obstacle,
+   * and activates «درع التوكل» (shield) for 8 seconds.
    */
-  public reviveWithSecondChance(method: 'quiz' | 'values' = 'quiz'): void {
+  public reviveWithSecondChance(
+    method: 'quiz' | 'values' | 'ticket' = 'quiz'
+  ): void {
     if (this.gameState !== 'second_chance') return;
-    if (this.revivesUsed >= MAX_REVIVES_PER_RUN) {
+    if (method === 'ticket') {
+      if (
+        this.revivesUsed >= MAX_TICKET_REVIVES_PER_RUN ||
+        this.saveData.reviveTickets <= 0
+      ) {
+        this.finalizeRun();
+        return;
+      }
+      const consumed = SaveManager.consumeReviveTicket(this.saveData);
+      if (!consumed.ok) {
+        this.finalizeRun();
+        return;
+      }
+      this.saveData = consumed.next;
+      this.callbacks.onSaveUpdated?.(consumed.next);
+    } else if (this.revivesUsed >= MAX_REVIVES_PER_RUN) {
       this.finalizeRun();
       return;
     }
@@ -2202,27 +2382,43 @@ export class GameEngine {
     this.lastCrashCause = null;
     this.audio.setMusicDucked(false);
 
-    // B5: Clear all moving vehicles within 40m via TrafficManager AND keep >=25m empty ahead
+    // Clear ONLY any moving vehicle literally overlapping the player's body on revive
     this.trafficManager.clearAheadOnRevive(
       FAIRNESS_CONFIG.grace.reviveClearVehiclesAheadM,
       (v) => {
         if (v.visualRef) this.releaseActiveObstacle(v.visualRef);
       }
     );
-    const clearCorridorM = Math.max(
-      46,
-      FAIRNESS_CONFIG.grace.reviveEmptyTrackAheadM + 10
-    );
+
+    // Remove ONLY the exact collided obstacle (and any static obstacle directly intersecting the player's body)
+    // so the runner continues right from the exact spot where they lost!
+    const immediateMargin = FAIRNESS_CONFIG.grace.reviveImmediateClearMarginM;
+    const crashedRef = this.lastCrashedObstacle;
+    this.lastCrashedObstacle = null;
+    this.joltedObstacle = null;
     for (let i = this.activeObstacles.length - 1; i >= 0; i--) {
       const obs = this.activeObstacles[i];
-      if (!obs.managedByTraffic && obs.z > -clearCorridorM && obs.z < 12) {
+      if (obs.managedByTraffic) continue;
+      const spec = OBSTACLE_SPECS[obs.kind];
+      const halfLen = spec.length * 0.5;
+      const sameLaneAsPlayer = Math.abs(obs.x - this.playerX) < LANE_WIDTH * 0.65;
+      const overlapsPlayerSpot =
+        sameLaneAsPlayer && Math.abs(obs.z) <= halfLen + immediateMargin;
+      if (obs === crashedRef || overlapsPlayerSpot) {
         this.entityGroup.remove(obs.mesh);
         this.obstaclePool.release(obs.kind, obs.mesh);
         this.activeObstacles.splice(i, 1);
       }
     }
-    this.spawnZCursor = Math.min(this.spawnZCursor, -clearCorridorM);
     this.gracePeriodRemainingS = FAIRNESS_CONFIG.grace.reviveGraceS;
+
+    // Grant «درع التوكل» (Tawakkul Shield) for 8 seconds upon revive
+    const shieldDuration = FAIRNESS_CONFIG.grace.reviveShieldDurationS;
+    this.activePowerUps.set('shield', {
+      type: 'shield',
+      remaining: shieldDuration,
+      duration: shieldDuration,
+    });
 
     this.playerZ = 0;
     this.playerY = 0;
@@ -2242,19 +2438,18 @@ export class GameEngine {
     this.sideHitStage = 0;
     this.shadowConsumedCrash = false;
     this.playerChar.clearTransientEffects();
-    this.invulnTimer = Math.max(
-      PLAYER_PHYSICS.recoveryInvulnDuration,
-      FAIRNESS_CONFIG.grace.reviveGraceS
-    );
+    // Brief settling invulnerability so runner resumes smoothly without losing the new 8s shield on frame 1
+    this.invulnTimer = 0.75;
     this.playerAction = 'recovering';
     this.playerChar.root.position.set(this.playerX, 0, 0);
 
     this.audio.playRevive();
     this.audio.startAmbient();
-    this.emitVfx(this.playerX, 1.1, 0, 0x2dd4bf, 24, 4.6, 4.2, 1.1);
+    this.emitVfx(this.playerX, 1.1, 0, 0x2dd4bf, 22, 4.6, 4.2, 1.05);
+    this.emitVfx(this.playerX, 1.15, 0, 0x38bdf8, 12, 3.8, 3.2, 0.9);
     this.lastTimestamp = performance.now();
     this.syncBodyState('recovering');
-    this.emitHud();
+    this.emitHud(true);
   }
 
   public declineSecondChance(): void {
@@ -2387,26 +2582,29 @@ export class GameEngine {
     } else {
       this.audio.playRoll(isDiveRoll || variant === 'R3');
     }
+    const isClassicSlide = variant === 'R4';
     const rollDustColor =
       variant === 'R3' ? 0xfde68a : variant === 'R2' ? 0xbae6fd : 0xd6d1c4;
     this.emitDustRing(
       this.playerX,
       this.playerY + 0.09,
       0.24,
-      variant === 'R3' ? 1.45 : 0.98,
-      variant === 'R3' ? 14 : 10,
+      variant === 'R3' ? 1.2 : isClassicSlide ? 0.72 : 0.85,
+      variant === 'R3' ? 8 : isClassicSlide ? 4 : 6,
       rollDustColor
     );
-    this.emitVfx(
-      this.playerX,
-      this.playerY + 0.24,
-      0.18,
-      variant === 'R3' ? 0xfbbf24 : variant === 'R2' ? 0x38bdf8 : 0xf8fafc,
-      variant === 'R3' ? 8 : 5,
-      2.6,
-      1.6,
-      0.46
-    );
+    if (!isClassicSlide) {
+      this.emitVfx(
+        this.playerX,
+        this.playerY + 0.24,
+        0.18,
+        variant === 'R3' ? 0xfbbf24 : variant === 'R2' ? 0x38bdf8 : 0xf8fafc,
+        variant === 'R3' ? 5 : 3,
+        2.2,
+        1.35,
+        0.38
+      );
+    }
     this.advanceTutorial('slide');
   }
 
@@ -2958,6 +3156,10 @@ export class GameEngine {
         e.preventDefault();
         this.activateHoverboard();
         break;
+      case 'KeyR':
+        e.preventDefault();
+        this.activateHeadstart();
+        break;
     }
   }
 
@@ -3102,7 +3304,7 @@ export class GameEngine {
       this.particles.update(dt);
       this.updateCamera(dt);
       this.hudEmitAccum += dt;
-      if (this.hudEmitAccum >= 0.09) {
+      if (this.hudEmitAccum >= 1 / 12) {
         this.hudEmitAccum = 0;
         this.emitHud();
       }
@@ -3152,8 +3354,15 @@ export class GameEngine {
           const canOfferValuesRevive =
             this.revivesUsed === 1 &&
             this.saveData.valuesBalance >= SECOND_CHANCE_VALUES_COST;
+          const canOfferTicketRevive =
+            this.saveData.reviveTickets > 0 &&
+            this.revivesUsed < MAX_TICKET_REVIVES_PER_RUN;
 
-          if (canOfferQuizRevive || canOfferValuesRevive) {
+          if (
+            canOfferQuizRevive ||
+            canOfferValuesRevive ||
+            canOfferTicketRevive
+          ) {
             this.secondChanceTimer = SECOND_CHANCE_DURATION_S;
             this.secondChancePaused = false;
             this.syncBodyState('second_chance');
@@ -3489,6 +3698,9 @@ export class GameEngine {
     this.skyDomeMat.uniforms.uSunColor.value.lerp(_targetSunColor, envBlend);
     this.skyDomeMat.uniforms.uTime.value = this.elapsedTime;
     this.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
+    this.khartoumHorizon.visible = targetZone.id !== 'desert_road';
+    const nileTex = this.textures.getNileWaterTexture();
+    nileTex.offset.y = (nileTex.offset.y + dt * 0.12) % 1;
 
     this.keyLight.color.lerp(_targetSunColor, envBlend);
     this.keyLight.intensity +=
@@ -3689,8 +3901,9 @@ export class GameEngine {
         this.slideTimer -= dt;
         this.rollElapsedS += dt;
         this.slideVfxAccum += dt;
-        if (this.slideVfxAccum >= 0.042) {
+        if (this.slideVfxAccum >= 0.075) {
           this.slideVfxAccum = 0;
+          const isClassicSlide = this.activeRollVariant === 'R4';
           const rollColor =
             this.activeRollVariant === 'R3'
               ? 0xfde68a
@@ -3698,36 +3911,46 @@ export class GameEngine {
               ? 0xbae6fd
               : 0xd8d3c8;
           this.emitVfx(
-            this.playerX + (Math.random() - 0.5) * 0.42,
+            this.playerX + (Math.random() - 0.5) * 0.36,
             this.playerY + 0.1,
             0.34,
             rollColor,
-            3,
-            2.1,
-            1.1,
-            0.46
+            isClassicSlide ? 1 : 2,
+            1.8,
+            0.95,
+            0.38
           );
-          if (Math.random() < 0.45) {
+          if (Math.random() < (isClassicSlide ? 0.12 : 0.22)) {
             this.emitVfx(
-              this.playerX + (Math.random() - 0.5) * 0.32,
+              this.playerX + (Math.random() - 0.5) * 0.28,
               this.playerY + 0.14,
               0.28,
               this.activeRollVariant === 'R2' ? 0x7dd3fc : 0xfef08a,
-              2,
-              2.5,
-              1.4,
-              0.34
+              1,
+              2.1,
+              1.15,
+              0.28
             );
           }
         }
         if (this.slideTimer <= 0) {
+          const endedClassicSlide = this.activeRollVariant === 'R4';
           this.isSliding = false;
           this.rollElapsedS = 0;
           this.slideVfxAccum = 0;
-          // Energetic end-of-roll dust + spark burst as runner springs back into stride
+          // Subtle end-of-roll dust puff as runner springs back into stride
           if (!hasHoverboard) {
-            this.emitDustRing(this.playerX, this.playerY + 0.08, 0.12, 0.92, 9, 0xe2ddd2);
-            this.emitVfx(this.playerX, this.playerY + 0.25, 0.12, 0xfef08a, 4, 2.2, 1.5, 0.36);
+            this.emitDustRing(
+              this.playerX,
+              this.playerY + 0.08,
+              0.12,
+              endedClassicSlide ? 0.65 : 0.78,
+              endedClassicSlide ? 3 : 5,
+              0xe2ddd2
+            );
+            if (!endedClassicSlide) {
+              this.emitVfx(this.playerX, this.playerY + 0.24, 0.12, 0xfef08a, 2, 1.8, 1.2, 0.3);
+            }
           }
         }
       }
@@ -4329,7 +4552,6 @@ export class GameEngine {
     }
 
     const quadPickupHalfX = hasHoverboard ? 1.45 : isFlying ? 1.32 : 1.24;
-    const quadValue = computeQuadPointValue(hasMultiplier);
     const playerCenterY = this.playerY + (this.isSliding ? 0.42 : 0.92);
     let farthestSkyZ = 0;
 
@@ -4407,12 +4629,15 @@ export class GameEngine {
         qp.collecting = true;
         qp.collectTimer = 0.12;
         qp.showShadow = false;
-        this.moralState.valuesScore += quadValue;
+        this.moralState.valuesScore += computeCoinPickupValue(
+          hasMultiplier,
+          Boolean(qp.doubled)
+        );
         this.coinPulseId += 1;
         this.audio.playQuadPoint(this.quadCombo);
         this.quadCombo = Math.min(12, this.quadCombo + 1);
         this.quadComboTimer = 0.85;
-        if (hasMultiplier) {
+        if (hasMultiplier || qp.doubled) {
           this.spawnX2CoinPopup(qp.x, qp.y, qp.z);
           this.emitVfx(qp.x, qp.y, 0, 0xfacc15, 3, 1.7, 1.8, 0.52);
         } else {
@@ -4441,10 +4666,13 @@ export class GameEngine {
           sw.startY = qp.y;
           sw.startZ = qp.z;
           // Pop coin reward sequentially with rising pitch + sparkle + HUD pulse
-          this.moralState.valuesScore += quadValue;
+          this.moralState.valuesScore += computeCoinPickupValue(
+            hasMultiplier,
+            Boolean(qp.doubled)
+          );
           this.coinPulseId += 1;
           this.audio.playQuadPoint(sw.comboIndex);
-          if (hasMultiplier) {
+          if (hasMultiplier || qp.doubled) {
             this.spawnX2CoinPopup(qp.x, qp.y, qp.z);
           }
           this.emitVfx(qp.x, qp.y, qp.z, 0xc084fc, 3, 1.8, 1.8, 0.45);
@@ -4489,8 +4717,8 @@ export class GameEngine {
 
   /**
    * Readability Fade Pass:
-   * - Large side vehicles fade smoothly to ~35% opacity when overlapping the central screen
-   *   region or the player's lane so obstacles and the runner stay unmistakably readable.
+   * - All vehicles and obstacles remain 100% solid and opaque at all distances
+   *   (never fading or becoming transparent when approaching or passing beside the camera).
    * - Overhead pedestrian bridges & archways fade softly when passing directly in front of the camera.
    */
   private updateProximityReadabilityFade(dt: number): void {
@@ -4498,50 +4726,32 @@ export class GameEngine {
     const camZ = this.camera.position.z;
     const nearFadeDist = MOTION_CONFIG.cameraAndVfx.nearPlaneFadeDistanceM;
 
-    // 1. Semi-transparent (~35% opacity) large side vehicles & 3.0m near-plane fade on vehicles/gates
-    const vStartZ = GAME_TUNING.readability.vehicleFadeStartZ;
-    const vEndZ = GAME_TUNING.readability.vehicleFadeEndZ;
-    const vOverlapW = GAME_TUNING.readability.vehicleFadeOverlapWidth;
-    const vOpacity = GAME_TUNING.readability.vehicleFadeOpacity;
+    // 1. Keep all vehicles & road obstacles 100% solid and opaque at every distance
     for (let i = 0; i < this.activeObstacles.length; i++) {
       const obs = this.activeObstacles[i];
-      const spec = OBSTACLE_SPECS[obs.kind];
-      const distToCamera = Math.abs(camZ - obs.z) - spec.length * 0.5;
-      const inNearPlane = distToCamera < nearFadeDist;
-
-      if (obs.mesh.userData?.fadeMats) {
-        const isLarge = Boolean(obs.mesh.userData.isLargeVehicle);
-        const inDepthWindow = obs.z > vStartZ && obs.z < vEndZ;
-        const isSideOrBehindPlayer = obs.lane !== this.targetLane || obs.z > 0.35;
-        const overlapsCenterOrPlayer =
-          Math.abs(obs.x - this.playerX) <= vOverlapW || Math.abs(obs.x) <= vOverlapW;
-        const shouldSideFade =
-          isLarge && inDepthWindow && isSideOrBehindPlayer && overlapsCenterOrPlayer;
-        const nearPlaneAlpha = inNearPlane
-          ? THREE.MathUtils.clamp(distToCamera / nearFadeDist, 0.14, 1.0)
-          : 1.0;
-        const goal = Math.min(shouldSideFade ? vOpacity : 1.0, nearPlaneAlpha);
-        const curr = (obs.mesh.userData.currentFadeOpacity as number | undefined) ?? 1.0;
-        if (Math.abs(curr - goal) >= 0.01) {
-          const next = curr + (goal - curr) * fadeBlend;
-          const finalOp = Math.abs(next - goal) < 0.015 ? goal : next;
-          obs.mesh.userData.currentFadeOpacity = finalOp;
-          const mats = obs.mesh.userData.fadeMats as THREE.Material[];
-          for (let m = 0; m < mats.length; m++) {
-            const mat = mats[m];
-            const baseTrans = Boolean(mat.userData?.baseTransparent);
-            const baseDepth = mat.userData?.baseDepthWrite ?? true;
-            mat.transparent = finalOp < 0.99 || baseTrans;
-            mat.depthWrite = finalOp < 0.99 ? false : baseDepth;
-            mat.opacity = finalOp;
-          }
+      if (!obs.mesh.userData?.fadeMats) continue;
+      const curr = (obs.mesh.userData.currentFadeOpacity as number | undefined) ?? 1.0;
+      if (curr < 0.999) {
+        obs.mesh.userData.currentFadeOpacity = 1.0;
+        const mats = obs.mesh.userData.fadeMats as THREE.Material[];
+        for (let m = 0; m < mats.length; m++) {
+          const mat = mats[m];
+          mat.transparent = Boolean(mat.userData?.baseTransparent);
+          mat.depthWrite = mat.userData?.baseDepthWrite ?? true;
+          mat.opacity = 1.0;
         }
       }
     }
 
     // 2. Fade overhead bridges/archways gently within 3.0m of camera near plane or readability window
-    const bStartZ = GAME_TUNING.readability.bridgeFadeStartZ;
-    const bEndZ = GAME_TUNING.readability.bridgeFadeEndZ;
+    const isFlying =
+      this.activePowerUps.has('flight') || this.flightDescentTimer > 0;
+    const bStartZ = isFlying
+      ? Math.min(GAME_TUNING.readability.bridgeFadeStartZ, -12)
+      : GAME_TUNING.readability.bridgeFadeStartZ;
+    const bEndZ = isFlying
+      ? Math.max(GAME_TUNING.readability.bridgeFadeEndZ, 14)
+      : GAME_TUNING.readability.bridgeFadeEndZ;
     const bOpacity = GAME_TUNING.readability.bridgeFadeOpacity;
     for (let s = 0; s < this.segments.length; s++) {
       const seg = this.segments[s];
@@ -4619,20 +4829,29 @@ export class GameEngine {
         item.value.powerUp ?? getPowerUpForMoralValue(item.value.id);
       if (triggeredPower) {
         const pDef = POWERUP_DEFS[triggeredPower];
+        const powerDur = getUpgradedPowerUpDuration(
+          triggeredPower,
+          this.saveData.skillUpgrades
+        );
         this.activePowerUps.set(triggeredPower, {
           type: triggeredPower,
-          remaining: pDef.duration,
-          duration: pDef.duration,
+          remaining: powerDur,
+          duration: powerDur,
         });
         this.powerSurgeTimer = 0.65;
         this.playerChar.triggerPowerActivationVfx(pDef.hex);
 
         if (triggeredPower === 'flight') {
           this.flightDescentTimer = 0;
+          this.isSliding = false;
+          this.slideTimer = 0;
+          this.rollElapsedS = 0;
+          this.rollCamDip = 0;
+          this.rollCamPullBack = 0;
           // Proactively reserve a 100% obstacle/coin-free Safe Landing Zone ahead before flight expires!
           this.safeLandingZone = computeSafeLandingZone({
             currentDistance: this.distance,
-            flightRemaining: pDef.duration,
+            flightRemaining: powerDur,
             flightSpeed: Math.max(this.currentSpeed, BASE_START_SPEED * 1.15),
           });
           this.clearEntitiesInSafeLandingZone();
@@ -4671,6 +4890,10 @@ export class GameEngine {
           this.audio.playPowerUp();
         } else if (triggeredPower === 'hoverboard') {
           this.audio.playHoverboard();
+        } else if (triggeredPower === 'score_multiplier') {
+          // Immediately split existing ahead golden coins into side-by-side left/right pairs in the same lane
+          this.doubleExistingCoinsAhead();
+          this.audio.playPowerUp();
         } else {
           this.audio.playPowerUp();
         }
@@ -4882,6 +5105,9 @@ export class GameEngine {
       }
     }
     this.coinRenderer.sync(this.activeQuadPoints);
+
+    // Track exact struck obstacle so revive removes ONLY this obstacle and resumes in place
+    this.lastCrashedObstacle = obs;
 
     // Subtle physical jolt on the struck obstacle
     this.joltedObstacle = {
@@ -5127,9 +5353,12 @@ export class GameEngine {
   }
 
   private updatePlayerVisuals(dt: number, speed: number): void {
+    const isMenuTitle = this.gameState === 'title';
     const speedRatio = computeSpeedRatio(this.distance);
-    const isFlying = this.activePowerUps.has('flight');
-    const jetpackThrust = isFlying
+    const isFlying = !isMenuTitle && this.activePowerUps.has('flight');
+    const jetpackThrust = isMenuTitle
+      ? 0
+      : isFlying
       ? 1.0
       : this.flightDescentTimer > 0
       ? 0.2 + (this.flightDescentTimer / this.flightDescentDuration) * 0.65
@@ -5137,32 +5366,35 @@ export class GameEngine {
     this.playerChar.update({
       dt,
       elapsed: this.elapsedTime,
-      action: this.playerAction,
+      action: isMenuTitle ? 'idle' : this.playerAction,
       isDoubleJumping: false,
       speed,
       speedRatio,
       playerY: this.playerY,
       floorY: this.currentFloorY,
       playerVy: this.playerVy,
-      gravityUp: this.activePowerUps.has('high_jump')
-        ? PLAYER_PHYSICS.highJumpGravity
-        : PLAYER_PHYSICS.gravity,
-      gravityDown: this.activePowerUps.has('high_jump')
-        ? PLAYER_PHYSICS.highJumpGravityDown
-        : PLAYER_PHYSICS.gravityDown,
+      gravityUp:
+        !isMenuTitle && this.activePowerUps.has('high_jump')
+          ? PLAYER_PHYSICS.highJumpGravity
+          : PLAYER_PHYSICS.gravity,
+      gravityDown:
+        !isMenuTitle && this.activePowerUps.has('high_jump')
+          ? PLAYER_PHYSICS.highJumpGravityDown
+          : PLAYER_PHYSICS.gravityDown,
       lateralVelocity: this.lateralVel,
       hasShield:
-        this.activePowerUps.has('shield') ||
-        this.activePowerUps.has('speed_boost'),
-      hasMagnet: this.activePowerUps.has('magnet'),
-      hasFocus: this.activePowerUps.has('focus_mode'),
-      hasFlight: isFlying || this.flightDescentTimer > 0.12,
+        !isMenuTitle &&
+        (this.activePowerUps.has('shield') ||
+          this.activePowerUps.has('speed_boost')),
+      hasMagnet: !isMenuTitle && this.activePowerUps.has('magnet'),
+      hasFocus: !isMenuTitle && this.activePowerUps.has('focus_mode'),
+      hasFlight: !isMenuTitle && (isFlying || this.flightDescentTimer > 0.12),
       jetpackThrust,
-      hasHoverboard: this.activePowerUps.has('hoverboard'),
-      hasHighJump: this.activePowerUps.has('high_jump'),
-      hasMultiplier: this.activePowerUps.has('score_multiplier'),
-      activePowerHex: this.getPrimaryActivePowerHex(),
-      isInvulnerable: this.invulnTimer > 0,
+      hasHoverboard: !isMenuTitle && this.activePowerUps.has('hoverboard'),
+      hasHighJump: !isMenuTitle && this.activePowerUps.has('high_jump'),
+      hasMultiplier: !isMenuTitle && this.activePowerUps.has('score_multiplier'),
+      activePowerHex: isMenuTitle ? null : this.getPrimaryActivePowerHex(),
+      isInvulnerable: !isMenuTitle && this.invulnTimer > 0,
       onFootstep: () => {
         if (this.gameState === 'playing' || this.gameState === 'recovering') {
           this.audio.playFootstep();
@@ -5240,6 +5472,11 @@ export class GameEngine {
   private updateCamera(dt: number): void {
     const isPortrait = this.camera.aspect < 0.85;
     const isFlying = this.activePowerUps.has('flight') || this.flightDescentTimer > 0;
+    const flightBlend = computeFlightCameraBlend(
+      isFlying,
+      this.playerY,
+      PLAYER_PHYSICS.flightAltitude
+    );
     const reduceShake = this.saveData.settings.reduceCameraShake;
     const camCfg = GAME_TUNING.camera;
     const parkOffsetY =
@@ -5249,7 +5486,7 @@ export class GameEngine {
     const dipRecoverRate = 3.0 / Math.max(0.05, MOTION_CONFIG.jump.landingCameraRecoverS);
     this.camLandDip *= Math.exp(-dipRecoverRate * dt);
     const rollRecoverRate = 3.0 / Math.max(0.05, MOTION_CONFIG.roll.cameraRecoverS);
-    if (!this.isSliding) {
+    if (!this.isSliding || isFlying) {
       this.rollCamDip *= Math.exp(-rollRecoverRate * dt);
       this.rollCamPullBack *= Math.exp(-rollRecoverRate * dt);
     }
@@ -5260,56 +5497,72 @@ export class GameEngine {
 
     const launchFrac = this.launchSeqTimer > 0 ? this.launchSeqTimer / 0.95 : 0;
     const launchEase = launchFrac * launchFrac;
-    const landDipOffset = reduceShake ? this.camLandDip * 0.25 : this.camLandDip;
-    const activeRollDip = reduceShake ? this.rollCamDip * 0.35 : this.rollCamDip;
+    const landDipOffset =
+      (reduceShake ? this.camLandDip * 0.25 : this.camLandDip) * (1 - flightBlend);
+    const activeRollDip =
+      (reduceShake ? this.rollCamDip * 0.35 : this.rollCamDip) * (1 - flightBlend);
+    const activeRollPullBack = this.rollCamPullBack * (1 - flightBlend);
 
     // A2: Normal jump follows 0% of jump height above floor; Super jump follows 60%
     const jumpHeightAboveFloor = Math.max(0, this.playerY - this.currentFloorY);
     const jumpFollowFactor = this.activeJumpWasSuper
       ? MOTION_CONFIG.jump.superCameraFollowY
       : MOTION_CONFIG.jump.normalCameraFollowY;
-    const camTrackY = isFlying
-      ? this.playerY * 0.72
-      : this.currentFloorY * camCfg.roofFollowFactorY +
-        jumpHeightAboveFloor * jumpFollowFactor;
+    const groundTrackY =
+      this.currentFloorY * camCfg.roofFollowFactorY +
+      jumpHeightAboveFloor * jumpFollowFactor;
+    const flightTrackY = this.playerY * 0.72;
+    const camTrackY = THREE.MathUtils.lerp(
+      groundTrackY,
+      flightTrackY,
+      flightBlend
+    );
 
     let targetX = this.playerX * camCfg.laneSwayFactor;
     let targetY =
-      (isFlying ? camCfg.flightHeight : camCfg.baseHeight) +
+      THREE.MathUtils.lerp(camCfg.baseHeight, camCfg.flightHeight, flightBlend) +
       camTrackY -
       activeRollDip -
       landDipOffset -
       launchEase * 0.45;
     let targetZ =
       (isPortrait ? camCfg.baseDistancePortrait : camCfg.baseDistanceDesktop) +
-      (isFlying ? 0.65 : 0) +
-      this.rollCamPullBack -
+      0.65 * flightBlend +
+      activeRollPullBack -
       launchEase * 0.8;
     let lookX = this.playerX * 0.44;
-    const elevatedSightBoost = isFlying
-      ? this.playerY * 0.7
-      : this.currentFloorY * 0.48 + jumpHeightAboveFloor * (this.activeJumpWasSuper ? 0.45 : 0.14);
+    const groundSightBoost =
+      this.currentFloorY * 0.48 +
+      jumpHeightAboveFloor * (this.activeJumpWasSuper ? 0.45 : 0.14);
+    const flightSightBoost = this.playerY * 0.78;
+    const elevatedSightBoost = THREE.MathUtils.lerp(
+      groundSightBoost,
+      flightSightBoost,
+      flightBlend
+    );
     let lookY =
-      (isFlying ? 1.45 : camCfg.lookY + parkOffsetY) +
+      THREE.MathUtils.lerp(camCfg.lookY + parkOffsetY, 1.35, flightBlend) +
       elevatedSightBoost -
       activeRollDip * 0.65 -
       landDipOffset * 0.4;
     let lookZ: number =
       camCfg.lookZ -
-      (!isFlying && this.currentFloorY > 0.35 ? Math.min(4.2, this.currentFloorY * 1.35) : 0);
+      (1 - flightBlend) *
+        (this.currentFloorY > 0.35 ? Math.min(4.2, this.currentFloorY * 1.35) : 0);
 
     if (this.gameState === 'title') {
       if (this.isCustomizeCamera) {
-        const sway = Math.sin(this.elapsedTime * 0.65) * 0.035;
+        const frame = getCustomizeCameraFraming(isPortrait);
+        const sway = Math.sin(this.elapsedTime * 0.65) * 0.032;
         const targetYaw = this.getCustomizeTurntableYaw(this.customizePreviewAngle) + sway;
-        const yawLerp = 1 - Math.exp(-16 * dt);
+        const yawLerp = 1 - Math.exp(-11 * dt);
         this.playerChar.root.rotation.y +=
           (targetYaw - this.playerChar.root.rotation.y) * yawLerp;
         targetX = 0;
-        targetY = 1.46;
-        targetZ = isPortrait ? 3.2 : 2.98;
+        targetY = frame.posY;
+        targetZ = frame.posZ;
         lookX = 0;
-        lookY = 0.72;
+        lookY = frame.lookY;
         lookZ = 0;
       } else {
         this.playerChar.root.rotation.y = 0;
@@ -5348,21 +5601,17 @@ export class GameEngine {
       }
     }
 
-    // Section C: Clamp camera Y smoothly beneath overhead barriers/tunnels so camera never clips inside geometry!
+    // Safe overhead geometry clearance: keeps camera cleanly above low overhead bars/tunnels
+    // without ever plunging an elevated chase or flight camera downward into the road!
     if (this.gameState === 'playing' || this.gameState === 'recovering') {
-      const margin = MOTION_CONFIG.cameraAndVfx.overheadClearanceMarginM;
-      for (const obs of this.activeObstacles) {
-        if (obs.kind !== 'overhead_barrier' && obs.kind !== 'low_tunnel') continue;
-        const spec = OBSTACLE_SPECS[obs.kind];
-        const halfLen = spec.length * 0.5 + 1.6;
-        if (Math.abs(obs.z - this.camPos.z) <= halfLen && Math.abs(obs.x - targetX) <= 2.4) {
-          const ceilingBottomY = spec.minY ?? 1.25;
-          const maxCamY = Math.max(1.15, ceilingBottomY + 0.55 - margin);
-          if (targetY > maxCamY) {
-            targetY = maxCamY;
-          }
-        }
-      }
+      targetY = resolveOverheadCameraClearance({
+        targetY,
+        targetX,
+        camZ: this.camPos.z,
+        flightBlend,
+        margin: MOTION_CONFIG.cameraAndVfx.overheadClearanceMarginM,
+        obstacles: this.activeObstacles,
+      });
     }
 
     const isCrashCam =
@@ -5370,8 +5619,8 @@ export class GameEngine {
       this.gameState === 'second_chance' ||
       this.gameState === 'gameover';
     const posDampX = 1 - Math.exp(-(isCrashCam ? 4.2 : 8.5) * dt);
-    const posDampY = 1 - Math.exp(-(isCrashCam ? 4.2 : 9.5) * dt);
-    const lookDamp = 1 - Math.exp(-(isCrashCam ? 5.2 : 11.0) * dt);
+    const posDampY = 1 - Math.exp(-(isCrashCam ? 4.2 : isFlying ? 7.8 : 9.5) * dt);
+    const lookDamp = 1 - Math.exp(-(isCrashCam ? 5.2 : isFlying ? 8.5 : 11.0) * dt);
 
     this.camPos.x += (targetX - this.camPos.x) * posDampX;
     this.camPos.y += (targetY - this.camPos.y) * posDampY;
@@ -5405,16 +5654,17 @@ export class GameEngine {
     const speedFovBoost = speedRatio * camCfg.speedFovBoostMax;
     const powerFovBoost =
       this.activePowerUps.has('flight') || this.activePowerUps.has('speed_boost')
-        ? 4.2
+        ? 4.2 * (this.activePowerUps.has('flight') ? Math.max(0.35, flightBlend) : 1)
         : this.activePowerUps.has('high_jump') || this.activePowerUps.has('hoverboard')
         ? 2.2
         : this.activePowerUps.has('focus_mode')
         ? -2.0
         : 0;
-    const powerSurgeFov =
-      this.powerSurgeTimer > 0
-        ? Math.sin((this.powerSurgeTimer / 0.65) * Math.PI) * camCfg.powerUpFovKick
-        : 0;
+    const powerSurgeFov = computePowerSurgeFov(
+      this.powerSurgeTimer,
+      camCfg.powerUpFovKick,
+      0.65
+    );
     const launchFovBoost = launchEase * 3.8;
     const targetFov =
       baseFov +
@@ -5430,12 +5680,16 @@ export class GameEngine {
       this.camera.updateProjectionMatrix();
     }
 
-    // Subtle smooth camera banking tilt on lane switches + B1 roll ±3° tilt
-    const isRolling = this.isSliding && !this.activePowerUps.has('hoverboard');
-    const rollTiltMaxRad = THREE.MathUtils.degToRad(MOTION_CONFIG.roll.cameraTiltDeg);
-    const rollTiltDir =
-      this.activeRollVariant === 'R2' ? this.lastLaneChangeDir : 1;
-    const rollPhaseTilt = isRolling
+    // Subtle smooth camera banking tilt on lane switches + gentle side-barrel-roll (R2) bank only
+    const isSideBarrelRoll =
+      this.isSliding &&
+      this.activeRollVariant === 'R2' &&
+      !this.activePowerUps.has('hoverboard') &&
+      !isFlying;
+    const rollTiltMaxRad = THREE.MathUtils.degToRad(
+      Math.min(1.6, MOTION_CONFIG.roll.cameraTiltDeg)
+    );
+    const rollPhaseTilt = isSideBarrelRoll
       ? Math.sin(
           THREE.MathUtils.clamp(
             this.rollElapsedS / Math.max(0.05, this.rollDurationS),
@@ -5444,7 +5698,7 @@ export class GameEngine {
           ) * Math.PI
         ) *
         (reduceShake ? rollTiltMaxRad * 0.25 : rollTiltMaxRad) *
-        rollTiltDir
+        this.lastLaneChangeDir
       : 0;
     const targetRoll =
       this.gameState === 'playing' || this.gameState === 'recovering'
@@ -5463,7 +5717,9 @@ export class GameEngine {
     );
     _lookTarget.copy(this.camLook);
     this.camera.lookAt(_lookTarget);
-    this.camera.rotation.z += this.camRoll;
+    if (Math.abs(this.camRoll) > 0.0001) {
+      this.camera.rotateZ(this.camRoll);
+    }
   }
 
   private getActiveMissionsHud(): HUDState['activeMissions'] {
@@ -5510,16 +5766,19 @@ export class GameEngine {
     });
   }
 
-  private emitHud(): void {
-    const dist = Math.floor(this.distance);
+  private emitHud(force = false): void {
+    const nowMs = performance.now();
     const permMult = this.saveData.permanentMultiplier || 1.0;
     const mult = computeEffectiveMultiplier(
       this.moralState.streak,
       this.activePowerUps.has('score_multiplier'),
       permMult
     );
+    const isPlayingActive =
+      this.gameState === 'playing' || this.gameState === 'recovering';
+
     // Keep true peak multiplier strictly synchronized with the live HUD multiplier
-    if (this.gameState === 'playing' || this.gameState === 'recovering') {
+    if (isPlayingActive) {
       this.moralState.bestMultiplier = trackBestMultiplier(
         this.moralState.bestMultiplier,
         mult
@@ -5528,37 +5787,83 @@ export class GameEngine {
 
     if (
       this.recentFeedback &&
-      performance.now() - this.recentFeedback.timestamp > 1250
+      nowMs - this.recentFeedback.timestamp > 1250
     ) {
       this.recentFeedback = null;
     }
 
     if (
       this.streakCelebration &&
-      performance.now() - this.streakCelebration.timestamp > 1650
+      nowMs - this.streakCelebration.timestamp > 1650
     ) {
       this.streakCelebration = null;
     }
 
     if (
       this.multiplierToast &&
-      performance.now() - this.multiplierToast.timestamp > 2100
+      nowMs - this.multiplierToast.timestamp > 2100
     ) {
       this.multiplierToast = null;
     }
 
     if (
       this.styleFlipToast &&
-      performance.now() - this.styleFlipToast.timestamp > 1050
+      nowMs - this.styleFlipToast.timestamp > 1050
     ) {
       this.styleFlipToast = null;
     }
 
+    const countdownValue = Math.max(1, Math.ceil(this.countdownTimer / 0.8));
+    const feedbackId = this.recentFeedback?.id ?? -1;
+    const streakCelebId = this.streakCelebration?.id ?? -1;
+    const multToastId = this.multiplierToast?.id ?? -1;
+    const styleToastId = this.styleFlipToast?.id ?? -1;
+    const stumbleActive = this.stumbleTimer > 0;
+    const headstartReady = this.isHeadstartReady();
+
+    const isCritical =
+      force ||
+      this.gameState !== this.lastEmittedGameState ||
+      (this.gameState === 'countdown' &&
+        countdownValue !== this.lastEmittedCountdownInt) ||
+      this.lastCrashCause !== this.lastEmittedCrashCause ||
+      stumbleActive !== this.lastEmittedStumble ||
+      this.sideHitStage !== this.lastEmittedSideHitStage ||
+      this.tutorialStep !== this.lastEmittedTutorialStep ||
+      this.vehicleWarnings.length !== this.lastEmittedWarningCount ||
+      headstartReady !== this.lastEmittedHeadstartReady ||
+      feedbackId !== this.lastEmittedFeedbackId ||
+      streakCelebId !== this.lastEmittedStreakCelebId ||
+      multToastId !== this.lastEmittedMultToastId ||
+      styleToastId !== this.lastEmittedStyleToastId;
+
+    // Throttle regular gameplay HUD pushes to ~12 Hz without allocating the hud object
+    if (
+      !isCritical &&
+      isPlayingActive &&
+      nowMs - this.lastHudEmitTime < 1000 / 12
+    ) {
+      return;
+    }
+
+    this.lastHudEmitTime = nowMs;
+    this.lastEmittedGameState = this.gameState;
+    this.lastEmittedCountdownInt = countdownValue;
+    this.lastEmittedFeedbackId = feedbackId;
+    this.lastEmittedStreakCelebId = streakCelebId;
+    this.lastEmittedMultToastId = multToastId;
+    this.lastEmittedStyleToastId = styleToastId;
+    this.lastEmittedCrashCause = this.lastCrashCause;
+    this.lastEmittedStumble = stumbleActive;
+    this.lastEmittedSideHitStage = this.sideHitStage;
+    this.lastEmittedTutorialStep = this.tutorialStep;
+    this.lastEmittedWarningCount = this.vehicleWarnings.length;
+    this.lastEmittedHeadstartReady = headstartReady;
+
+    const dist = Math.floor(this.distance);
     const activeMissions = this.getActiveMissionsHud();
 
     const speedRatio = computeSpeedRatio(this.distance);
-    const isPlayingActive =
-      this.gameState === 'playing' || this.gameState === 'recovering';
     const speedLinesIntensity = computeAnimeSpeedLinesIntensity({
       isPlaying: isPlayingActive,
       speedRatio,
@@ -5569,7 +5874,6 @@ export class GameEngine {
       powerSurgeNorm: this.powerSurgeTimer > 0 ? this.powerSurgeTimer / 0.65 : 0,
     });
 
-    const nowMs = performance.now();
     if (this.nearMissPopups.length > 0) {
       this.nearMissPopups = this.nearMissPopups.filter(
         (p) => nowMs - p.timestamp <= 520
@@ -5578,7 +5882,7 @@ export class GameEngine {
 
     const hud: HUDState = {
       gameState: this.gameState,
-      countdownValue: Math.max(1, Math.ceil(this.countdownTimer / 0.8)),
+      countdownValue,
       valuesScore: this.moralState.valuesScore,
       distance: dist,
       multiplier: mult,
@@ -5598,7 +5902,7 @@ export class GameEngine {
       streakCelebration: this.streakCelebration,
       vehicleWarnings: this.vehicleWarnings,
       nearMissPopups: this.nearMissPopups.map((p) => ({ ...p })),
-      stumbleActive: this.stumbleTimer > 0,
+      stumbleActive,
       chaserActive: this.chaserActive,
       chaserStage: this.sideHitStage,
       chaserOutrunAlpha: this.chaserActive
@@ -5616,6 +5920,12 @@ export class GameEngine {
         !this.activePowerUps.has('flight'),
       hoverboardActive: this.activePowerUps.has('hoverboard'),
       hoverboardCharges: this.saveData.hoverboardCharges,
+      headstartReady,
+      headstartCharges: this.saveData.headstartCharges,
+      headstartTimeLeft: headstartReady
+        ? Math.max(0, HEADSTART_WINDOW_S - this.runElapsedS)
+        : 0,
+      reviveTickets: this.saveData.reviveTickets,
       revivesUsed: this.revivesUsed,
       secondChanceTimeLeft: Math.max(0, this.secondChanceTimer),
       crashCause: this.lastCrashCause,
@@ -5657,6 +5967,7 @@ export class GameEngine {
     this.resizeObserver.disconnect();
     window.removeEventListener('keydown', this.boundKeyDown);
     window.removeEventListener('blur', this.boundBlur);
+    document.removeEventListener('visibilitychange', this.boundVisibilityChange);
     window.removeEventListener('touchstart', this.boundTouchStart);
     window.removeEventListener('touchmove', this.boundTouchMove);
     window.removeEventListener('touchend', this.boundTouchEnd);
@@ -5676,6 +5987,14 @@ export class GameEngine {
       }
     });
     this.scene.remove(this.debugOverlayGroup);
+    this.khartoumHorizon.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+        else obj.material.dispose();
+      }
+    });
+    this.scene.remove(this.khartoumHorizon);
     this.skyDome.geometry.dispose();
     this.skyDomeMat.dispose();
     this.audio.dispose();

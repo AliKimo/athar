@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Check, Lock, X } from 'lucide-react';
 import { ENVIRONMENTS } from '../game/config';
 import type { EnvironmentId, Language, SaveData } from '../game/types';
@@ -11,7 +12,7 @@ interface EnvironmentModalProps {
   onClose: () => void;
 }
 
-export function EnvironmentModal({
+export const EnvironmentModal = memo(function EnvironmentModal({
   t,
   lang,
   save,
@@ -111,4 +112,4 @@ export function EnvironmentModal({
       </div>
     </div>
   );
-}
+});

@@ -13,6 +13,17 @@ export class AudioManager {
   private noiseBuffer: AudioBuffer | null = null;
   private settings: GameSettings;
   private unlocked = false;
+  private visibilityMuted = false;
+
+  // Continuous subtle magnetic hoverboard glide SFX nodes (active ONLY while riding hoverboard)
+  private hoverGlideActive = false;
+  private hoverOscA: OscillatorNode | null = null;
+  private hoverOscB: OscillatorNode | null = null;
+  private hoverToneFilter: BiquadFilterNode | null = null;
+  private hoverAirSrc: AudioBufferSourceNode | null = null;
+  private hoverAirFilter: BiquadFilterNode | null = null;
+  private hoverAirGain: GainNode | null = null;
+  private hoverMasterGain: GainNode | null = null;
 
   constructor(settings: GameSettings) {
     this.settings = { ...settings };
@@ -21,6 +32,26 @@ export class AudioManager {
   public updateSettings(settings: GameSettings): void {
     this.settings = { ...settings };
     this.applyVolumes();
+    if (this.settings.muted) {
+      this.stopHoverboardGlide();
+    }
+  }
+
+  public setVisibilityMuted(muted: boolean): void {
+    if (this.visibilityMuted === muted) return;
+    this.visibilityMuted = muted;
+    this.applyVolumes();
+    if (muted) {
+      this.stopHoverboardGlide();
+    }
+    if (!this.ctx) return;
+    if (muted) {
+      if (this.ctx.state === 'running') {
+        this.ctx.suspend().catch(() => {});
+      }
+    } else if (!this.settings.muted && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
   }
 
   public markUserGesture(): void {
@@ -67,7 +98,8 @@ export class AudioManager {
   private applyVolumes(): void {
     if (!this.ctx || !this.masterGain || !this.sfxGain) return;
     const now = this.ctx.currentTime;
-    const master = this.settings.muted ? 0 : this.settings.masterVolume;
+    const master =
+      this.settings.muted || this.visibilityMuted ? 0 : this.settings.masterVolume;
     this.masterGain.gain.setTargetAtTime(master, now, 0.03);
     this.sfxGain.gain.setTargetAtTime(this.settings.sfxVolume, now, 0.03);
   }
@@ -82,7 +114,8 @@ export class AudioManager {
   }
 
   public stopAmbient(): void {
-    // Background music intentionally removed; nothing to stop.
+    // Background music intentionally removed; also ensure active hoverboard glide loop stops cleanly.
+    this.stopHoverboardGlide();
   }
 
   private playTone(
@@ -93,7 +126,7 @@ export class AudioManager {
     volume: number,
     delay = 0
   ): void {
-    if (!this.unlocked || this.settings.muted) return;
+    if (!this.unlocked || this.settings.muted || this.visibilityMuted) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxGain) return;
     const start = ctx.currentTime + delay;
@@ -123,7 +156,7 @@ export class AudioManager {
     filterType: BiquadFilterType = 'bandpass',
     delay = 0
   ): void {
-    if (!this.unlocked || this.settings.muted) return;
+    if (!this.unlocked || this.settings.muted || this.visibilityMuted) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxGain || !this.noiseBuffer) return;
     const start = ctx.currentTime + delay;
@@ -221,10 +254,199 @@ export class AudioManager {
     this.playTone(880, 1174, 0.26, 'sine', 0.12, 0.14);
   }
 
+  /** Magnetic hoverboard ignition: warm sub-lift + turbine spin-up shimmer + air-cushion whoosh. */
   public playHoverboard(): void {
-    this.playNoise(0.18, 1500, 0.12, 'bandpass');
-    this.playTone(280, 560, 0.18, 'sine', 0.15, 0);
-    this.playTone(560, 740, 0.18, 'triangle', 0.11, 0.06);
+    this.playTone(105, 240, 0.22, 'sine', 0.16, 0);
+    this.playTone(300, 680, 0.24, 'triangle', 0.12, 0.02);
+    this.playTone(580, 1080, 0.22, 'sine', 0.085, 0.07);
+    this.playNoise(0.24, 1350, 0.12, 'bandpass', 0.01);
+  }
+
+  /** Crisp magnetic snap-pop when performing an Ollie jump on the hoverboard. */
+  public playHoverboardOllie(): void {
+    this.playTone(190, 560, 0.15, 'triangle', 0.14, 0);
+    this.playTone(460, 880, 0.14, 'sine', 0.09, 0.02);
+    this.playNoise(0.11, 1650, 0.085, 'bandpass', 0);
+  }
+
+  /** Sleek low-profile air-press swoosh when crouching/ducking under barriers on the hoverboard. */
+  public playHoverboardSlide(): void {
+    this.playNoise(0.26, 1280, 0.11, 'bandpass', 0);
+    this.playTone(340, 165, 0.22, 'sine', 0.095, 0);
+    this.playTone(510, 250, 0.18, 'triangle', 0.055, 0.02);
+  }
+
+  /** Smooth aerodynamic carve swoosh when switching lanes on the hoverboard. */
+  public playHoverboardCarve(): void {
+    this.playNoise(0.11, 1480, 0.09, 'bandpass', 0);
+    this.playTone(330, 520, 0.09, 'sine', 0.075, 0);
+  }
+
+  /**
+   * Drives a silky, speed- & carve-responsive continuous magnetic hover/glide hum
+   * strictly while the hoverboard is active during gameplay.
+   */
+  public updateHoverboardGlide(
+    active: boolean,
+    speedRatio = 0,
+    lateralSpeed = 0
+  ): void {
+    const shouldPlay =
+      active && this.unlocked && !this.settings.muted && !this.visibilityMuted;
+    if (!shouldPlay) {
+      if (this.hoverGlideActive) {
+        this.stopHoverboardGlide();
+      }
+      return;
+    }
+
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain || !this.noiseBuffer) return;
+
+    const now = ctx.currentTime;
+    const spd = Math.max(0, Math.min(1, speedRatio));
+    const carve = Math.min(1, Math.abs(lateralSpeed) / 14);
+
+    if (!this.hoverGlideActive) {
+      try {
+        const master = ctx.createGain();
+        master.gain.setValueAtTime(0.0001, now);
+        master.gain.linearRampToValueAtTime(0.045, now + 0.16);
+        master.connect(this.sfxGain);
+
+        const toneFilter = ctx.createBiquadFilter();
+        toneFilter.type = 'lowpass';
+        toneFilter.frequency.setValueAtTime(340, now);
+        toneFilter.Q.value = 1.6;
+        toneFilter.connect(master);
+
+        const oscA = ctx.createOscillator();
+        oscA.type = 'sine';
+        oscA.frequency.setValueAtTime(112, now);
+        oscA.connect(toneFilter);
+
+        const oscB = ctx.createOscillator();
+        oscB.type = 'triangle';
+        oscB.frequency.setValueAtTime(168, now);
+        const oscBGain = ctx.createGain();
+        oscBGain.gain.setValueAtTime(0.36, now);
+        oscB.connect(oscBGain);
+        oscBGain.connect(toneFilter);
+
+        const airSrc = ctx.createBufferSource();
+        airSrc.buffer = this.noiseBuffer;
+        airSrc.loop = true;
+
+        const airFilter = ctx.createBiquadFilter();
+        airFilter.type = 'bandpass';
+        airFilter.frequency.setValueAtTime(860, now);
+        airFilter.Q.value = 1.2;
+
+        const airGain = ctx.createGain();
+        airGain.gain.setValueAtTime(0.38, now);
+
+        airSrc.connect(airFilter);
+        airFilter.connect(airGain);
+        airGain.connect(master);
+
+        oscA.start(now);
+        oscB.start(now);
+        airSrc.start(now);
+
+        this.hoverOscA = oscA;
+        this.hoverOscB = oscB;
+        this.hoverToneFilter = toneFilter;
+        this.hoverAirSrc = airSrc;
+        this.hoverAirFilter = airFilter;
+        this.hoverAirGain = airGain;
+        this.hoverMasterGain = master;
+        this.hoverGlideActive = true;
+      } catch {
+        this.stopHoverboardGlide();
+        return;
+      }
+    }
+
+    if (
+      this.hoverOscA &&
+      this.hoverOscB &&
+      this.hoverToneFilter &&
+      this.hoverAirFilter &&
+      this.hoverAirGain &&
+      this.hoverMasterGain
+    ) {
+      const baseHz = 110 + spd * 36 + carve * 26;
+      this.hoverOscA.frequency.setTargetAtTime(baseHz, now, 0.05);
+      this.hoverOscB.frequency.setTargetAtTime(baseHz * 1.505, now, 0.05);
+      this.hoverToneFilter.frequency.setTargetAtTime(
+        320 + spd * 220 + carve * 260,
+        now,
+        0.06
+      );
+      this.hoverAirFilter.frequency.setTargetAtTime(
+        820 + spd * 440 + carve * 520,
+        now,
+        0.06
+      );
+      this.hoverAirGain.gain.setTargetAtTime(0.34 + carve * 0.28, now, 0.06);
+      this.hoverMasterGain.gain.setTargetAtTime(
+        0.042 + spd * 0.014 + carve * 0.016,
+        now,
+        0.07
+      );
+    }
+  }
+
+  public stopHoverboardGlide(): void {
+    if (!this.hoverGlideActive) return;
+    this.hoverGlideActive = false;
+    const ctx = this.ctx;
+    const master = this.hoverMasterGain;
+    const oscA = this.hoverOscA;
+    const oscB = this.hoverOscB;
+    const airSrc = this.hoverAirSrc;
+
+    this.hoverOscA = null;
+    this.hoverOscB = null;
+    this.hoverToneFilter = null;
+    this.hoverAirSrc = null;
+    this.hoverAirFilter = null;
+    this.hoverAirGain = null;
+    this.hoverMasterGain = null;
+
+    if (ctx && master) {
+      const now = ctx.currentTime;
+      try {
+        master.gain.cancelScheduledValues(now);
+        master.gain.setTargetAtTime(0.0001, now, 0.045);
+      } catch {
+        // Ignore ramp error on closed context
+      }
+      const stopAt = now + 0.22;
+      try {
+        oscA?.stop(stopAt);
+      } catch {
+        // Ignore
+      }
+      try {
+        oscB?.stop(stopAt);
+      } catch {
+        // Ignore
+      }
+      try {
+        airSrc?.stop(stopAt);
+      } catch {
+        // Ignore
+      }
+    } else {
+      try {
+        oscA?.stop();
+        oscB?.stop();
+        airSrc?.stop();
+      } catch {
+        // Ignore
+      }
+    }
   }
 
   public playFlight(): void {
@@ -338,6 +560,7 @@ export class AudioManager {
   }
 
   public dispose(): void {
+    this.stopHoverboardGlide();
     if (this.ctx) {
       this.ctx.close().catch(() => {});
       this.ctx = null;
